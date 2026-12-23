@@ -5,51 +5,67 @@ export interface ArenaMaterials {
   toonGradient: THREE.DataTexture;
   inkOutlineMat: THREE.MeshBasicMaterial;
   edgeLineMat: THREE.LineBasicMaterial;
-  sandGround: THREE.MeshToonMaterial;
-  desertOuter: THREE.MeshToonMaterial;
-  asphaltGround: THREE.MeshToonMaterial;
-  mirageGround: THREE.MeshToonMaterial;
-  sandstoneWall: THREE.MeshToonMaterial;
-  sandstoneTrim: THREE.MeshToonMaterial;
-  mirageWall: THREE.MeshToonMaterial;
-  warehouseWall: THREE.MeshToonMaterial;
-  concreteBarrier: THREE.MeshToonMaterial;
-  crateWood: THREE.MeshToonMaterial;
-  crateTrim: THREE.MeshToonMaterial;
-  containerBlue: THREE.MeshToonMaterial;
-  containerRust: THREE.MeshToonMaterial;
-  containerOlive: THREE.MeshToonMaterial;
-  mesaRock: THREE.MeshToonMaterial;
-  foliageLight: THREE.MeshToonMaterial;
-  foliageMid: THREE.MeshToonMaterial;
-  foliageDark: THREE.MeshToonMaterial;
-  treeTrunk: THREE.MeshToonMaterial;
-  roofTile: THREE.MeshToonMaterial;
+  sandGround: THREE.MeshStandardMaterial;
+  desertOuter: THREE.MeshStandardMaterial;
+  asphaltGround: THREE.MeshStandardMaterial;
+  mirageGround: THREE.MeshStandardMaterial;
+  sandstoneWall: THREE.MeshStandardMaterial;
+  sandstoneTrim: THREE.MeshStandardMaterial;
+  mirageWall: THREE.MeshStandardMaterial;
+  warehouseWall: THREE.MeshStandardMaterial;
+  concreteBarrier: THREE.MeshStandardMaterial;
+  crateWood: THREE.MeshStandardMaterial;
+  crateTrim: THREE.MeshStandardMaterial;
+  containerBlue: THREE.MeshStandardMaterial;
+  containerRust: THREE.MeshStandardMaterial;
+  containerOlive: THREE.MeshStandardMaterial;
+  mesaRock: THREE.MeshStandardMaterial;
+  foliageLight: THREE.MeshStandardMaterial;
+  foliageMid: THREE.MeshStandardMaterial;
+  foliageDark: THREE.MeshStandardMaterial;
+  treeTrunk: THREE.MeshStandardMaterial;
+  roofTile: THREE.MeshStandardMaterial;
+  // Windpost pastoral architecture materials
+  plasterCream: THREE.MeshStandardMaterial;
+  plasterWarm: THREE.MeshStandardMaterial;
+  shutterSage: THREE.MeshStandardMaterial;
+  windowGlass: THREE.MeshStandardMaterial;
+  terracottaRoof: THREE.MeshStandardMaterial;
+  windmillSail: THREE.MeshStandardMaterial;
+  fenceWood: THREE.MeshStandardMaterial;
+  chimneyBrick: THREE.MeshStandardMaterial;
+  lanternGlow: THREE.MeshStandardMaterial;
+  flowerCoral: THREE.MeshStandardMaterial;
   siteADecal: THREE.MeshBasicMaterial;
   siteBDecal: THREE.MeshBasicMaterial;
-  gunMetal: THREE.MeshToonMaterial;
-  gunChrome: THREE.MeshToonMaterial;
-  gunWood: THREE.MeshToonMaterial;
-  gunGold: THREE.MeshToonMaterial;
-  gunGrip: THREE.MeshToonMaterial;
-  gunOlive: THREE.MeshToonMaterial;
-  gunHolo: THREE.MeshToonMaterial;
-  gloveFabric: THREE.MeshToonMaterial;
-  sleeveFabric: THREE.MeshToonMaterial;
-  steelBridge: THREE.MeshToonMaterial;
-  pipeMetal: THREE.MeshToonMaterial;
-  ventDark: THREE.MeshToonMaterial;
-  jumpPadGlow: THREE.MeshToonMaterial;
-  portalCyan: THREE.MeshToonMaterial;
-  portalAmber: THREE.MeshToonMaterial;
-  lootCommon: THREE.MeshToonMaterial;
-  lootRare: THREE.MeshToonMaterial;
-  lootEpic: THREE.MeshToonMaterial;
+  // Calibrated PBR first-person weapon & aviator hand materials
+  gunMetal: THREE.MeshStandardMaterial;
+  gunDarkSteel: THREE.MeshStandardMaterial;
+  gunChrome: THREE.MeshStandardMaterial;
+  gunWood: THREE.MeshStandardMaterial;
+  gunGold: THREE.MeshStandardMaterial;
+  gunGrip: THREE.MeshStandardMaterial;
+  gunOlive: THREE.MeshStandardMaterial;
+  gunHolo: THREE.MeshStandardMaterial;
+  scopeLens: THREE.MeshStandardMaterial;
+  gloveFabric: THREE.MeshStandardMaterial;
+  gloveCuff: THREE.MeshStandardMaterial;
+  sleeveFabric: THREE.MeshStandardMaterial;
+  skinTone: THREE.MeshStandardMaterial;
+  steelBridge: THREE.MeshStandardMaterial;
+  pipeMetal: THREE.MeshStandardMaterial;
+  ventDark: THREE.MeshStandardMaterial;
+  jumpPadGlow: THREE.MeshStandardMaterial;
+  portalCyan: THREE.MeshStandardMaterial;
+  portalAmber: THREE.MeshStandardMaterial;
+  lootCommon: THREE.MeshStandardMaterial;
+  lootRare: THREE.MeshStandardMaterial;
+  lootEpic: THREE.MeshStandardMaterial;
   extractGlow: THREE.MeshBasicMaterial;
-  smokeCanMat: THREE.MeshToonMaterial;
-  flashCanMat: THREE.MeshToonMaterial;
-  molotovGlassMat: THREE.MeshToonMaterial;
-  molotovClothMat: THREE.MeshToonMaterial;
+  smokeCanMat: THREE.MeshStandardMaterial;
+  flashCanMat: THREE.MeshStandardMaterial;
+  molotovGlassMat: THREE.MeshStandardMaterial;
+  molotovClothMat: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -62,9 +78,8 @@ function seededRandom(seed: number) {
   };
 }
 
-/** 5-band luminous Studio Ghibli / Kazuo Oga gouache shading ramp — airy, warm shadows */
 export function createAnimeGradientMap(): THREE.DataTexture {
-  const levels = new Uint8Array([126, 166, 202, 232, 255]);
+  const levels = new Uint8Array([136, 178, 212, 238, 255]);
   const tex = new THREE.DataTexture(levels, levels.length, 1, THREE.RedFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
@@ -73,7 +88,7 @@ export function createAnimeGradientMap(): THREE.DataTexture {
   return tex;
 }
 
-/** Hand-painted Hayao Miyazaki / Studio Ghibli sky dome with towering billowing summer clouds */
+/** Windpost-inspired Hayao Miyazaki sky dome: cerulean zenith, sculpted cumulus castles, misty emerald valley ridges */
 export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
@@ -84,71 +99,67 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   if (mapId === 'warehouse') {
-    // Porco Rosso Adriatic coastal sky (radiant cerulean -> turquoise -> warm ivory sea-mist)
-    grad.addColorStop(0.0, '#1e6db8');
-    grad.addColorStop(0.28, '#4fa9e2');
-    grad.addColorStop(0.49, '#9be0f2');
-    grad.addColorStop(0.61, '#f4f0dc');
-    grad.addColorStop(1.0, '#8ba89c');
+    grad.addColorStop(0.0, '#0754b2');
+    grad.addColorStop(0.28, '#3b9be4');
+    grad.addColorStop(0.5, '#9ed7eb');
+    grad.addColorStop(0.62, '#eef4e4');
+    grad.addColorStop(1.0, '#629882');
   } else if (mapId === 'mirage') {
-    // Howl's Moving Castle / Spirited Away sunset (indigo -> lavender -> apricot rose -> golden peach)
-    grad.addColorStop(0.0, '#365594');
-    grad.addColorStop(0.24, '#7d78b0');
-    grad.addColorStop(0.44, '#eb9279');
-    grad.addColorStop(0.55, '#ffd48c');
-    grad.addColorStop(0.65, '#ffedc4');
-    grad.addColorStop(1.0, '#c29972');
+    grad.addColorStop(0.0, '#2a4d8c');
+    grad.addColorStop(0.24, '#6d70ad');
+    grad.addColorStop(0.45, '#ea8d6d');
+    grad.addColorStop(0.56, '#ffd285');
+    grad.addColorStop(0.65, '#ffefc8');
+    grad.addColorStop(1.0, '#b58d64');
   } else {
-    // Laputa / Totoro iconic sunlit summer sky (cerulean -> azure -> luminous warm cream horizon)
-    grad.addColorStop(0.0, '#2275cc');
-    grad.addColorStop(0.28, '#58b4ec');
-    grad.addColorStop(0.49, '#a9e4f7');
-    grad.addColorStop(0.61, '#fbf3da');
-    grad.addColorStop(1.0, '#8db56d');
+    // Windpost signature sunlit summer sky (#065cc6 -> #4ca8ec -> #b3dbe8 -> #f8f2dc)
+    grad.addColorStop(0.0, '#065cc6');
+    grad.addColorStop(0.28, '#4ca8ec');
+    grad.addColorStop(0.5, '#b3dbe8');
+    grad.addColorStop(0.62, '#f9f3dc');
+    grad.addColorStop(1.0, '#72ab58');
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft warm Ghibli sun glow (painterly diffused aura)
-  const sunX = mapId === 'mirage' ? w * 0.72 : w * 0.27;
-  const sunY = mapId === 'mirage' ? h * 0.45 : h * 0.32;
-  const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 185);
+  // Soft warm Ghibli sun glow
+  const sunX = mapId === 'mirage' ? w * 0.72 : w * 0.25;
+  const sunY = mapId === 'mirage' ? h * 0.44 : h * 0.3;
+  const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 200);
   halo.addColorStop(0, 'rgba(255, 253, 236, 0.96)');
-  halo.addColorStop(0.26, 'rgba(255, 242, 200, 0.48)');
-  halo.addColorStop(0.6, 'rgba(255, 236, 188, 0.16)');
+  halo.addColorStop(0.26, 'rgba(255, 241, 196, 0.52)');
+  halo.addColorStop(0.6, 'rgba(255, 236, 184, 0.16)');
   halo.addColorStop(1, 'rgba(255, 230, 180, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 185, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, 200, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#fffef4';
+  ctx.fillStyle = '#fffef2';
   ctx.beginPath();
-  ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
+  ctx.arc(sunX, sunY, 22, 0, Math.PI * 2);
   ctx.fill();
 
-  // Signature Miyazaki billowing cumulonimbus thunderheads (3 painted gouache layers per cloud)
+  // Towering Windpost-style cumulus clouds (3 painted gouache layers)
   const rand = seededRandom(mapId === 'dust2' ? 104 : mapId === 'mirage' ? 209 : 317);
   const deepShadow =
     mapId === 'mirage'
-      ? 'rgba(166, 104, 134, 0.54)'
+      ? 'rgba(164, 102, 130, 0.52)'
       : mapId === 'warehouse'
-        ? 'rgba(116, 162, 198, 0.48)'
-        : 'rgba(130, 178, 218, 0.52)';
+        ? 'rgba(104, 156, 196, 0.48)'
+        : 'rgba(116, 172, 218, 0.52)';
   const midTint =
     mapId === 'mirage'
-      ? 'rgba(246, 196, 174, 0.76)'
-      : 'rgba(232, 244, 250, 0.84)';
+      ? 'rgba(248, 200, 176, 0.82)'
+      : 'rgba(236, 247, 252, 0.90)';
   const creamHighlight =
-    mapId === 'mirage' ? 'rgba(255, 244, 218, 0.96)' : 'rgba(255, 253, 245, 0.96)';
+    mapId === 'mirage' ? 'rgba(255, 246, 220, 0.98)' : 'rgba(255, 254, 246, 0.98)';
 
-  // Towering background thunderhead castles along horizon
-  for (let i = 0; i < 12; i++) {
-    const cx = (i / 12) * w + (rand() - 0.5) * 55;
+  for (let i = 0; i < 14; i++) {
+    const cx = (i / 14) * w + (rand() - 0.5) * 48;
     const baseY = h * (0.47 + rand() * 0.08);
-    const s = 0.85 + rand() * 0.95;
+    const s = 0.88 + rand() * 0.96;
 
-    // 1. Soft lavender-blue underside
     ctx.fillStyle = deepShadow;
     for (let p = -3; p <= 3; p++) {
       ctx.beginPath();
@@ -161,18 +172,16 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
       );
       ctx.fill();
     }
-    // 2. Painterly mid-body puffs rising upward
     ctx.fillStyle = midTint;
     for (let p = -2; p <= 2; p++) {
-      const tower = Math.abs(p) === 0 ? 34 : Math.abs(p) === 1 ? 20 : 6;
+      const tower = Math.abs(p) === 0 ? 36 : Math.abs(p) === 1 ? 22 : 7;
       ctx.beginPath();
       ctx.arc(cx + p * 23 * s, baseY - tower * s, (22 + (2 - Math.abs(p)) * 10) * s, 0, Math.PI * 2);
       ctx.fill();
     }
-    // 3. Sunlit buttery-cream gouache crest
     ctx.fillStyle = creamHighlight;
     for (let p = -2; p <= 2; p++) {
-      const tower = Math.abs(p) === 0 ? 42 : Math.abs(p) === 1 ? 26 : 10;
+      const tower = Math.abs(p) === 0 ? 44 : Math.abs(p) === 1 ? 28 : 11;
       ctx.beginPath();
       ctx.arc(
         cx + p * 21 * s - 4 * s,
@@ -185,30 +194,247 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
     }
   }
 
-  // Soft distant misty mountain ridges painted along the horizon line
-  ctx.fillStyle =
+  // Layered distant emerald mountains
+  const ridgeColors =
     mapId === 'mirage'
-      ? 'rgba(164, 118, 128, 0.36)'
+      ? ['rgba(176, 120, 128, 0.36)', 'rgba(136, 94, 102, 0.52)']
       : mapId === 'warehouse'
-        ? 'rgba(104, 152, 168, 0.34)'
-        : 'rgba(116, 166, 138, 0.34)';
-  ctx.beginPath();
-  ctx.moveTo(0, h * 0.65);
-  for (let x = 0; x <= w; x += 32) {
-    const ridge = Math.sin(x * 0.015) * 16 + Math.cos(x * 0.037) * 9;
-    ctx.lineTo(x, h * 0.56 - ridge);
-  }
-  ctx.lineTo(w, h * 0.68);
-  ctx.closePath();
-  ctx.fill();
+        ? ['rgba(94, 158, 168, 0.36)', 'rgba(66, 124, 126, 0.52)']
+        : ['rgba(96, 166, 132, 0.38)', 'rgba(72, 134, 96, 0.56)'];
+
+  ridgeColors.forEach((col, layer) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.7);
+    for (let x = 0; x <= w; x += 24) {
+      const ridge =
+        Math.sin(x * (0.014 + layer * 0.005) + layer * 1.8) * (20 - layer * 5) +
+        Math.cos(x * (0.032 + layer * 0.009)) * 9;
+      ctx.lineTo(x, h * (0.55 + layer * 0.03) - ridge);
+    }
+    ctx.lineTo(w, h * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  });
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+/**
+ * Windpost-style single-surface painted ground atlas (1024x1024 covering the 88x88 playable arena):
+ * Bakes dappled meadow grass, sunlit ochre village avenues, feathered sandy kerbs, wagon tracks,
+ * site plazas, and warm flagstone detail directly into the floor for rich visual depth!
+ */
+export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE.CanvasTexture {
+  const N = 1024;
+  const c = document.createElement('canvas');
+  c.width = N;
+  c.height = N;
+  const g = c.getContext('2d')!;
+  const rand = seededRandom(mapId === 'dust2' ? 79121 : mapId === 'mirage' ? 44201 : 88317);
+
+  // Map world coordinates [-44..44] -> [0..1024]
+  g.save();
+  g.scale(N / 88, N / 88);
+  g.translate(44, 44);
+
+  const oval = (x: number, z: number, rx: number, rz: number, col: string, rot = 0) => {
+    g.beginPath();
+    g.ellipse(x, z, rx, rz, rot, 0, Math.PI * 2);
+    g.fillStyle = col;
+    g.fill();
+  };
+
+  if (mapId === 'warehouse') {
+    // Coastal Adriatic harbor quay: warm slate-blue stone plaza + sandy harbour lanes
+    g.fillStyle = '#7e969e';
+    g.fillRect(-44, -44, 88, 88);
+    // Subtle sunlit stone tiles
+    for (let x = -44; x < 44; x += 4) {
+      for (let z = -44; z < 44; z += 4) {
+        g.fillStyle = rand() > 0.5 ? 'rgba(255,248,224,0.10)' : 'rgba(42,68,80,0.08)';
+        g.fillRect(x + 0.14, z + 0.14, 3.72, 3.72);
+        g.strokeStyle = 'rgba(46,66,76,0.22)';
+        g.lineWidth = 0.12;
+        g.strokeRect(x, z, 4, 4);
+      }
+    }
+    // Warm sunlit pier promenade roads
+    for (const [x, z, w, d] of [
+      [0, 0, 9.5, 82],
+      [0, 0, 82, 8.5],
+      [-26, 0, 7.5, 62],
+      [26, 0, 7.5, 62],
+    ]) {
+      g.fillStyle = '#d9c89f';
+      g.fillRect(x - w / 2, z - d / 2, w, d);
+      g.strokeStyle = '#9aa89e';
+      g.lineWidth = 0.35;
+      g.strokeRect(x - w / 2, z - d / 2, w, d);
+    }
+    // Grassy harbour edge flower strips
+    for (let i = 0; i < 420; i++) {
+      const px = (rand() - 0.5) * 86;
+      const pz = (rand() - 0.5) * 86;
+      if (Math.abs(px) < 36 && Math.abs(pz) < 36) continue;
+      oval(px, pz, 0.7 + rand() * 1.4, 0.5 + rand() * 1.1, i % 2 ? '#5d9a5444' : '#9cc45448', rand() * 3);
+    }
+  } else if (mapId === 'mirage') {
+    // Sunlit Howl's twilight courtyard: warm terracotta-apricot tiles + honey sandstone plaza roads
+    g.fillStyle = '#dfb882';
+    g.fillRect(-44, -44, 88, 88);
+    // Warm painterly stone dabs
+    for (let i = 0; i < 1200; i++) {
+      oval(
+        (rand() - 0.5) * 86,
+        (rand() - 0.5) * 86,
+        0.8 + rand() * 2.2,
+        0.6 + rand() * 1.5,
+        i % 2 ? 'rgba(255,244,212,0.16)' : 'rgba(182,110,68,0.12)',
+        rand() * 3
+      );
+    }
+    // Courtyard geometric flagstone grid
+    g.strokeStyle = 'rgba(136,88,58,0.22)';
+    g.lineWidth = 0.12;
+    for (let x = -44; x <= 44; x += 3.5) {
+      g.beginPath();
+      g.moveTo(x, -44);
+      g.lineTo(x, 44);
+      g.stroke();
+    }
+    for (let z = -44; z <= 44; z += 3.5) {
+      g.beginPath();
+      g.moveTo(-44, z);
+      g.lineTo(44, z);
+      g.stroke();
+    }
+    // Sunlit central courtyard & avenue runners
+    for (const [x, z, w, d] of [
+      [0, 0, 10, 82],
+      [0, 0, 82, 8.5],
+      [-26, -22, 16, 16],
+      [26, 22, 16, 16],
+    ]) {
+      g.fillStyle = '#f5dbb0';
+      g.fillRect(x - w / 2, z - d / 2, w, d);
+      g.strokeStyle = '#c47b4a88';
+      g.lineWidth = 0.45;
+      g.strokeRect(x - w / 2, z - d / 2, w, d);
+    }
+    // Lush courtyard moss & garden tufts along edges
+    for (let i = 0; i < 520; i++) {
+      const px = (rand() - 0.5) * 84;
+      const pz = (rand() - 0.5) * 84;
+      if (Math.abs(px) < 6 || Math.abs(pz) < 5) continue;
+      oval(px, pz, 0.5 + rand() * 1.2, 0.4 + rand() * 0.9, i % 3 === 0 ? '#6aa84f40' : '#99be5238');
+    }
+  } else {
+    // Windpost signature sunlit summer meadow (#97be51) + warm ochre village high street & plazas (#eed29c)!
+    g.fillStyle = '#97be51';
+    g.fillRect(-44, -44, 88, 88);
+
+    // Dappled emerald & sunlit lime-gold painterly grass ovals
+    for (let i = 0; i < 1800; i++) {
+      oval(
+        (rand() - 0.5) * 88,
+        (rand() - 0.5) * 88,
+        0.5 + rand() * 2.1,
+        0.4 + rand() * 1.6,
+        i % 2 ? 'rgba(67,135,80,0.18)' : 'rgba(220,233,94,0.22)',
+        rand() * Math.PI
+      );
+    }
+
+    // Windpost warm ochre village avenues, mid plaza, and A/B courtyards
+    const roads: Array<[number, number, number, number]> = [
+      [0, 0, 10.5, 82], // Main North-South Village High Street
+      [0, 0, 80, 9.0], // Central East-West Cross Road
+      [-26, 0, 8.2, 66], // West Long / Site A lane
+      [26, 0, 8.2, 66], // East Long / Site B lane
+      [0, 32, 66, 10.5], // CT South Camp Plaza
+      [0, -32, 66, 10.5], // T North Windmill Plaza
+      [-28, -24, 15, 14], // Site A Courtyard
+      [28, 24, 15, 14], // Site B Courtyard
+    ];
+    for (const [x, z, w, d] of roads) {
+      g.fillStyle = '#eed29c';
+      g.fillRect(x - w / 2, z - d / 2, w, d);
+      // Feathered sandy road edges
+      const edgeDots = Math.min(260, Math.floor((w + d) * 4));
+      for (let i = 0; i < edgeDots; i++) {
+        let u = rand() - 0.5;
+        let v = rand() - 0.5;
+        if (rand() < w / (w + d)) v = Math.sign(v || 1) * 0.5;
+        else u = Math.sign(u || 1) * 0.5;
+        oval(x + u * w, z + v * d, 0.28 + rand() * 0.55, 0.28 + rand() * 0.55, 'rgba(226,199,129,0.68)');
+      }
+      // Subtle Windpost wagon ruts along avenues
+      g.fillStyle = 'rgba(193,132,70,0.19)';
+      if (d > w) {
+        g.fillRect(x - 1.45, z - d / 2, 0.34, d);
+        g.fillRect(x + 1.11, z - d / 2, 0.34, d);
+      } else {
+        g.fillRect(x - w / 2, z - 1.35, w, 0.34);
+        g.fillRect(x - w / 2, z + 1.01, w, 0.34);
+      }
+    }
+
+    // Center village cobblestone compass circle
+    g.beginPath();
+    g.arc(0, 0, 6.2, 0, Math.PI * 2);
+    g.fillStyle = '#f3ddb0';
+    g.fill();
+    g.strokeStyle = 'rgba(164,124,78,0.42)';
+    g.lineWidth = 0.4;
+    g.stroke();
+
+    // Fine warm pebble & sunlit grass blade speckles
+    for (let i = 0; i < 6500; i++) {
+      oval(
+        (rand() - 0.5) * 86,
+        (rand() - 0.5) * 86,
+        0.08 + rand() * 0.16,
+        0.05 + rand() * 0.11,
+        i % 2 ? 'rgba(114,71,40,0.13)' : 'rgba(255,253,184,0.28)'
+      );
+    }
+
+    // Scattered wildflower dots in meadow islands
+    for (let i = 0; i < 240; i++) {
+      const fx = (rand() - 0.5) * 82;
+      const fz = (rand() - 0.5) * 82;
+      if (Math.abs(fx) < 6 || Math.abs(fz) < 5.5 || Math.abs(Math.abs(fx) - 26) < 4.5) continue;
+      oval(
+        fx,
+        fz,
+        0.16 + rand() * 0.14,
+        0.16 + rand() * 0.14,
+        i % 3 === 0 ? '#fffbd4' : i % 3 === 1 ? '#ffcf6b' : '#ff6846'
+      );
+    }
+  }
+
+  g.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAniso;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createGhibliCanvasTexture(
-  kind: 'meadowStone' | 'meadowOuter' | 'brick' | 'crate' | 'corrugated' | 'concrete' | 'harbor' | 'mirageTile',
+  kind:
+    | 'meadowOuter'
+    | 'brick'
+    | 'crate'
+    | 'corrugated'
+    | 'concrete'
+    | 'roofTile'
+    | 'gunMetal'
+    | 'gunWood',
   baseHex: string,
   accentHex: string,
   rx: number,
@@ -216,7 +442,7 @@ function createGhibliCanvasTexture(
   maxAniso: number,
   seed: number
 ): THREE.CanvasTexture {
-  const size = 512;
+  const size = kind === 'gunMetal' || kind === 'gunWood' ? 256 : 512;
   const rand = seededRandom(seed);
 
   const canvas = document.createElement('canvas');
@@ -228,189 +454,163 @@ function createGhibliCanvasTexture(
   ctx.fillRect(0, 0, size, size);
 
   if (kind === 'meadowOuter') {
-    // Painterly Kazuo Oga lush rolling summer meadow with brush dabs & wildflowers
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 200; i++) {
       const px = rand() * size;
       const py = rand() * size;
-      const r = 18 + rand() * 34;
-      ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(164, 214, 108, 0.24)' : 'rgba(66, 122, 58, 0.22)';
+      const r = 18 + rand() * 36;
+      ctx.fillStyle = rand() > 0.52 ? 'rgba(220, 233, 94, 0.25)' : 'rgba(67, 135, 80, 0.26)';
       ctx.beginPath();
-      ctx.ellipse(px, py, r * 1.4, r * 0.7, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, r * 1.45, r * 0.68, rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Delicate painted grass blades & clover/dandelion flecks
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < 120; i++) {
       const fx = rand() * size;
       const fy = rand() * size;
+      const pick = rand();
       ctx.fillStyle =
-        rand() > 0.65
-          ? 'rgba(255, 246, 186, 0.78)'
-          : rand() > 0.35
-            ? 'rgba(255, 255, 245, 0.65)'
-            : accentHex;
+        pick > 0.72
+          ? 'rgba(255, 251, 212, 0.85)'
+          : pick > 0.45
+            ? 'rgba(255, 207, 107, 0.8)'
+            : pick > 0.28
+              ? 'rgba(255, 102, 70, 0.72)'
+              : accentHex;
       ctx.beginPath();
-      ctx.arc(fx, fy, 2.2 + rand() * 2.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'meadowStone') {
-    // Sunlit warm Mediterranean limestone courtyard with painted mossy clover seams
-    const step = 128;
-    for (let y = 0; y < size; y += step) {
-      for (let x = 0; x < size; x += step) {
-        const shift = ((y / step) % 2) * (step / 2);
-        const sx = (x + shift) % size;
-        ctx.fillStyle =
-          rand() > 0.5 ? 'rgba(255, 249, 228, 0.25)' : 'rgba(182, 146, 98, 0.14)';
-        ctx.fillRect(sx + 5, y + 5, step - 10, step - 10);
-        // Subtle moss tuft along warm stone cracks
-        ctx.strokeStyle = 'rgba(116, 146, 84, 0.38)';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(sx + 3, y + 3, step - 6, step - 6);
-      }
-    }
-    // Soft sun-dappled watercolor patches + tiny meadow moss speckles
-    for (let i = 0; i < 48; i++) {
-      const px = rand() * size;
-      const py = rand() * size;
-      ctx.fillStyle = rand() > 0.55 ? 'rgba(114, 166, 86, 0.35)' : accentHex;
-      ctx.beginPath();
-      ctx.ellipse(px, py, 5 + rand() * 8, 3 + rand() * 5, rand() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'mirageTile') {
-    // Warm sunlit terracotta & ochre Ghibli plaza tiles with mossy grooves
-    const step = 128;
-    for (let y = 0; y < size; y += step) {
-      for (let x = 0; x < size; x += step) {
-        const alt = ((x + y) / step) % 2 === 0;
-        ctx.fillStyle = alt ? 'rgba(255, 246, 224, 0.22)' : 'rgba(202, 122, 82, 0.16)';
-        ctx.fillRect(x + 5, y + 5, step - 10, step - 10);
-        ctx.strokeStyle = 'rgba(110, 76, 56, 0.36)';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
-      }
-    }
-    for (let i = 0; i < 28; i++) {
-      ctx.fillStyle = 'rgba(126, 166, 96, 0.32)';
-      ctx.beginPath();
-      ctx.arc(rand() * size, rand() * size, 4 + rand() * 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'harbor') {
-    // Porco Rosso Adriatic stone-and-timber harbor quay deck
-    const step = 128;
-    for (let y = 0; y < size; y += step) {
-      for (let x = 0; x < size; x += step) {
-        ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 250, 236, 0.15)' : 'rgba(82, 108, 126, 0.14)';
-        ctx.fillRect(x + 4, y + 4, step - 8, step - 8);
-        ctx.strokeStyle = 'rgba(62, 74, 86, 0.42)';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
-      }
-    }
-    // Warm brass deck rivets
-    ctx.fillStyle = accentHex;
-    for (const [bx, by] of [
-      [18, 18],
-      [size - 18, 18],
-      [18, size - 18],
-      [size - 18, size - 18],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(bx, by, 5, 0, Math.PI * 2);
+      ctx.arc(fx, fy, 2.2 + rand() * 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'brick') {
-    // Hand-painted European/Laputa sunlit plaster & warm ashlar stone blocks with soft moss
+    // Windpost warm cream-stucco cottage walls with subtle gouache brush variation, timber lintel & stone base plinth
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle =
+        rand() > 0.5 ? 'rgba(255, 253, 240, 0.22)' : 'rgba(182, 144, 96, 0.10)';
+      ctx.beginPath();
+      ctx.ellipse(
+        rand() * size,
+        rand() * size,
+        24 + rand() * 44,
+        14 + rand() * 26,
+        rand() * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    // Subtle plaster ashlar joints (soft, not harsh black grid)
     const rows = 6;
     const rh = size / rows;
     const cols = 4;
     const cw = size / cols;
+    ctx.fillStyle = 'rgba(138, 106, 74, 0.16)';
     for (let r = 0; r < rows; r++) {
       const y = r * rh;
       const offset = (r % 2) * (cw * 0.5);
-      for (let c = -1; c <= cols; c++) {
-        const x = c * cw + offset;
-        const pick = rand();
-        ctx.fillStyle =
-          pick > 0.65
-            ? 'rgba(255, 252, 238, 0.28)'
-            : pick < 0.3
-              ? 'rgba(164, 124, 82, 0.15)'
-              : 'rgba(255, 248, 232, 0.08)';
-        ctx.fillRect(x + 4, y + 4, cw - 8, rh - 8);
-        // Sunlit warm top bevel
-        ctx.fillStyle = 'rgba(255, 253, 242, 0.28)';
-        ctx.fillRect(x + 5, y + 5, cw - 10, 6);
-      }
-      // Warm sepia stone mortar
-      ctx.fillStyle = 'rgba(104, 82, 64, 0.36)';
-      ctx.fillRect(0, y - 2, size, 3.5);
+      ctx.fillRect(0, y, size, 2.5);
       for (let c = 0; c <= cols; c++) {
-        const x = (c * cw + offset) % size;
-        ctx.fillRect(x - 1.5, y, 3.5, rh);
+        ctx.fillRect((c * cw + offset) % size, y, 2.5, rh);
       }
     }
-    // Gentle painterly creeping ivy/moss touches along bottom of wall
-    for (let i = 0; i < 24; i++) {
-      ctx.fillStyle = 'rgba(108, 158, 84, 0.34)';
+    // Stone foundation plinth at bottom
+    ctx.fillStyle = '#9d9a78';
+    ctx.fillRect(0, size - 48, size, 48);
+    ctx.fillStyle = 'rgba(255, 248, 224, 0.35)';
+    ctx.fillRect(0, size - 52, size, 5);
+    // Warm timber cornice beam near top
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 14, size, 16);
+    // Soft trailing ivy leaves near base
+    for (let i = 0; i < 22; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(84, 158, 68, 0.36)' : 'rgba(145, 189, 67, 0.34)';
       ctx.beginPath();
-      ctx.ellipse(rand() * size, size - 12 - rand() * 52, 10 + rand() * 14, 6 + rand() * 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        rand() * size,
+        size - 38 - rand() * 34,
+        9 + rand() * 14,
+        5 + rand() * 8,
+        rand() * 0.6,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
     }
   } else if (kind === 'crate') {
-    // Warm honey-cedar Ghibli airship cargo crate with hand-painted wood grain & walnut braces
-    for (let y = 0; y < size; y += 64) {
-      ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(255, 242, 210, 0.18)' : 'rgba(126, 72, 34, 0.1)';
-      ctx.fillRect(28, y, size - 56, 62);
-      ctx.fillStyle = 'rgba(72, 46, 28, 0.46)';
-      ctx.fillRect(28, y, size - 56, 3.5);
+    // Windpost honey-oak wooden cargo crate (#b69764 body, vertical slats, #d2b57d straps)
+    for (let x = 0; x < size; x += 64) {
+      ctx.fillStyle = (x / 64) % 2 === 0 ? 'rgba(255, 245, 212, 0.18)' : 'rgba(128, 84, 42, 0.12)';
+      ctx.fillRect(x + 2, 24, 60, size - 48);
+      ctx.fillStyle = 'rgba(92, 64, 38, 0.38)';
+      ctx.fillRect(x, 24, 4, size - 48);
     }
+    // Horizontal top & bottom oak straps
+    ctx.fillStyle = '#d2b57d';
+    ctx.fillRect(0, 14, size, 38);
+    ctx.fillRect(0, size - 52, size, 38);
     ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 28;
+    ctx.lineWidth = 22;
     ctx.beginPath();
-    ctx.moveTo(34, 34);
-    ctx.lineTo(size - 34, size - 34);
-    ctx.moveTo(size - 34, 34);
-    ctx.lineTo(34, size - 34);
+    ctx.moveTo(40, 56);
+    ctx.lineTo(size - 40, size - 56);
     ctx.stroke();
-
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 34;
-    ctx.strokeRect(18, 18, size - 36, size - 36);
-
-    ctx.strokeStyle = 'rgba(62, 42, 28, 0.62)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, size - 4, size - 4);
+    ctx.strokeStyle = 'rgba(72, 48, 28, 0.45)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(4, 4, size - 8, size - 8);
   } else if (kind === 'corrugated') {
-    // Weathered painted harbor timber-iron panels with warm cream Mediterranean trim band
     const ribW = 32;
     for (let x = 0; x < size; x += ribW) {
-      ctx.fillStyle = 'rgba(255, 250, 236, 0.18)';
+      ctx.fillStyle = 'rgba(255, 250, 232, 0.18)';
       ctx.fillRect(x + 3, 0, 10, size);
-      ctx.fillStyle = 'rgba(46, 38, 34, 0.24)';
+      ctx.fillStyle = 'rgba(28, 36, 42, 0.22)';
       ctx.fillRect(x + ribW - 7, 0, 7, size);
     }
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, size, 26);
-    ctx.fillRect(0, size - 26, size, 26);
-    ctx.fillStyle = 'rgba(252, 245, 224, 0.82)';
-    ctx.fillRect(0, size * 0.45, size, 20);
+    ctx.fillRect(0, 0, size, 24);
+    ctx.fillRect(0, size - 24, size, 24);
+    ctx.fillStyle = 'rgba(255, 246, 218, 0.85)';
+    ctx.fillRect(0, size * 0.46, size, 18);
   } else if (kind === 'concrete') {
-    // Carved Laputa mossy garden parapet stone with warm cream top trim
-    ctx.fillStyle = 'rgba(255, 252, 240, 0.22)';
-    ctx.fillRect(10, 10, size - 20, size - 20);
-    ctx.strokeStyle = 'rgba(84, 72, 58, 0.48)';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(3, 3, size - 6, size - 6);
-    ctx.fillStyle = '#e8c47a';
-    ctx.fillRect(6, 6, size - 12, 34);
-    for (let i = 0; i < 18; i++) {
-      ctx.fillStyle = 'rgba(104, 152, 82, 0.34)';
+    // Windpost sage-stone wall (#99a49c) with cream limestone coping (#f1e2bd) and vertical stone ribs
+    for (let x = 0; x < size; x += 64) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(248,244,230,0.14)' : 'rgba(66,78,72,0.10)';
+      ctx.fillRect(x + 2, 46, 60, size - 48);
+      ctx.fillStyle = 'rgba(92, 104, 96, 0.34)';
+      ctx.fillRect(x, 46, 4, size - 48);
+    }
+    ctx.fillStyle = '#f1e2bd';
+    ctx.fillRect(0, 0, size, 44);
+    ctx.fillStyle = 'rgba(104, 90, 68, 0.28)';
+    ctx.fillRect(0, 44, size, 5);
+  } else if (kind === 'roofTile') {
+    // Windpost overlapping terracotta scalloped tiles
+    const rowH = 36;
+    for (let y = 0; y < size; y += rowH) {
+      ctx.fillStyle = (y / rowH) % 2 === 0 ? 'rgba(255,220,175,0.14)' : 'rgba(110,32,18,0.16)';
+      ctx.fillRect(0, y, size, rowH);
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(0, y + rowH - 4, size, 4);
+      for (let x = 0; x < size; x += 48) {
+        ctx.fillStyle = 'rgba(95, 28, 16, 0.22)';
+        ctx.fillRect(x + ((y / rowH) % 2) * 24, y, 3, rowH);
+      }
+    }
+  } else if (kind === 'gunMetal') {
+    // Fine horizontal brushed gunmetal grain for first-person PBR receivers & barrels
+    for (let y = 0; y < size; y += 2) {
+      const a = 0.04 + rand() * 0.09;
+      ctx.fillStyle = rand() > 0.5 ? `rgba(220,235,248,${a})` : `rgba(8,14,22,${a})`;
+      ctx.fillRect(0, y, size, 2);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(0, size * 0.12, size, 12);
+  } else if (kind === 'gunWood') {
+    // Warm oiled walnut/mahogany wood grain for first-person rifle stocks & handguards
+    for (let y = 0; y < size; y += 4) {
+      const wave = Math.sin(y * 0.09) * 8;
+      ctx.strokeStyle = rand() > 0.45 ? 'rgba(68,32,12,0.28)' : 'rgba(226,154,84,0.22)';
+      ctx.lineWidth = 2 + rand() * 2.5;
       ctx.beginPath();
-      ctx.ellipse(rand() * size, size - 18 - rand() * 44, 12 + rand() * 14, 7 + rand() * 6, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(size * 0.33, y + wave, size * 0.66, y - wave, size, y);
+      ctx.stroke();
     }
   }
 
@@ -431,15 +631,15 @@ function createSiteDecalMaterial(letter: 'A' | 'B', maxAniso: number): THREE.Mes
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  const strokeCol = letter === 'A' ? '#e06448' : '#3594c7';
-  ctx.fillStyle = 'rgba(252, 246, 232, 0.56)';
+  const strokeCol = letter === 'A' ? '#dd4e2e' : '#2680a8';
+  ctx.fillStyle = 'rgba(255, 248, 224, 0.70)';
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, 98, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = strokeCol;
   ctx.lineWidth = 12;
   ctx.stroke();
-  ctx.font = 'bold 132px "Chakra Petch", Arial, sans-serif';
+  ctx.font = 'bold 132px Georgia, serif';
   ctx.fillStyle = strokeCol;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -475,134 +675,295 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     return m;
   };
 
-  // Warm Miyazaki sepia-umber linework (softer and more painterly than harsh jet-black ink)
   const inkOutlineMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0x352b24,
+      color: 0x26292d,
       side: THREE.BackSide,
     })
   );
   const edgeLineMat = regMat(
     new THREE.LineBasicMaterial({
-      color: 0x4b3d33,
+      color: 0x4b4036,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.16,
     })
   );
 
-  // Hand-painted Studio Ghibli gouache textures
-  const sandTex = regTex(
-    createGhibliCanvasTexture('meadowStone', '#e5d4a6', '#9bb870', 22, 22, maxAniso, 11)
-  );
+  // Windpost painted single-surface ground atlases per map!
+  const sandTex = regTex(createWindpostGroundAtlas('dust2', maxAniso));
+  const mirageGroundTex = regTex(createWindpostGroundAtlas('mirage', maxAniso));
+  const asphaltTex = regTex(createWindpostGroundAtlas('warehouse', maxAniso));
   const desertOuterTex = regTex(
-    createGhibliCanvasTexture('meadowOuter', '#6ea854', '#8cc267', 38, 38, maxAniso, 19)
-  );
-  const asphaltTex = regTex(
-    createGhibliCanvasTexture('harbor', '#7e8f9c', '#dfb15b', 16, 16, maxAniso, 83)
-  );
-  const mirageGroundTex = regTex(
-    createGhibliCanvasTexture('mirageTile', '#ecc89c', '#c8875b', 20, 20, maxAniso, 97)
+    createGhibliCanvasTexture('meadowOuter', '#8cb94c', '#dce95e', 38, 38, maxAniso, 19)
   );
   const brickTex = regTex(
-    createGhibliCanvasTexture('brick', '#f3e5c6', '#c8a678', 2.4, 1.2, maxAniso, 23)
+    createGhibliCanvasTexture('brick', '#ffedc6', '#9a6842', 2.2, 1.0, maxAniso, 23)
   );
   const mirageWallTex = regTex(
-    createGhibliCanvasTexture('brick', '#f2c199', '#c9825c', 2.4, 1.2, maxAniso, 107)
+    createGhibliCanvasTexture('brick', '#f7cea4', '#a85e3e', 2.2, 1.0, maxAniso, 107)
   );
   const warehouseWallTex = regTex(
-    createGhibliCanvasTexture('brick', '#d8d5c7', '#899ca8', 2.6, 1.2, maxAniso, 113)
+    createGhibliCanvasTexture('brick', '#e4e0cc', '#6d8490', 2.4, 1.0, maxAniso, 113)
   );
   const crateTex = regTex(
-    createGhibliCanvasTexture('crate', '#d59652', '#825128', 1, 1, maxAniso, 37)
+    createGhibliCanvasTexture('crate', '#b8945e', '#7c502b', 1, 1, maxAniso, 37)
   );
   const containerBlueTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#4583b8', '#295782', 2, 1, maxAniso, 53)
+    createGhibliCanvasTexture('corrugated', '#327da6', '#1e506e', 2, 1, maxAniso, 53)
   );
   const containerRustTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#d6644f', '#923d2e', 2, 1, maxAniso, 61)
+    createGhibliCanvasTexture('corrugated', '#d6563b', '#8c3322', 2, 1, maxAniso, 61)
   );
   const containerOliveTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#4d966d', '#2e6647', 2, 1, maxAniso, 67)
+    createGhibliCanvasTexture('corrugated', '#45966a', '#265c42', 2, 1, maxAniso, 67)
   );
   const concreteTex = regTex(
-    createGhibliCanvasTexture('concrete', '#ddd5c2', '#a89f8c', 1.4, 1, maxAniso, 73)
+    createGhibliCanvasTexture('concrete', '#9aa69e', '#76847b', 1.4, 1, maxAniso, 73)
+  );
+  const roofTileTex = regTex(
+    createGhibliCanvasTexture('roofTile', '#c9492e', '#8e2d1a', 3, 2, maxAniso, 131)
+  );
+  const gunMetalTex = regTex(
+    createGhibliCanvasTexture('gunMetal', '#334250', '#18222c', 2, 2, maxAniso, 211)
+  );
+  const gunWoodTex = regTex(
+    createGhibliCanvasTexture('gunWood', '#9b572b', '#5e2e12', 2, 1, maxAniso, 223)
   );
 
-  const toon = (params: THREE.MeshToonMaterialParameters) =>
-    regMat(new THREE.MeshToonMaterial({ gradientMap: toonGradient, ...params }));
+  // Clean sunlit Windpost matte painterly world materials (no flat toon banding, crisp shadow contrast!)
+  const matte = (params: THREE.MeshStandardMaterialParameters) =>
+    regMat(
+      new THREE.MeshStandardMaterial({
+        roughness: 0.88,
+        metalness: 0.02,
+        ...params,
+      })
+    );
 
-  const sandGround = toon({ map: sandTex });
-  const desertOuter = toon({ map: desertOuterTex });
-  const asphaltGround = toon({ map: asphaltTex });
-  const mirageGround = toon({ map: mirageGroundTex });
-  const sandstoneWall = toon({ map: brickTex });
-  const sandstoneTrim = toon({ color: 0xc9694b }); // Terracotta cornice trim
-  const mirageWall = toon({ map: mirageWallTex });
-  const warehouseWall = toon({ map: warehouseWallTex });
-  const concreteBarrier = toon({ map: concreteTex });
-  const crateWood = toon({ map: crateTex });
-  const crateTrim = toon({ color: 0x5c4738 }); // Warm walnut timber / iron trim
-  const containerBlue = toon({ map: containerBlueTex });
-  const containerRust = toon({ map: containerRustTex });
-  const containerOlive = toon({ map: containerOliveTex });
-  const mesaRock = toon({ color: 0x6ea662 }); // Lush green Ghibli rolling hills!
+  const sandGround = matte({ map: sandTex, roughness: 0.94, metalness: 0 });
+  const desertOuter = matte({ map: desertOuterTex, roughness: 0.95, metalness: 0 });
+  const asphaltGround = matte({ map: asphaltTex, roughness: 0.9, metalness: 0.03 });
+  const mirageGround = matte({ map: mirageGroundTex, roughness: 0.92, metalness: 0 });
+  const sandstoneWall = matte({ map: brickTex, roughness: 0.86 });
+  const sandstoneTrim = matte({ map: roofTileTex, roughness: 0.78 });
+  const mirageWall = matte({ map: mirageWallTex, roughness: 0.86 });
+  const warehouseWall = matte({ map: warehouseWallTex, roughness: 0.85 });
+  const concreteBarrier = matte({ map: concreteTex, roughness: 0.88 });
+  const crateWood = matte({ map: crateTex, roughness: 0.82 });
+  const crateTrim = matte({ color: 0x6b4a30, roughness: 0.78 });
+  const containerBlue = matte({ map: containerBlueTex, roughness: 0.62, metalness: 0.25 });
+  const containerRust = matte({ map: containerRustTex, roughness: 0.65, metalness: 0.22 });
+  const containerOlive = matte({ map: containerOliveTex, roughness: 0.65, metalness: 0.22 });
+  const mesaRock = matte({ color: 0x579672, roughness: 0.94, metalness: 0 });
 
-  // Painterly Ghibli foliage & terracotta roof materials
-  const foliageLight = toon({ color: 0x7bc25d });
-  const foliageMid = toon({ color: 0x53994b });
-  const foliageDark = toon({ color: 0x3b763e });
-  const treeTrunk = toon({ color: 0x7c563a });
-  const roofTile = toon({ color: 0xc95e45 });
+  // Vivid Windpost oak foliage & terracotta roof materials
+  const foliageLight = matte({ color: 0x91bd43, roughness: 0.86, metalness: 0 });
+  const foliageMid = matte({ color: 0x549e44, roughness: 0.88, metalness: 0 });
+  const foliageDark = matte({ color: 0x2a7659, roughness: 0.9, metalness: 0 });
+  const treeTrunk = matte({ color: 0x845739, roughness: 0.92, metalness: 0 });
+  const roofTile = matte({ map: roofTileTex, roughness: 0.76 });
+
+  // Windpost cottage, windmill, flowerbox, and street lantern materials
+  const plasterCream = matte({ color: 0xffedc6, roughness: 0.88 });
+  const plasterWarm = matte({ color: 0xffe2a6, roughness: 0.88 });
+  const shutterSage = matte({ color: 0x637d69, roughness: 0.8 });
+  const windowGlass = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b6366,
+      emissive: 0x26484b,
+      emissiveIntensity: 0.25,
+      roughness: 0.22,
+      metalness: 0.35,
+    })
+  );
+  const terracottaRoof = matte({ map: roofTileTex, roughness: 0.76 });
+  const windmillSail = matte({ color: 0xffefc2, roughness: 0.9, side: THREE.DoubleSide });
+  const fenceWood = matte({ color: 0x9c6036, roughness: 0.86 });
+  const chimneyBrick = matte({ color: 0x9d7964, roughness: 0.88 });
+  const lanternGlow = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff5c0,
+      emissive: 0xffc857,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    })
+  );
+  const flowerCoral = matte({ color: 0xf6724c, roughness: 0.82 });
 
   const siteADecal = regMat(createSiteDecalMaterial('A', maxAniso));
   if (siteADecal.map) textures.push(siteADecal.map);
   const siteBDecal = regMat(createSiteDecalMaterial('B', maxAniso));
   if (siteBDecal.map) textures.push(siteBDecal.map);
 
-  // Warm Ghibli-shaded weapon materials (weathered blued steel, walnut stock, antique brass)
-  const gunMetal = toon({ color: 0x3e4756 });
-  const gunChrome = toon({ color: 0xe6e4da });
-  const gunWood = toon({ color: 0xb86d38 });
-  const gunGold = toon({ color: 0xebb948, emissive: 0x4a3408, emissiveIntensity: 0.22 });
-  const gunGrip = toon({ color: 0x332c28 });
-  const gunOlive = toon({ color: 0x568259 });
-  const gunHolo = toon({ color: 0x45e898, emissive: 0x22c55e, emissiveIntensity: 1.25 });
-  const gloveFabric = toon({ color: 0x4c3d34 });
-  const sleeveFabric = toon({ color: 0x4a7aa6 });
+  // Calibrated PBR first-person weapon & aviator hand materials (gleaming metal, oiled walnut, leather)
+  const gunMetal = regMat(
+    new THREE.MeshStandardMaterial({
+      map: gunMetalTex,
+      color: 0x74899c,
+      roughness: 0.34,
+      metalness: 0.82,
+    })
+  );
+  const gunDarkSteel = regMat(
+    new THREE.MeshStandardMaterial({
+      map: gunMetalTex,
+      color: 0x3a4754,
+      roughness: 0.42,
+      metalness: 0.76,
+    })
+  );
+  const gunChrome = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe6eaee,
+      roughness: 0.2,
+      metalness: 0.92,
+    })
+  );
+  const gunWood = regMat(
+    new THREE.MeshStandardMaterial({
+      map: gunWoodTex,
+      color: 0xd48e58,
+      roughness: 0.52,
+      metalness: 0.04,
+    })
+  );
+  const gunGold = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4c45c,
+      emissive: 0x4a2f06,
+      emissiveIntensity: 0.14,
+      roughness: 0.26,
+      metalness: 0.88,
+    })
+  );
+  const gunGrip = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x20262d,
+      roughness: 0.84,
+      metalness: 0.08,
+    })
+  );
+  const gunOlive = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b6e52,
+      roughness: 0.52,
+      metalness: 0.22,
+    })
+  );
+  const gunHolo = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6ff5cf,
+      emissive: 0x24d8b4,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+      metalness: 0.1,
+    })
+  );
+  const scopeLens = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x205d72,
+      emissive: 0x164a5c,
+      emissiveIntensity: 0.45,
+      roughness: 0.08,
+      metalness: 0.75,
+    })
+  );
+  const gloveFabric = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4d3326,
+      roughness: 0.68,
+      metalness: 0.04,
+    })
+  );
+  const gloveCuff = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe9d8b4,
+      roughness: 0.76,
+      metalness: 0.05,
+    })
+  );
+  const sleeveFabric = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x225a7a,
+      roughness: 0.78,
+      metalness: 0.04,
+    })
+  );
+  const skinTone = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe4b58f,
+      roughness: 0.72,
+      metalness: 0.0,
+    })
+  );
 
-  // Laputa / Steampunk interactive architecture materials
-  const steelBridge = toon({ color: 0x8a7965 }); // Warm stone & timber viaduct
-  const pipeMetal = toon({ color: 0xb8764c }); // Laputa riveted copper/bronze pipe
-  const ventDark = toon({ color: 0x627068 }); // Mossy slate wind-tunnel arch
-  const jumpPadGlow = toon({
-    color: 0x66e8c8,
-    emissive: 0x2ec4a6,
-    emissiveIntensity: 1.05,
-  });
-  const portalCyan = toon({
-    color: 0x6ce8d6,
-    emissive: 0x2ab7a9,
-    emissiveIntensity: 1.15,
-    transparent: true,
-    opacity: 0.82,
-    side: THREE.DoubleSide,
-  });
-  const portalAmber = toon({
-    color: 0xffd066,
-    emissive: 0xe89c2e,
-    emissiveIntensity: 1.15,
-    transparent: true,
-    opacity: 0.82,
-    side: THREE.DoubleSide,
-  });
+  // Interactive architecture materials
+  const steelBridge = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x948066, roughness: 0.68, metalness: 0.26 })
+  );
+  const pipeMetal = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xc27a46, roughness: 0.46, metalness: 0.58 })
+  );
+  const ventDark = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x566862, roughness: 0.65, metalness: 0.35 })
+  );
+  const jumpPadGlow = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x83ebc1,
+      emissive: 0x2ec4a6,
+      emissiveIntensity: 1.1,
+      roughness: 0.28,
+      metalness: 0.25,
+    })
+  );
+  const portalCyan = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x83ebc1,
+      emissive: 0x2ab7a9,
+      emissiveIntensity: 1.2,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      roughness: 0.2,
+    })
+  );
+  const portalAmber = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffcf6b,
+      emissive: 0xe89c2e,
+      emissiveIntensity: 1.2,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      roughness: 0.2,
+    })
+  );
 
-  // Extraction mode loot chest & extraction beacon materials
-  const lootCommon = toon({ color: 0x6ea862 });
-  const lootRare = toon({ color: 0x4999d6, emissive: 0x1e5c94, emissiveIntensity: 0.22 });
-  const lootEpic = toon({ color: 0xf2bc44, emissive: 0x996512, emissiveIntensity: 0.35 });
+  // Extraction mode loot chest & beacon materials
+  const lootCommon = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x6ea862, roughness: 0.65, metalness: 0.15 })
+  );
+  const lootRare = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b96c8,
+      emissive: 0x1e5c94,
+      emissiveIntensity: 0.28,
+      roughness: 0.48,
+      metalness: 0.35,
+    })
+  );
+  const lootEpic = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffcf6b,
+      emissive: 0xa66e14,
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+      metalness: 0.72,
+    })
+  );
   const extractGlow = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0x4ade80,
+      color: 0x83ebc1,
       transparent: true,
       opacity: 0.34,
       side: THREE.DoubleSide,
@@ -611,14 +972,23 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   );
 
   // Grenade materials
-  const smokeCanMat = toon({ color: 0x697d76 });
-  const flashCanMat = toon({ color: 0xd6d9cf });
-  const molotovGlassMat = toon({ color: 0xd97332 });
-  const molotovClothMat = toon({
-    color: 0xff9438,
-    emissive: 0xf97316,
-    emissiveIntensity: 0.85,
-  });
+  const smokeCanMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c7c66, roughness: 0.54, metalness: 0.32 })
+  );
+  const flashCanMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xe4e0d2, roughness: 0.38, metalness: 0.52 })
+  );
+  const molotovGlassMat = regMat(
+    new THREE.MeshStandardMaterial({ color: 0xd96c2c, roughness: 0.18, metalness: 0.15 })
+  );
+  const molotovClothMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff9438,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.05,
+      roughness: 0.6,
+    })
+  );
 
   return {
     toonGradient,
@@ -644,17 +1014,31 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     foliageDark,
     treeTrunk,
     roofTile,
+    plasterCream,
+    plasterWarm,
+    shutterSage,
+    windowGlass,
+    terracottaRoof,
+    windmillSail,
+    fenceWood,
+    chimneyBrick,
+    lanternGlow,
+    flowerCoral,
     siteADecal,
     siteBDecal,
     gunMetal,
+    gunDarkSteel,
     gunChrome,
     gunWood,
     gunGold,
     gunGrip,
     gunOlive,
     gunHolo,
+    scopeLens,
     gloveFabric,
+    gloveCuff,
     sleeveFabric,
+    skinTone,
     steelBridge,
     pipeMetal,
     ventDark,

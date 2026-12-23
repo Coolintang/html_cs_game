@@ -607,6 +607,17 @@ export interface RadarBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+  isTall?: boolean;
+}
+
+export interface DamagePopup {
+  id: number;
+  x: number; // viewport % (0..100)
+  y: number; // viewport % (0..100)
+  amount: number;
+  isHead: boolean;
+  isKill: boolean;
+  alpha: number; // 0..1
 }
 
 export interface HudSnapshot {
@@ -628,6 +639,7 @@ export interface HudSnapshot {
   ammo: number;
   reserve: number;
   reloading: boolean;
+  reloadProgress: number;
   scopeLevel: 0 | 1 | 2;
   flashBlind: number;
   portalFlash: number;
@@ -651,7 +663,8 @@ export interface HudSnapshot {
   playMode: 'lobby' | 'playing';
   dragLookFallback: boolean;
   crosshairSpreadPx: number;
-  hitmarker: 'none' | 'body' | 'head';
+  hitmarker: 'none' | 'body' | 'head' | 'kill';
+  damagePopups: DamagePopup[];
   damageFlash: number;
   botCount: number;
   playerX: number;

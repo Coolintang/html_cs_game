@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BotIcon as Bot,
   MapIcon,
+  MaximizeIcon,
   PlayIcon as Play,
   SlidersHorizontalIcon as SlidersHorizontal,
   Trash2Icon as Trash2,
@@ -45,6 +46,22 @@ interface LobbyOverlayProps {
 
 const MAP_LIST: MapId[] = ['dust2', 'warehouse', 'mirage'];
 
+const MAP_WEATHER: Record<MapId, string> = {
+  dust2: '晴朗 · 谷地微风',
+  warehouse: '碧空 · 港湾海风',
+  mirage: '晚霞 · 庭院暖风',
+};
+
+const LOBBY_MOTES = [
+  { left: '14%', top: '78%', size: 5, dur: '11s', delay: '0s' },
+  { left: '34%', top: '86%', size: 4, dur: '14s', delay: '-3s' },
+  { left: '52%', top: '72%', size: 6, dur: '12s', delay: '-6s' },
+  { left: '68%', top: '84%', size: 4, dur: '15s', delay: '-2s' },
+  { left: '82%', top: '76%', size: 5, dur: '13s', delay: '-8s' },
+  { left: '44%', top: '60%', size: 3, dur: '10s', delay: '-5s' },
+  { left: '74%', top: '52%', size: 4, dur: '16s', delay: '-9s' },
+];
+
 export function LobbyOverlay({
   hud,
   playerName,
@@ -82,87 +99,171 @@ export function LobbyOverlay({
             ? '加入 T 突击'
             : '团队竞技 (自动分队)';
 
+  const handleToggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-between p-4 md:p-8 pointer-events-none overflow-y-auto">
-      {/* Subtle directional scrim leaving the sunlit 3D arena visible on the right */}
+      {/* Windpost directional coastal-teal scrim keeping sunlit windmill & valley bright on the right */}
       <div
         className="pointer-events-none fixed inset-0 -z-10"
         style={{
           background:
-            'linear-gradient(105deg, rgba(16, 18, 22, 0.90) 0%, rgba(16, 18, 22, 0.62) 48%, rgba(16, 18, 22, 0.14) 100%)',
+            'linear-gradient(90deg, rgba(3, 27, 41, 0.86) 0%, rgba(7, 36, 54, 0.60) 36%, rgba(18, 57, 72, 0.14) 64%, transparent 82%)',
         }}
       />
 
-      {/* Main Tactical Deployment Panel */}
-      <div className="pointer-events-auto my-auto w-full max-w-[508px] bg-[#12161d]/95 border border-white/12 border-t-2 border-t-amber-500 p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-wide text-white leading-tight">
-              CS:WEB <span className="text-amber-400">4K</span>
-            </h1>
-            <p className="mt-1 text-xs text-slate-300/85">
-              宫崎骏手绘画风 · 11把差异弹道枪械 · 团队竞技 / 混战 / 搜打撤
-            </p>
+      {/* Subtle drifting sunlit golden pollen motes (compositor-only CSS animation) */}
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+        {LOBBY_MOTES.map((m, i) => (
+          <span
+            key={i}
+            className="windpost-mote absolute rounded-full bg-[#ffe8a3]"
+            style={
+              {
+                left: m.left,
+                top: m.top,
+                width: `${m.size}px`,
+                height: `${m.size}px`,
+                boxShadow: '0 0 8px rgba(255, 224, 147, 0.7)',
+                '--mote-dur': m.dur,
+                '--mote-delay': m.delay,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      {/* Top-Right Windpost Circular Utility Controls */}
+      <div className="pointer-events-auto fixed right-5 top-5 z-40 flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-label={muted ? '开启音效' : '静音'}
+          title={muted ? '开启音效' : '静音'}
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
+        >
+          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowControls((v) => !v)}
+          aria-label="按键与灵敏度设置"
+          title="按键与灵敏度设置"
+          className={`flex h-10 w-10 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+            showControls
+              ? 'border-[#ffcf6b] bg-[#ffcf6b]/20 text-[#ffcf6b]'
+              : 'border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50]'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleFullscreen}
+          aria-label="切换全屏"
+          title="切换全屏"
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
+        >
+          <MaximizeIcon className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Left-Anchored Windpost Editorial Deployment Column */}
+      <div className="pointer-events-auto my-auto w-full max-w-[504px] py-2">
+        {/* Windpost Winged Crest + Brand Lockup */}
+        <div className="mb-3.5">
+          <div className="flex items-center gap-2 text-xs tracking-[0.22em] text-[#ffcf6b]">
+            <svg
+              width="20"
+              height="14"
+              viewBox="0 0 28 18"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0"
+            >
+              <path
+                d="M14 2L17 7H26L19 11L22 16L14 13L6 16L9 11L2 7H11L14 2Z"
+                fill="#ffcf6b"
+                stroke="#fff7dd"
+                strokeWidth="1"
+              />
+            </svg>
+            <span style={{ fontFamily: 'Georgia, serif' }}>WINDPOST · CS:WEB 4K</span>
           </div>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? '开启音效' : '静音'}
-            className="flex h-9 w-9 items-center justify-center border border-white/10 bg-[#181f2b] text-slate-300 hover:text-white hover:border-white/25 transition-colors cursor-pointer shrink-0"
+
+          <h1
+            className="font-serif-display mt-1 text-3xl sm:text-4xl font-black tracking-wider text-[#fff7dd] leading-tight"
+            style={{ textShadow: '0 3px 20px rgba(12, 42, 56, 0.72)' }}
           >
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          </button>
+            风之哨站 <span className="text-[#ffcf6b]">4K</span>
+          </h1>
+
+          {/* Windpost diamond-centered hairline gold divider */}
+          <div className="mt-2.5 flex items-center gap-2.5">
+            <div className="h-px flex-1 bg-gradient-to-r from-[#ffcf6b]/80 via-[#ffdfa9]/45 to-transparent" />
+            <span className="text-[10px] text-[#ffcf6b]" aria-hidden="true">
+              ◆
+            </span>
+            <div className="h-px w-24 bg-gradient-to-l from-transparent to-[#ffdfa9]/45" />
+          </div>
+
+          {/* Unboxed clean metadata strip */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#e8eedc]">
+            <span className={hud.connected ? 'text-[#83ebc1] font-semibold' : 'text-[#ffcf6b] font-semibold'}>
+              {hud.connected ? '联机服已连接' : '正在重连服务器'}
+            </span>
+            <span className="text-[#ffdfa9]/40" aria-hidden="true">·</span>
+            <span className="font-mono-num">在线 {hud.lobbyStats.total} 人</span>
+            {hud.connected && (
+              <>
+                <span className="text-[#ffdfa9]/40" aria-hidden="true">·</span>
+                <span className="font-mono-num">{hud.pingMs} ms</span>
+              </>
+            )}
+            <span className="text-[#ffdfa9]/40" aria-hidden="true">·</span>
+            <span className="font-mono-num">AI 守卫 {hud.botCount}</span>
+            {hud.stashTotal > 0 && (
+              <>
+                <span className="text-[#ffdfa9]/40" aria-hidden="true">·</span>
+                <span className="font-mono-num font-semibold text-[#83ebc1]">
+                  仓库资产 {hud.stashTotal}
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Live server metadata */}
-        <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-white/8 py-2 text-xs text-slate-300">
-          <span className={hud.connected ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
-            {hud.connected ? '联机服已连接' : '正在重连服务器'}
-          </span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <span className="font-mono-num">全服在线 {hud.lobbyStats.total} 人</span>
-          {hud.connected && (
-            <>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono-num">延迟 {hud.pingMs} ms</span>
-            </>
+        {/* Translucent Coastal-Teal Configuration Card */}
+        <div className="rounded-[12px] border border-[#ffdfa9]/45 bg-[#092534]/85 p-4 shadow-2xl space-y-3">
+          {hud.serverError && (
+            <div className="rounded-[8px] border border-[#ff6846]/55 bg-[#4a1c1a]/75 px-3 py-2 text-xs text-[#ffdfd6]">
+              {hud.serverError}
+            </div>
           )}
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <span className="font-mono-num">当前 AI {hud.botCount} 个</span>
-          {hud.stashTotal > 0 && (
-            <>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono-num text-emerald-400 font-medium">
-                仓库资产 {hud.stashTotal}
-              </span>
-            </>
+
+          {hud.webglError && (
+            <div className="rounded-[8px] border border-[#ffcf6b]/55 bg-[#423214]/75 px-3 py-2 text-xs text-[#fff1c2]">
+              {hud.webglError}
+            </div>
           )}
-        </div>
 
-        {hud.serverError && (
-          <div className="mt-3 border border-red-500/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-200">
-            {hud.serverError}
-          </div>
-        )}
+          {hud.isFirefox && (
+            <div className="rounded-[8px] border border-[#83ebc1]/40 bg-[#0d3a46]/80 px-3 py-2 text-xs text-[#daf7ec] leading-relaxed">
+              检测到 Firefox：已自动启用 <span className="font-semibold text-[#ffcf6b]">C 键下蹲</span>，防止 Ctrl+W 误关标签页。
+            </div>
+          )}
 
-        {hud.webglError && (
-          <div className="mt-3 border border-amber-500/40 bg-amber-950/50 px-3.5 py-2 text-xs text-amber-200">
-            {hud.webglError}
-          </div>
-        )}
-
-        {hud.isFirefox && (
-          <div className="mt-3 border border-sky-500/35 bg-sky-950/45 px-3.5 py-2 text-xs text-sky-200 leading-relaxed">
-            检测到 Firefox：火狐强制保留 <span className="font-mono text-white">Ctrl+W</span> 关闭标签页，已自动启用 <span className="font-semibold text-amber-300">C 键下蹲</span> 避免误触。
-          </div>
-        )}
-
-        <div className="mt-3.5 space-y-3">
-          {/* Player Callsign & Room Side-by-Side */}
+          {/* Callsign & Room */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label htmlFor="callsign-input" className="block text-xs font-medium text-slate-400 mb-1">
-                玩家昵称
+              <label htmlFor="callsign-input" className="block text-xs font-medium text-[#d8e6dc] mb-1">
+                玩家代号
               </label>
               <input
                 id="callsign-input"
@@ -171,13 +272,13 @@ export function LobbyOverlay({
                 value={playerName}
                 onChange={(e) => onChangeName(e.target.value)}
                 placeholder="输入代号"
-                className="w-full border border-white/12 bg-[#0b0e14] px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-sm text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="room-input" className="block text-xs font-medium text-slate-400 mb-1">
-                联机房间号
+              <label htmlFor="room-input" className="block text-xs font-medium text-[#d8e6dc] mb-1">
+                联机房间
               </label>
               <input
                 id="room-input"
@@ -186,12 +287,12 @@ export function LobbyOverlay({
                 value={roomId}
                 onChange={(e) => onChangeRoom(e.target.value)}
                 placeholder="dust2-public"
-                className="w-full border border-white/12 bg-[#0b0e14] px-3 py-1.5 text-sm font-mono text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-sm font-mono text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
               />
             </div>
           </div>
 
-          {/* Active room quick-select buttons */}
+          {/* Active room quick-select */}
           <div className="flex flex-wrap items-center gap-1.5">
             {hud.lobbyStats.list.map((room) => {
               const selected = roomId.trim().toLowerCase() === room.roomId.toLowerCase();
@@ -211,25 +312,25 @@ export function LobbyOverlay({
                     onChangeMap(room.mapId);
                     onChangeGameMode(room.gameMode);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                  className={`inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                     selected
-                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-300'
-                      : 'border-white/10 bg-[#171d29] text-slate-300 hover:border-white/25 hover:text-white'
+                      ? 'border-[#ffcf6b] bg-[#ffcf6b]/20 text-[#ffe8a3]'
+                      : 'border-[#ffdfa9]/28 bg-[#112e3d]/80 text-[#dfeadf] hover:border-[#ffdfa9]/65 hover:text-[#fff7dd]'
                   }`}
                 >
-                  <Users className="h-3 w-3" />
+                  <Users className="h-3 w-3 text-[#ffcf6b]" />
                   <span className="font-mono">{room.roomId}</span>
-                  <span className="text-slate-400">
+                  <span className="text-[#b5cfc7]">
                     · {rMap.name} · {modeTag}
                   </span>
                   {room.gameMode === 'tdm' ? (
                     <span className="font-mono-num text-[11px]">
-                      <span className="text-sky-400">{room.ctCount}</span>
-                      <span className="text-slate-500">/</span>
-                      <span className="text-amber-400">{room.tCount}</span>
+                      <span className="text-[#78d2f2]">{room.ctCount}</span>
+                      <span className="text-[#88a8a8]">/</span>
+                      <span className="text-[#ffcf6b]">{room.tCount}</span>
                     </span>
                   ) : (
-                    <span className="font-mono-num text-slate-400">
+                    <span className="font-mono-num text-[#b5cfc7]">
                       {room.count}/{room.max}
                     </span>
                   )}
@@ -238,26 +339,26 @@ export function LobbyOverlay({
             })}
           </div>
 
-          {/* 3-Mode Selector & Faction / Extraction Rules */}
+          {/* 3-Mode Selector & Faction / Extraction Strip */}
           <div className="space-y-2">
             <div>
-              <span className="block text-xs font-medium text-slate-400 mb-1">对战模式</span>
-              <div className="grid grid-cols-3 gap-1 bg-[#0b0e14] p-1 border border-white/10">
+              <span className="block text-xs font-medium text-[#d8e6dc] mb-1">对战模式</span>
+              <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
                 {(
                   [
-                    { id: 'tdm', label: '团队竞技', activeClass: 'bg-amber-500 text-slate-950' },
-                    { id: 'ffa', label: '个人混战', activeClass: 'bg-amber-500 text-slate-950' },
-                    { id: 'extraction', label: '搜打撤模式', activeClass: 'bg-emerald-500 text-slate-950' },
+                    { id: 'tdm', label: '团队竞技', activeClass: 'bg-[#ffcf6b] text-[#173036]' },
+                    { id: 'ffa', label: '个人混战', activeClass: 'bg-[#ffcf6b] text-[#173036]' },
+                    { id: 'extraction', label: '搜打撤模式', activeClass: 'bg-[#83ebc1] text-[#102d36]' },
                   ] as const
                 ).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => onChangeGameMode(m.id)}
-                    className={`px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`rounded-[6px] px-2 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       gameMode === m.id
                         ? m.activeClass
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                     }`}
                   >
                     {m.label}
@@ -267,22 +368,22 @@ export function LobbyOverlay({
             </div>
 
             {gameMode === 'tdm' ? (
-              <div className="grid grid-cols-3 gap-1 bg-[#0b0e14] p-1 border border-white/10">
+              <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
                 {(
                   [
-                    { id: 'auto', label: '自动分队', activeClass: 'bg-amber-500 text-slate-950' },
-                    { id: 'CT', label: 'CT 反恐阵营', activeClass: 'bg-sky-500 text-slate-950' },
-                    { id: 'T', label: 'T 突击阵营', activeClass: 'bg-amber-500 text-slate-950' },
+                    { id: 'auto', label: '自动分队', activeClass: 'bg-[#ffcf6b] text-[#173036]' },
+                    { id: 'CT', label: 'CT 蓝翼卫队', activeClass: 'bg-[#5bc0eb] text-[#0c2633]' },
+                    { id: 'T', label: 'T 赤铜突击', activeClass: 'bg-[#ff8a5b] text-[#1f1812]' },
                   ] as const
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeTeamChoice(opt.id)}
-                    className={`px-1.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`rounded-[6px] px-1.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       teamChoice === opt.id
                         ? opt.activeClass
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                     }`}
                   >
                     {opt.label}
@@ -290,26 +391,26 @@ export function LobbyOverlay({
                 ))}
               </div>
             ) : gameMode === 'extraction' ? (
-              <div className="flex items-center justify-between gap-3 border border-emerald-500/30 bg-emerald-950/35 px-3 py-2 text-xs text-emerald-100">
-                <span>按 E 搜物资箱与敌方掉落 · 躲避缩圈 · 绿色光柱守候 5 秒带出战利品</span>
-                <span className="font-mono-num font-bold text-emerald-300 whitespace-nowrap shrink-0">
+              <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[#83ebc1]/40 bg-[#0c353a]/80 px-3 py-2 text-xs text-[#dcf7eb]">
+                <span>按 E 搜秘宝盒与掉落 · 躲避缩圈 · 翠绿光柱守候 5 秒撤离</span>
+                <span className="font-mono-num font-bold text-[#83ebc1] whitespace-nowrap shrink-0">
                   仓库 {hud.stashTotal}
                 </span>
               </div>
             ) : (
-              <div className="flex h-[32px] items-center justify-center border border-white/10 bg-[#0b0e14] px-2 text-xs text-slate-400">
-                全场自由对抗 · 无友军保护 · 击杀赚积分 B 键购枪
+              <div className="flex h-[32px] items-center justify-center rounded-[8px] border border-[#ffdfa9]/22 bg-[#071e2a]/75 px-2 text-xs text-[#c5dcd4]">
+                全场自由对抗 · 击杀赚积分 B 键购枪与投掷物
               </div>
             )}
           </div>
 
-          {/* 3-Map Selector (switches live 3D arena immediately) */}
+          {/* 3-Map Selector (switches live 3D valley immediately) */}
           <div>
-            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1">
-              <MapIcon className="h-3.5 w-3.5 text-amber-400" />
-              战区地图选择（实时预览）
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[#d8e6dc] mb-1">
+              <MapIcon className="h-3.5 w-3.5 text-[#ffcf6b]" />
+              哨站地图（实时 3D 预览）
             </span>
-            <div className="grid grid-cols-3 gap-1.5 bg-[#090c12] p-1 border border-white/10">
+            <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {MAP_LIST.map((id) => {
                 const m = MAPS[id];
                 const active = mapId === id;
@@ -318,16 +419,16 @@ export function LobbyOverlay({
                     key={id}
                     type="button"
                     onClick={() => onChangeMap(id)}
-                    className={`px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                    className={`rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
                       active
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        ? 'bg-[#ffcf6b] text-[#173036] font-bold'
+                        : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                     }`}
                   >
-                    <div className="text-xs font-semibold leading-tight whitespace-nowrap">{m.name}</div>
+                    <div className="text-xs font-bold leading-tight whitespace-nowrap">{m.name}</div>
                     <div
                       className={`mt-0.5 font-mono text-[10px] leading-tight whitespace-nowrap ${
-                        active ? 'text-slate-900/80' : 'text-slate-500'
+                        active ? 'text-[#173036]/75' : 'text-[#8db0ad]'
                       }`}
                     >
                       {id.toUpperCase()}
@@ -338,13 +439,13 @@ export function LobbyOverlay({
             </div>
           </div>
 
-          {/* Quality Preset Segmented Control */}
+          {/* Quality Preset */}
           <div>
-            <span className="block text-xs font-medium text-slate-400 mb-1">渲染画质预设</span>
-            <div className="grid grid-cols-3 gap-1.5 bg-[#090c12] p-1 border border-white/10">
+            <span className="block text-xs font-medium text-[#d8e6dc] mb-1">画面清晰度</span>
+            <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {(
                 [
-                  { id: '4k', label: '4K UHD', sub: '3840×2160' },
+                  { id: '4k', label: '4K 超清', sub: '3840×2160' },
                   { id: '1080p', label: '1080p', sub: '1920×1080' },
                   { id: 'native', label: '原生流畅', sub: '自适应 DPR' },
                 ] as const
@@ -355,16 +456,16 @@ export function LobbyOverlay({
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeQuality(opt.id)}
-                    className={`px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                    className={`rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
                       active
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        ? 'bg-[#ffcf6b] text-[#173036] font-bold'
+                        : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                     }`}
                   >
-                    <div className="text-xs font-semibold leading-tight whitespace-nowrap">{opt.label}</div>
+                    <div className="text-xs font-bold leading-tight whitespace-nowrap">{opt.label}</div>
                     <div
-                      className={`mt-0.5 font-mono-num text-[11px] leading-tight whitespace-nowrap ${
-                        active ? 'text-slate-900/80' : 'text-slate-500'
+                      className={`mt-0.5 font-mono-num text-[10px] leading-tight whitespace-nowrap ${
+                        active ? 'text-[#173036]/75' : 'text-[#8db0ad]'
                       }`}
                     >
                       {opt.sub}
@@ -375,53 +476,56 @@ export function LobbyOverlay({
             </div>
           </div>
 
-          {/* Primary Action */}
+          {/* Windpost Golden 3D-Lip Primary Deploy CTA */}
           <button
             type="button"
             onClick={onDeploy}
-            className="flex w-full items-center justify-center gap-2 bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400 active:bg-amber-600 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex w-full items-center justify-center gap-2 rounded-[10px] border-b-[3px] border-[#b87d36] px-5 py-2.5 text-sm font-extrabold text-[#1b3438] shadow-lg transition-transform active:translate-y-[1px] cursor-pointer whitespace-nowrap"
+            style={{
+              background: 'linear-gradient(180deg, #ffe093 0%, #ffc255 100%)',
+            }}
           >
             <Play className="h-4 w-4 fill-current" />
-            部署至「{currentMap.name}」· {teamLabel}
+            出发部署「{currentMap.name}」· {teamLabel}
           </button>
 
-          {/* Secondary Utility Actions */}
+          {/* Secondary Actions */}
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={onAddBot}
-              className="flex items-center justify-center gap-1.5 border border-white/10 bg-[#151c28] px-3 py-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 rounded-[8px] border border-[#ffdfa9]/35 bg-[#112e3d]/85 px-3 py-2 text-xs font-medium text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Bot className="h-3.5 w-3.5 text-amber-400" />
-              添加 AI
+              <Bot className="h-3.5 w-3.5 text-[#ffcf6b]" />
+              添加守卫
             </button>
             <button
               type="button"
               onClick={onClearBots}
               disabled={hud.botCount === 0}
-              className="flex items-center justify-center gap-1.5 border border-white/10 bg-[#151c28] px-3 py-2 text-xs font-medium text-slate-300 hover:border-white/25 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 rounded-[8px] border border-[#ffdfa9]/35 bg-[#112e3d]/85 px-3 py-2 text-xs font-medium text-[#d8e6dc] hover:border-[#ffcf6b] hover:text-[#fff7dd] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              清空 AI
+              清空守卫
             </button>
             <button
               type="button"
               onClick={() => setShowControls((v) => !v)}
-              className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 showControls
-                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                  : 'border-white/10 bg-[#151c28] text-slate-300 hover:border-white/25 hover:text-white'
+                  ? 'border-[#ffcf6b] bg-[#ffcf6b]/20 text-[#ffe8a3]'
+                  : 'border-[#ffdfa9]/35 bg-[#112e3d]/85 text-[#d8e6dc] hover:border-[#ffcf6b] hover:text-[#fff7dd]'
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              按键与灵敏度
+              按键灵敏度
             </button>
           </div>
 
           {showControls && (
-            <div className="space-y-3 border-t border-white/10 pt-3 text-xs text-slate-300">
+            <div className="space-y-3 border-t border-[#ffdfa9]/25 pt-3 text-xs text-[#dcebe2]">
               <div className="flex items-center justify-between gap-3">
-                <label htmlFor="sens-slider" className="text-slate-400 whitespace-nowrap">
+                <label htmlFor="sens-slider" className="text-[#c5dcd4] whitespace-nowrap">
                   鼠标灵敏度
                 </label>
                 <input
@@ -432,19 +536,19 @@ export function LobbyOverlay({
                   step={0.0002}
                   value={sensitivity}
                   onChange={(e) => onChangeSensitivity(Number(e.target.value))}
-                  className="w-40 accent-amber-500 cursor-pointer"
+                  className="w-40 accent-[#ffcf6b] cursor-pointer"
                 />
-                <span className="font-mono-num w-10 text-right text-slate-200">
+                <span className="font-mono-num w-10 text-right text-[#fff7dd]">
                   {(sensitivity * 1000).toFixed(1)}
                 </span>
               </div>
 
               <div>
-                <span className="block text-slate-400 mb-1.5">下蹲键位（防 Ctrl+W 误关标签页）</span>
-                <div className="grid grid-cols-3 gap-1 bg-[#090c12] p-1 border border-white/10">
+                <span className="block text-[#c5dcd4] mb-1.5">下蹲键位（防止 Ctrl+W 误关页签）</span>
+                <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-[#ffdfa9]/28 bg-[#071e2a]/85 p-1">
                   {(
                     [
-                      { id: 'c-toggle', label: 'C 切换 (火狐推荐)' },
+                      { id: 'c-toggle', label: 'C 切换 (推荐)' },
                       { id: 'c-hold', label: 'C 按住下蹲' },
                       { id: 'ctrl-hold', label: 'Ctrl / C 按住' },
                     ] as const
@@ -453,10 +557,10 @@ export function LobbyOverlay({
                       key={opt.id}
                       type="button"
                       onClick={() => onChangeCrouchBinding(opt.id)}
-                      className={`px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`rounded-[6px] px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         hud.crouchBinding === opt.id
-                          ? 'bg-amber-500 text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          ? 'bg-[#ffcf6b] text-[#173036]'
+                          : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                       }`}
                     >
                       {opt.label}
@@ -465,12 +569,12 @@ export function LobbyOverlay({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-400">
-                <div>B — 打开军备商店 (1-9/0 速购)</div>
-                <div>E — 搜索物资箱与掉落包</div>
-                <div>鼠标右键 — AWP 双倍开镜</div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[#b9d4cb]">
+                <div>B — 军备商店 (1-9/0 速购)</div>
+                <div>E — 搜索秘宝盒与掉落包</div>
+                <div>右键 — AWP 双倍开镜</div>
                 <div>4 / 5 / 6 / 7 — 烟 / 闪 / 火</div>
-                <div>下蹲 — 穿行地下通风管道</div>
+                <div>下蹲 — 穿行宽畅地下风道</div>
                 <div>
                   {hud.crouchBinding === 'c-toggle'
                     ? 'C 切换下蹲 · Shift 静步'
@@ -484,13 +588,21 @@ export function LobbyOverlay({
         </div>
       </div>
 
-      {/* Right-bottom quiet arena caption letting the 3D scene dominate */}
-      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none">
-        <div className="font-display text-xl font-bold tracking-wide text-white drop-shadow">
-          {currentMap.englishName}
+      {/* Windpost Bottom-Right Valley Atmosphere Caption */}
+      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none pb-1">
+        <div
+          className="font-serif-display text-2xl font-black tracking-widest text-[#fff7dd]"
+          style={{ textShadow: '0 2px 14px rgba(8, 30, 42, 0.85)' }}
+        >
+          {currentMap.name}
         </div>
-        <div className="mt-1 text-xs text-slate-200/85 drop-shadow">
-          {currentMap.tagline}
+        <div
+          className="mt-1 flex items-center gap-2 text-xs text-[#ffefc8]"
+          style={{ textShadow: '0 1px 10px rgba(8, 30, 42, 0.85)' }}
+        >
+          <span style={{ fontFamily: 'Georgia, serif' }}>{currentMap.englishName}</span>
+          <span aria-hidden="true">·</span>
+          <span>{MAP_WEATHER[mapId]}</span>
         </div>
       </div>
     </div>

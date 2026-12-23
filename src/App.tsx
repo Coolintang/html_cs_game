@@ -34,6 +34,7 @@ const INITIAL_HUD: HudSnapshot = {
   ammo: 12,
   reserve: 48,
   reloading: false,
+  reloadProgress: 0,
   scopeLevel: 0,
   flashBlind: 0,
   portalFlash: 0,
@@ -58,6 +59,7 @@ const INITIAL_HUD: HudSnapshot = {
   dragLookFallback: false,
   crosshairSpreadPx: 6,
   hitmarker: 'none',
+  damagePopups: [],
   damageFlash: 0,
   botCount: 3,
   playerX: 0,
@@ -192,7 +194,7 @@ export default function App() {
   };
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0b0e14]">
+    <main className="relative h-screen w-screen overflow-hidden bg-[#102d36]">
       {/* Dedicated isolated WebGL canvas container */}
       <div ref={canvasMountRef} className="h-full w-full" />
 

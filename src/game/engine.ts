@@ -23,6 +23,7 @@ import {
   WEAPONS,
   type BuyItemId,
   type CrouchBinding,
+  type DamagePopup,
   type ExtractionSummary,
   type ExtractionZoneDef,
   type GameMode,
@@ -53,12 +54,16 @@ const _tmpVecA = new THREE.Vector3();
 const _tmpVecB = new THREE.Vector3();
 const _tmpVecC = new THREE.Vector3();
 const _rayNdc = new THREE.Vector2();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _trajDummy = new THREE.Object3D();
 
 const GRENADE_GRAVITY = 19.5;
-const TRAJ_STEPS = 30;
+const TRAJ_STEPS = 34;
+const TRAJ_BEADS = 28;
 
 interface TracerEffect {
-  line: THREE.Line;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   life: number;
   maxLife: number;
 }
@@ -66,6 +71,23 @@ interface TracerEffect {
 interface ImpactEffect {
   mesh: THREE.Mesh;
   life: number;
+  maxLife: number;
+  vel?: THREE.Vector3;
+  gravity?: number;
+  expandRate?: number;
+  fadeMat?: THREE.MeshBasicMaterial;
+  disposeMat?: boolean;
+  faceCamera?: boolean;
+}
+
+interface WorldDamagePopup {
+  id: number;
+  pos: THREE.Vector3;
+  amount: number;
+  isHead: boolean;
+  isKill: boolean;
+  life: number;
+  maxLife: number;
 }
 
 interface ActiveGrenade {
@@ -225,11 +247,22 @@ export class CSGameEngine {
   private dropBagSeq = 1;
 
   private raycaster = new THREE.Raycaster();
-  private sparkGeo = new THREE.BoxGeometry(0.085, 0.085, 0.085);
-  private sparkMat = new THREE.MeshBasicMaterial({ color: 0xffe46b });
-  private decalGeo = new THREE.PlaneGeometry(0.11, 0.11);
+  private tracerGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 5);
+  private sparkGeo = new THREE.CylinderGeometry(0.014, 0.004, 0.24, 5);
+  private impactRingGeo = new THREE.RingGeometry(0.06, 0.14, 20);
+  private dustPuffGeo = new THREE.SphereGeometry(0.12, 7, 6);
+  private sparkMat = new THREE.MeshBasicMaterial({
+    color: 0xffe46b,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private decalGeo = new THREE.CircleGeometry(0.065, 10);
   private decalMat = new THREE.MeshBasicMaterial({
-    color: 0x161a26,
+    color: 0x1a1715,
+    transparent: true,
+    opacity: 0.88,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -253,24 +286,60 @@ export class CSGameEngine {
     blending: THREE.AdditiveBlending,
   });
 
-  // Pre-allocated grenade parabolic trajectory preview
+  // Pre-allocated vivid 3D beaded grenade parabolic trajectory preview + landing beacon & bounce ring
   private trajectoryPositions = new Float32Array(TRAJ_STEPS * 3);
   private trajectoryGeo = new THREE.BufferGeometry();
   private trajectoryMat = new THREE.LineBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
   });
   private trajectoryLine!: THREE.Line;
-  private landingRingGeo = new THREE.RingGeometry(0.28, 0.46, 20);
+  private trajectoryBeadGeo = new THREE.SphereGeometry(0.078, 8, 8);
+  private trajectoryBeadMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  private trajectoryBeads!: THREE.InstancedMesh;
+  private landingRingGeo = new THREE.RingGeometry(0.22, 0.42, 24);
   private landingRingMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.92,
     depthWrite: false,
   });
   private landingRing!: THREE.Mesh;
+  private landingOuterRingGeo = new THREE.RingGeometry(1.05, 1.24, 32);
+  private landingOuterRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  private landingOuterRing!: THREE.Mesh;
+  private landingBeaconGeo = new THREE.CylinderGeometry(0.04, 0.14, 1.45, 10, 1, true);
+  private landingBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  private landingBeacon!: THREE.Mesh;
+  private bounceRingGeo = new THREE.RingGeometry(0.14, 0.28, 16);
+  private bounceRingMat = new THREE.MeshBasicMaterial({
+    color: 0xfff5c0,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  private bounceRing!: THREE.Mesh;
 
   // Local player state
   private player = {
@@ -310,6 +379,8 @@ export class CSGameEngine {
     reserve: createInitialReserve(),
     reloading: false,
     reloadTimer: 0,
+    reloadStartAt: 0,
+    reloadDurationMs: 1,
     lastShotAt: 0,
     sprayIndex: 0,
     equipOffset: 0,
@@ -339,8 +410,10 @@ export class CSGameEngine {
   private recoilPitch = 0;
   private recoilYaw = 0;
   private crosshairSpreadPx = 6;
-  private hitmarker: 'none' | 'body' | 'head' = 'none';
+  private hitmarker: 'none' | 'body' | 'head' | 'kill' = 'none';
   private hitmarkerTimer = 0;
+  private worldPopups: WorldDamagePopup[] = [];
+  private popupSeq = 1;
   private damageFlash = 0;
   private flashBlind = 0;
   private portalFlash = 0;
@@ -483,21 +556,22 @@ export class CSGameEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Dedicated viewmodel pass prevents first-person weapons & hands from EVER clipping into walls
+    // Dedicated viewmodel pass with 58deg natural FPS FOV & RoomEnvironment IBL for crisp PBR guns
     this.viewmodelScene = new THREE.Scene();
-    this.viewmodelCamera = new THREE.PerspectiveCamera(68, w / Math.max(1, h), 0.03, 10);
+    this.viewmodelCamera = new THREE.PerspectiveCamera(58, w / Math.max(1, h), 0.03, 10);
     this.viewmodelScene.add(this.viewmodelCamera);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = this.envTexture;
+    this.viewmodelScene.environment = this.envTexture;
     pmrem.dispose();
 
-    // Warm sunlit Miyazaki / Studio Ghibli 3-point lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xd4f0ff, 0x7ea162, 1.0);
+    // Warm sunlit Miyazaki / Windpost 3-point lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0xd4f0ff, 0x7ea162, 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 1.9);
+    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.05);
     this.sunLight.position.set(48, 72, 34);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.camera.near = 12;
@@ -515,27 +589,49 @@ export class CSGameEngine {
     this.rimLight.position.set(-42, 34, -46);
     this.scene.add(this.rimLight);
 
-    // Synced warm Ghibli lighting for dedicated viewmodel scene
-    this.vmHemiLight = new THREE.HemisphereLight(0xd8f0ff, 0x877b62, 1.08);
+    // Synced warm Windpost lighting for dedicated PBR viewmodel scene
+    this.vmHemiLight = new THREE.HemisphereLight(0xdcf2ff, 0x8d7b5e, 1.12);
     this.viewmodelScene.add(this.vmHemiLight);
-    this.vmSunLight = new THREE.DirectionalLight(0xfff5db, 1.72);
-    this.vmSunLight.position.set(2.5, 4.0, 2.2);
+    this.vmSunLight = new THREE.DirectionalLight(0xfff6dc, 1.85);
+    this.vmSunLight.position.set(2.2, 3.8, 2.4);
     this.viewmodelScene.add(this.vmSunLight);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.mats = createArenaMaterials(maxAniso);
 
-    // Pre-allocate grenade trajectory preview objects
+    // Pre-allocate vivid 3D beaded grenade trajectory preview objects
     this.trajectoryGeo.setAttribute('position', new THREE.BufferAttribute(this.trajectoryPositions, 3));
     this.trajectoryLine = new THREE.Line(this.trajectoryGeo, this.trajectoryMat);
     this.trajectoryLine.visible = false;
     this.trajectoryLine.frustumCulled = false;
     this.scene.add(this.trajectoryLine);
 
+    this.trajectoryBeads = new THREE.InstancedMesh(
+      this.trajectoryBeadGeo,
+      this.trajectoryBeadMat,
+      TRAJ_BEADS
+    );
+    this.trajectoryBeads.visible = false;
+    this.trajectoryBeads.frustumCulled = false;
+    this.scene.add(this.trajectoryBeads);
+
     this.landingRing = new THREE.Mesh(this.landingRingGeo, this.landingRingMat);
     this.landingRing.rotation.x = -Math.PI / 2;
     this.landingRing.visible = false;
     this.scene.add(this.landingRing);
+
+    this.landingOuterRing = new THREE.Mesh(this.landingOuterRingGeo, this.landingOuterRingMat);
+    this.landingOuterRing.rotation.x = -Math.PI / 2;
+    this.landingOuterRing.visible = false;
+    this.scene.add(this.landingOuterRing);
+
+    this.landingBeacon = new THREE.Mesh(this.landingBeaconGeo, this.landingBeaconMat);
+    this.landingBeacon.visible = false;
+    this.scene.add(this.landingBeacon);
+
+    this.bounceRing = new THREE.Mesh(this.bounceRingGeo, this.bounceRingMat);
+    this.bounceRing.visible = false;
+    this.scene.add(this.bounceRing);
 
     this.buildCurrentMap('dust2');
 
@@ -1876,6 +1972,8 @@ export class CSGameEngine {
         const baseY = Number(prop.userData.baseY) || 0.55;
         const phase = Number(prop.userData.phase) || 0;
         prop.position.y = baseY + Math.sin(animT * 1.5 + phase) * 0.14;
+      } else if (prop.userData.anim === 'windmill') {
+        prop.rotation.z -= dt * 0.36;
       } else if (prop.userData.anim === 'drift') {
         prop.position.x = Math.sin(animT * 0.25) * 1.8;
         prop.position.y = Math.sin(animT * 0.4) * 0.5;
@@ -2228,11 +2326,16 @@ export class CSGameEngine {
       this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX, 12, dt);
       this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 10, dt);
       this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ, 10, dt);
+      this.weaponRig.updateMuzzleFlash(dt);
     }
 
-    if (this.loadout.activeSlot === 4 && this.loadout.grenadeCharging !== 'none') {
+    if (
+      this.loadout.activeSlot === 4 &&
+      this.loadout.grenades[this.loadout.activeGrenade] > 0 &&
+      !this.buyMenuOpen
+    ) {
       this.updateTrajectoryPreview();
-    } else if (this.trajectoryLine.visible) {
+    } else if (this.trajectoryLine.visible || this.trajectoryBeads.visible) {
       this.hideTrajectory();
     }
 
@@ -2385,31 +2488,40 @@ export class CSGameEngine {
 
   private hideTrajectory() {
     this.trajectoryLine.visible = false;
+    this.trajectoryBeads.visible = false;
     this.landingRing.visible = false;
+    this.landingOuterRing.visible = false;
+    this.landingBeacon.visible = false;
+    this.bounceRing.visible = false;
   }
 
   private updateTrajectoryPreview() {
-    const mode = this.loadout.grenadeCharging;
-    if (mode === 'none') {
-      this.hideTrajectory();
-      return;
-    }
+    const isCharging = this.loadout.grenadeCharging !== 'none';
+    const mode: 'high' | 'low' = this.loadout.grenadeCharging === 'low' ? 'low' : 'high';
 
     const gColor =
       this.loadout.activeGrenade === 'smoke'
-        ? 0x34d399
+        ? 0x2ef2a8
         : this.loadout.activeGrenade === 'flash'
-          ? 0x38bdf8
-          : 0xf97316;
+          ? 0x38d9ff
+          : 0xff7b24;
     this.trajectoryMat.color.setHex(gColor);
+    this.trajectoryMat.opacity = isCharging ? 0.92 : 0.62;
+    this.trajectoryBeadMat.color.setHex(gColor);
+    this.trajectoryBeadMat.opacity = isCharging ? 0.96 : 0.72;
     this.landingRingMat.color.setHex(gColor);
+    this.landingOuterRingMat.color.setHex(gColor);
+    this.landingBeaconMat.color.setHex(gColor);
 
     const { origin, vel } = this.computeGrenadeLaunch(mode);
     const pos = origin.clone();
     const v = vel.clone();
-    const simDt = 0.055;
+    const simDt = 0.048;
     let landingPoint = pos.clone();
     let landed = false;
+    let bouncePoint: THREE.Vector3 | null = null;
+    let bounceNormal = new THREE.Vector3(0, 1, 0);
+    let activeSteps = TRAJ_STEPS;
 
     for (let i = 0; i < TRAJ_STEPS; i++) {
       this.trajectoryPositions[i * 3] = pos.x;
@@ -2423,6 +2535,10 @@ export class CSGameEngine {
         const nz = pos.z + v.z * simDt;
 
         if (this.checkAabb(nx, pos.y, pos.z, 0.14, 0.12)) {
+          if (!bouncePoint) {
+            bouncePoint = pos.clone();
+            bounceNormal.set(v.x > 0 ? -1 : 1, 0, 0);
+          }
           v.x *= -0.45;
           v.z *= 0.78;
         } else {
@@ -2430,6 +2546,10 @@ export class CSGameEngine {
         }
 
         if (this.checkAabb(pos.x, pos.y, nz, 0.14, 0.12)) {
+          if (!bouncePoint) {
+            bouncePoint = pos.clone();
+            bounceNormal.set(0, 0, v.z > 0 ? -1 : 1);
+          }
           v.z *= -0.45;
           v.x *= 0.78;
         } else {
@@ -2441,11 +2561,19 @@ export class CSGameEngine {
           landingPoint.copy(pos);
           if (this.loadout.activeGrenade === 'molotov') {
             landed = true;
+            activeSteps = i + 1;
           } else {
+            if (!bouncePoint) {
+              bouncePoint = pos.clone();
+              bounceNormal.set(0, 1, 0);
+            }
             v.y = Math.abs(v.y) * 0.42;
             v.x *= 0.72;
             v.z *= 0.72;
-            if (v.lengthSq() < 0.8) landed = true;
+            if (v.lengthSq() < 0.8) {
+              landed = true;
+              activeSteps = i + 1;
+            }
           }
         } else if (this.checkAabb(pos.x, ny, pos.z, 0.14, 0.12)) {
           v.y *= -0.42;
@@ -2456,10 +2584,77 @@ export class CSGameEngine {
       }
     }
 
+    // Update animated 3D glowing beads gliding smoothly forward along the parabolic arc
+    const now = performance.now();
+    const travelPhase = (now * 0.0026) % 1;
+    const maxIdx = Math.max(2, activeSteps - 1);
+    for (let b = 0; b < TRAJ_BEADS; b++) {
+      const frac = ((b + travelPhase) / TRAJ_BEADS) * maxIdx;
+      const idx0 = Math.min(maxIdx - 1, Math.floor(frac));
+      const idx1 = Math.min(maxIdx, idx0 + 1);
+      const t = frac - idx0;
+
+      const bx = THREE.MathUtils.lerp(
+        this.trajectoryPositions[idx0 * 3],
+        this.trajectoryPositions[idx1 * 3],
+        t
+      );
+      const by = THREE.MathUtils.lerp(
+        this.trajectoryPositions[idx0 * 3 + 1],
+        this.trajectoryPositions[idx1 * 3 + 1],
+        t
+      );
+      const bz = THREE.MathUtils.lerp(
+        this.trajectoryPositions[idx0 * 3 + 2],
+        this.trajectoryPositions[idx1 * 3 + 2],
+        t
+      );
+
+      // Pulse bead scale larger near mid-arc & when actively charging
+      const normT = b / TRAJ_BEADS;
+      const pulse = (isCharging ? 1.18 : 0.86) * (0.65 + 0.55 * Math.sin(normT * Math.PI));
+      _trajDummy.position.set(bx, by, bz);
+      _trajDummy.scale.setScalar(pulse);
+      _trajDummy.updateMatrix();
+      this.trajectoryBeads.setMatrixAt(b, _trajDummy.matrix);
+    }
+    this.trajectoryBeads.instanceMatrix.needsUpdate = true;
+
     (this.trajectoryGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     this.trajectoryLine.visible = true;
-    this.landingRing.position.set(landingPoint.x, Math.max(0.05, landingPoint.y + 0.03), landingPoint.z);
+    this.trajectoryBeads.visible = true;
+
+    const ringY = Math.max(0.06, landingPoint.y + 0.03);
+    this.landingRing.position.set(landingPoint.x, ringY, landingPoint.z);
     this.landingRing.visible = true;
+
+    const blastScale =
+      this.loadout.activeGrenade === 'smoke'
+        ? 2.2
+        : this.loadout.activeGrenade === 'molotov'
+          ? 2.35
+          : 1.5;
+    const ringPulse = blastScale * (0.9 + 0.14 * Math.sin(now * 0.008));
+    this.landingOuterRing.position.set(landingPoint.x, ringY + 0.01, landingPoint.z);
+    this.landingOuterRing.scale.setScalar(ringPulse);
+    this.landingOuterRingMat.opacity = isCharging ? 0.62 : 0.36;
+    this.landingOuterRing.visible = true;
+
+    this.landingBeacon.position.set(landingPoint.x, ringY + 0.72, landingPoint.z);
+    this.landingBeaconMat.opacity = isCharging ? 0.5 : 0.28;
+    this.landingBeacon.visible = true;
+
+    if (bouncePoint && bouncePoint.distanceToSquared(landingPoint) > 0.6) {
+      this.bounceRing.position.copy(bouncePoint).addScaledVector(bounceNormal, 0.04);
+      this.bounceRing.lookAt(
+        bouncePoint.x + bounceNormal.x,
+        bouncePoint.y + bounceNormal.y,
+        bouncePoint.z + bounceNormal.z
+      );
+      this.bounceRing.visible = true;
+    } else {
+      this.bounceRing.visible = false;
+    }
   }
 
   private releaseGrenadeThrow() {
@@ -2761,8 +2956,8 @@ export class CSGameEngine {
     ).applyMatrix4(this.camera.matrixWorld);
 
     // Aggregate multi-pellet hits per entity (e.g. Nova 8-pellet shotgun)
-    const hitAgg = new Map<string, { dmg: number; isHead: boolean }>();
-    let anyHit: 'none' | 'body' | 'head' = 'none';
+    const hitAgg = new Map<string, { dmg: number; isHead: boolean; hitPos: THREE.Vector3 }>();
+    let anyHit: 'none' | 'body' | 'head' | 'kill' = 'none';
 
     for (let p = 0; p < pellets; p++) {
       const randX = (Math.random() - 0.5) * totalSpread * 2;
@@ -2780,6 +2975,9 @@ export class CSGameEngine {
       if (hits.length > 0) {
         const hit = hits[0];
         _tmpVecA.copy(hit.point);
+        const entId = hit.object.userData?.entityId as string | undefined;
+        const hitIsHead = hit.object.userData?.part === 'head';
+
         if (p < 3) {
           let worldNormal: THREE.Vector3 | undefined;
           if (hit.face) {
@@ -2788,17 +2986,21 @@ export class CSGameEngine {
               .transformDirection(hit.object.matrixWorld)
               .normalize();
           }
-          this.spawnImpact(hit.point, !hit.object.userData?.entityId, worldNormal);
+          this.spawnImpact(
+            hit.point,
+            !entId,
+            worldNormal,
+            entId ? (hitIsHead ? 'head' : 'body') : 'wall'
+          );
         }
 
-        const entId = hit.object.userData?.entityId as string | undefined;
         if (entId) {
           const ent = this.entities.get(entId);
           // Skip friendly-fire damage in TDM mode
           if (ent && this.isFriendlyEntity(ent)) {
             continue;
           }
-          const isHead = hit.object.userData?.part === 'head';
+          const isHead = hitIsHead;
           let dmg = isHead ? spec.headshotDamage : spec.damage;
 
           // Distance damage falloff for shotguns / SMGs
@@ -2816,7 +3018,7 @@ export class CSGameEngine {
             prev.dmg += dmg;
             if (isHead) prev.isHead = true;
           } else {
-            hitAgg.set(entId, { dmg, isHead });
+            hitAgg.set(entId, { dmg, isHead, hitPos: hit.point.clone() });
           }
           if (isHead) anyHit = 'head';
           else if (anyHit === 'none') anyHit = 'body';
@@ -2838,22 +3040,42 @@ export class CSGameEngine {
     }
 
     if (anyHit !== 'none') {
-      audioEngine.playHit(anyHit === 'head');
-      this.hitmarker = anyHit;
-      window.clearTimeout(this.hitmarkerTimer);
-      this.hitmarkerTimer = window.setTimeout(() => {
-        this.hitmarker = 'none';
-        this.emitHud(true);
-      }, 125);
-
+      let scoredKill = false;
       hitAgg.forEach((info, entId) => {
         const ent = this.entities.get(entId);
+        const wouldKill = Boolean(ent && ent.isBot && ent.alive && ent.hp <= info.dmg);
+        if (wouldKill) scoredKill = true;
+        if (ent) ent.triggerHitFlash();
+
+        // Spawn Windpost floating projected damage popup above target
+        const popupPos = ent
+          ? new THREE.Vector3(ent.pos.x, ent.pos.y + (info.isHead ? 2.25 : 1.75), ent.pos.z)
+          : info.hitPos.clone().add(new THREE.Vector3(0, 0.35, 0));
+        this.worldPopups.push({
+          id: this.popupSeq++,
+          pos: popupPos,
+          amount: info.dmg,
+          isHead: info.isHead,
+          isKill: wouldKill,
+          life: 0.65,
+          maxLife: 0.65,
+        });
+        if (this.worldPopups.length > 10) this.worldPopups.shift();
+
         if (ent && ent.isBot) {
           this.applyDamageToBot(ent, info.dmg, info.isHead, spec.shortName, 'player');
         } else {
           this.sendWs({ type: 'hit', targetId: entId, dmg: info.dmg, isHead: info.isHead, weaponKey });
         }
       });
+
+      audioEngine.playHit(anyHit === 'head' || scoredKill);
+      this.hitmarker = scoredKill ? 'kill' : anyHit;
+      window.clearTimeout(this.hitmarkerTimer);
+      this.hitmarkerTimer = window.setTimeout(() => {
+        this.hitmarker = 'none';
+        this.emitHud(true);
+      }, scoredKill ? 185 : 145);
     }
 
     if (spec.canScope && this.loadout.scopeLevel > 0) {
@@ -2878,6 +3100,8 @@ export class CSGameEngine {
 
     this.setScopeLevel(0, false);
     this.loadout.reloading = true;
+    this.loadout.reloadStartAt = performance.now();
+    this.loadout.reloadDurationMs = Math.max(1, spec.reloadMs);
     this.loadout.sprayIndex = 0;
     audioEngine.playReload();
     this.emitHud(true);
@@ -3043,6 +3267,7 @@ export class CSGameEngine {
 
   private updateEntities(dt: number) {
     this.entities.forEach((ent) => {
+      ent.updateHitFlash(dt);
       if (!ent.isBot) {
         const prevX = ent.pos.x;
         const prevZ = ent.pos.z;
@@ -3200,31 +3425,132 @@ export class CSGameEngine {
   }
 
   private spawnTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex = 0xffe073) {
-    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-    const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
-    this.tracers.push({ line, life: 0.085, maxLife: 0.085 });
+    const dir = _tmpVecB.subVectors(end, start);
+    const len = dir.length();
+    if (len < 0.2) return;
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const beam = new THREE.Mesh(this.tracerGeo, mat);
+    beam.position.copy(start).addScaledVector(dir, 0.5);
+    beam.scale.set(1, len, 1);
+    beam.quaternion.setFromUnitVectors(_upAxis, dir.normalize());
+    this.scene.add(beam);
+    this.tracers.push({ mesh: beam, mat, life: 0.085, maxLife: 0.085 });
   }
 
-  private spawnImpact(point: THREE.Vector3, leaveDecal: boolean, normal?: THREE.Vector3) {
-    const spark = new THREE.Mesh(this.sparkGeo, this.sparkMat);
-    spark.position.copy(point);
-    if (normal) spark.position.addScaledVector(normal, 0.03);
-    this.scene.add(spark);
-    this.impacts.push({ mesh: spark, life: 0.16 });
+  private spawnImpact(
+    point: THREE.Vector3,
+    leaveDecal: boolean,
+    normal?: THREE.Vector3,
+    kind: 'wall' | 'body' | 'head' = 'wall'
+  ) {
+    const nrm = normal ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    const isHead = kind === 'head';
+    const isEntity = kind === 'body' || kind === 'head';
 
-    if (leaveDecal && this.impacts.length < 48) {
+    // 1. Expanding luminous hit shockwave ring (vivid crimson-gold on headshot, golden on body, cream on wall)
+    const ringCol = isHead ? 0xff4f32 : isEntity ? 0xffd54f : 0xfff0c2;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: ringCol,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: isEntity ? 0.95 : 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(this.impactRingGeo, ringMat);
+    ring.position.copy(point).addScaledVector(nrm, 0.045);
+    if (isEntity) {
+      ring.lookAt(this.camera.position);
+    } else {
+      ring.lookAt(point.x + nrm.x, point.y + nrm.y, point.z + nrm.z);
+    }
+    ring.scale.setScalar(isHead ? 1.1 : 0.72);
+    this.scene.add(ring);
+    this.impacts.push({
+      mesh: ring,
+      life: isHead ? 0.24 : 0.19,
+      maxLife: isHead ? 0.24 : 0.19,
+      expandRate: isHead ? 10.5 : isEntity ? 7.8 : 5.2,
+      fadeMat: ringMat,
+      disposeMat: true,
+      faceCamera: isEntity,
+    });
+
+    // 2. Directional flying spark streaks bursting outward along surface normal
+    const sparkCount = isHead ? 9 : isEntity ? 7 : 5;
+    const sparkHex = isHead ? 0xff6e38 : isEntity ? 0xffe266 : 0xffd27a;
+    for (let i = 0; i < sparkCount; i++) {
+      if (this.impacts.length > 96) break;
+      const sm = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xfff8cf : sparkHex,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sp = new THREE.Mesh(this.sparkGeo, sm);
+      sp.position.copy(point).addScaledVector(nrm, 0.04);
+
+      const vel = new THREE.Vector3(
+        nrm.x + (Math.random() - 0.5) * 1.65,
+        nrm.y + (Math.random() - 0.25) * 1.45,
+        nrm.z + (Math.random() - 0.5) * 1.65
+      )
+        .normalize()
+        .multiplyScalar((isHead ? 6.4 : 4.6) + Math.random() * 3.8);
+      sp.quaternion.setFromUnitVectors(_upAxis, vel.clone().normalize());
+      sp.scale.setScalar(isHead ? 1.25 : 0.95);
+      this.scene.add(sp);
+      const life = 0.2 + Math.random() * 0.1;
+      this.impacts.push({
+        mesh: sp,
+        life,
+        maxLife: life,
+        vel,
+        gravity: 13.5,
+        fadeMat: sm,
+        disposeMat: true,
+      });
+    }
+
+    // 3. Wall impact: soft sunlit dust puff + crisp circular bullet hole decal
+    if (leaveDecal && this.impacts.length < 96) {
+      const puffMat = new THREE.MeshBasicMaterial({
+        color: 0xf4e3be,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(this.dustPuffGeo, puffMat);
+      puff.position.copy(point).addScaledVector(nrm, 0.08);
+      this.scene.add(puff);
+      this.impacts.push({
+        mesh: puff,
+        life: 0.3,
+        maxLife: 0.3,
+        vel: nrm.clone().multiplyScalar(0.9).add(new THREE.Vector3(0, 0.45, 0)),
+        expandRate: 3.4,
+        fadeMat: puffMat,
+        disposeMat: true,
+      });
+
       const decal = new THREE.Mesh(this.decalGeo, this.decalMat);
       decal.position.copy(point);
       if (normal) {
-        decal.position.addScaledVector(normal, 0.016);
-        decal.lookAt(point.x + normal.x, point.y + normal.y, point.z + normal.z);
+        decal.position.addScaledVector(nrm, 0.016);
+        decal.lookAt(point.x + nrm.x, point.y + nrm.y, point.z + nrm.z);
       } else {
         decal.lookAt(this.camera.position);
       }
       this.scene.add(decal);
-      this.impacts.push({ mesh: decal, life: 6.5 });
+      this.impacts.push({ mesh: decal, life: 6.5, maxLife: 6.5 });
     }
   }
 
@@ -3246,12 +3572,10 @@ export class CSGameEngine {
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.life -= dt;
-      const mat = tr.line.material as THREE.LineBasicMaterial;
-      mat.opacity = Math.max(0, tr.life / tr.maxLife);
+      tr.mat.opacity = Math.max(0, (tr.life / tr.maxLife) * 0.88);
       if (tr.life <= 0) {
-        this.scene.remove(tr.line);
-        tr.line.geometry.dispose();
-        mat.dispose();
+        this.scene.remove(tr.mesh);
+        tr.mat.dispose();
         this.tracers.splice(i, 1);
       }
     }
@@ -3261,7 +3585,36 @@ export class CSGameEngine {
       imp.life -= dt;
       if (imp.life <= 0) {
         this.scene.remove(imp.mesh);
+        if (imp.disposeMat && imp.fadeMat) imp.fadeMat.dispose();
         this.impacts.splice(i, 1);
+        continue;
+      }
+      const frac = imp.life / Math.max(0.001, imp.maxLife);
+      if (imp.vel) {
+        if (imp.gravity) imp.vel.y -= imp.gravity * dt;
+        imp.mesh.position.addScaledVector(imp.vel, dt);
+        if (imp.gravity && imp.vel.lengthSq() > 0.01) {
+          imp.mesh.quaternion.setFromUnitVectors(_upAxis, _tmpVecC.copy(imp.vel).normalize());
+        }
+      }
+      if (imp.expandRate) {
+        imp.mesh.scale.addScalar(imp.expandRate * dt);
+      }
+      if (imp.faceCamera) {
+        imp.mesh.lookAt(this.camera.position);
+      }
+      if (imp.fadeMat) {
+        imp.fadeMat.opacity = frac * frac;
+      }
+    }
+
+    // Update rising Windpost floating damage numbers
+    for (let i = this.worldPopups.length - 1; i >= 0; i--) {
+      const wp = this.worldPopups[i];
+      wp.life -= dt;
+      wp.pos.y += dt * 1.15;
+      if (wp.life <= 0) {
+        this.worldPopups.splice(i, 1);
       }
     }
 
@@ -3484,6 +3837,29 @@ export class CSGameEngine {
     return blips;
   }
 
+  private projectDamagePopups(): DamagePopup[] {
+    if (this.worldPopups.length === 0 || !this.camera) return [];
+    const out: DamagePopup[] = [];
+    for (let i = 0; i < this.worldPopups.length; i++) {
+      const wp = this.worldPopups[i];
+      _tmpVecA.copy(wp.pos).project(this.camera);
+      if (_tmpVecA.z < -1 || _tmpVecA.z > 1) continue;
+      const x = (_tmpVecA.x * 0.5 + 0.5) * 100;
+      const y = (-_tmpVecA.y * 0.5 + 0.5) * 100;
+      if (x < -10 || x > 110 || y < -10 || y > 110) continue;
+      out.push({
+        id: wp.id,
+        x,
+        y,
+        amount: wp.amount,
+        isHead: wp.isHead,
+        isKill: wp.isKill,
+        alpha: Math.min(1, (wp.life / Math.max(0.01, wp.maxLife)) * 2.2),
+      });
+    }
+    return out;
+  }
+
   private emitHud(force = false) {
     const now = performance.now();
     if (!force && now - this.lastHudPush < 50) return;
@@ -3533,6 +3909,13 @@ export class CSGameEngine {
       ammo,
       reserve,
       reloading: this.loadout.reloading,
+      reloadProgress: this.loadout.reloading
+        ? THREE.MathUtils.clamp(
+            (performance.now() - this.loadout.reloadStartAt) / this.loadout.reloadDurationMs,
+            0,
+            1
+          )
+        : 0,
       scopeLevel: this.loadout.scopeLevel,
       flashBlind: this.flashBlind,
       portalFlash: this.portalFlash,
@@ -3557,6 +3940,7 @@ export class CSGameEngine {
       dragLookFallback: this.dragLookFallback,
       crosshairSpreadPx: Math.round(this.crosshairSpreadPx),
       hitmarker: this.hitmarker,
+      damagePopups: this.projectDamagePopups(),
       damageFlash: this.damageFlash,
       botCount,
       playerX: this.player.pos.x,
@@ -3978,21 +4362,41 @@ export class CSGameEngine {
     this.entities.forEach((ent) => ent.dispose());
     this.entities.clear();
     this.tracers.forEach((t) => {
-      this.scene?.remove(t.line);
-      t.line.geometry.dispose();
-      (t.line.material as THREE.Material).dispose();
+      this.scene?.remove(t.mesh);
+      t.mat.dispose();
     });
     this.tracers = [];
-    this.impacts.forEach((i) => this.scene?.remove(i.mesh));
+    this.impacts.forEach((i) => {
+      this.scene?.remove(i.mesh);
+      if (i.disposeMat && i.fadeMat) i.fadeMat.dispose();
+    });
     this.impacts = [];
     this.clearTacticalEffects();
 
-    this.scene?.remove(this.trajectoryLine, this.landingRing);
+    this.scene?.remove(
+      this.trajectoryLine,
+      this.trajectoryBeads,
+      this.landingRing,
+      this.landingOuterRing,
+      this.landingBeacon,
+      this.bounceRing
+    );
     this.trajectoryGeo.dispose();
     this.trajectoryMat.dispose();
+    this.trajectoryBeadGeo.dispose();
+    this.trajectoryBeadMat.dispose();
     this.landingRingGeo.dispose();
     this.landingRingMat.dispose();
+    this.landingOuterRingGeo.dispose();
+    this.landingOuterRingMat.dispose();
+    this.landingBeaconGeo.dispose();
+    this.landingBeaconMat.dispose();
+    this.bounceRingGeo.dispose();
+    this.bounceRingMat.dispose();
+    this.tracerGeo.dispose();
     this.sparkGeo.dispose();
+    this.impactRingGeo.dispose();
+    this.dustPuffGeo.dispose();
     this.sparkMat.dispose();
     this.decalGeo.dispose();
     this.decalMat.dispose();

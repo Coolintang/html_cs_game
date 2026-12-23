@@ -2,6 +2,7 @@
 
 @theme {
   --font-display: "Chakra Petch", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
   --font-sans: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
@@ -15,7 +16,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0b0e14;
+    background-color: #102d36;
+    color: #fff7dd;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -25,7 +27,40 @@
   font-family: var(--font-display);
 }
 
+.font-serif-display {
+  font-family: var(--font-serif);
+}
+
 .font-mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes windpost-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(130px, -110px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.windpost-mote {
+  animation: windpost-drift var(--mote-dur, 12s) linear infinite;
+  animation-delay: var(--mote-delay, 0s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .windpost-mote {
+    animation: none;
+    opacity: 0.35;
+  }
 }

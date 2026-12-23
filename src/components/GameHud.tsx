@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef } from 'react';
 import {
   CloudIcon,
   CrosshairIcon as Crosshair,
@@ -31,202 +32,397 @@ interface GameHudProps {
   onReturnToLobby: () => void;
 }
 
+function getZoneCallout(x: number, z: number): string {
+  if (Math.hypot(x, z) < 11) return '中央天桥';
+  if (z < -20) return '北侧风车高地';
+  if (z > 20) return '南侧营地广场';
+  if (x < -18) return '西侧风道工坊';
+  if (x > 18) return '东侧庭院廊道';
+  return '哨站主干道';
+}
+
 function TacticalRadar({ hud }: { hud: HudSnapshot }) {
-  const size = 144;
-  const half = size / 2;
-  const scale = 1.65; // pixels per world meter
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const displaySize = 156;
+  const dpr = 2;
+  const pxSize = displaySize * dpr; // 312x312 crisp HiDPI backing buffer
+  const half = pxSize / 2;
+  const worldToPx = 3.2; // pixels per world meter on the 312px canvas
+  const chartSize = 360; // static pre-baked world chart (covers [-56..56]m)
+  const chartHalf = chartSize / 2;
 
-  // Transform world (wx, wz) into player-facing radar coordinates where forward is UP (-y)
-  const cos = Math.cos(hud.playerYaw);
-  const sin = Math.sin(hud.playerYaw);
-  const toRadar = (wx: number, wz: number) => {
-    const dx = wx - hud.playerX;
-    const dz = wz - hud.playerZ;
-    // Camera forward is (-sin(yaw), -cos(yaw)); right is (cos(yaw), -sin(yaw))
-    const rx = dx * cos - dz * sin;
-    const ry = dx * sin + dz * cos;
-    return {
-      x: half + rx * scale,
-      y: half + ry * scale,
+  // Pre-bake Windpost-style painted terrain, village avenues, color-coded architecture, and perimeter trees
+  const bakedChart = useMemo(() => {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = chartSize;
+    c.height = chartSize;
+    const g = c.getContext('2d');
+    if (!g) return null;
+
+    // 1. Rich Windpost emerald-teal meadow base
+    g.fillStyle = hud.mapId === 'mirage' ? '#31373d' : hud.mapId === 'warehouse' ? '#1c3743' : '#1b4445';
+    g.fillRect(0, 0, chartSize, chartSize);
+
+    // Outer lush meadow ring outside playable walls
+    const arenaHalfPx = 44 * worldToPx;
+    g.fillStyle = hud.mapId === 'mirage' ? '#3d4042' : '#244f4c';
+    g.fillRect(chartHalf - arenaHalfPx, chartHalf - arenaHalfPx, arenaHalfPx * 2, arenaHalfPx * 2);
+
+    // 2. Painted village roads, cross-streets & site courtyards
+    const roadCol = hud.mapId === 'mirage' ? '#5e5548' : hud.mapId === 'warehouse' ? '#365661' : '#39675d';
+    const roadEdgeCol = hud.mapId === 'mirage' ? '#7a6c56' : '#4b7e70';
+    const drawRoad = (wx: number, wz: number, w: number, d: number) => {
+      const rx = chartHalf + (wx - w / 2) * worldToPx;
+      const ry = chartHalf + (wz - d / 2) * worldToPx;
+      g.fillStyle = roadCol;
+      g.fillRect(rx, ry, w * worldToPx, d * worldToPx);
+      g.strokeStyle = roadEdgeCol;
+      g.lineWidth = 1.4;
+      g.strokeRect(rx, ry, w * worldToPx, d * worldToPx);
     };
-  };
 
-  const siteA = toRadar(-28, -24);
-  const siteB = toRadar(28, 24);
-  const mapCenter = toRadar(0, 0);
+    drawRoad(0, 0, 10.5, 82);
+    drawRoad(0, 0, 80, 9.0);
+    drawRoad(-26, 0, 8.2, 66);
+    drawRoad(26, 0, 8.2, 66);
+    drawRoad(0, 32, 66, 10);
+    drawRoad(0, -32, 66, 10);
+    drawRoad(-28, -24, 15, 14);
+    drawRoad(28, 24, 15, 14);
+
+    // Central cobblestone roundabout accent
+    g.beginPath();
+    g.arc(chartHalf, chartHalf, 6.2 * worldToPx, 0, Math.PI * 2);
+    g.fillStyle = hud.mapId === 'mirage' ? '#6c604f' : '#44766a';
+    g.fill();
+    g.strokeStyle = 'rgba(255, 246, 215, 0.22)';
+    g.lineWidth = 1.5;
+    g.stroke();
+
+    // 3. Subtle tactical coordinate grid
+    g.strokeStyle = 'rgba(222, 240, 188, 0.09)';
+    g.lineWidth = 1;
+    const step = 10 * worldToPx;
+    for (let v = chartHalf % step; v < chartSize; v += step) {
+      g.beginPath();
+      g.moveTo(v, 0);
+      g.lineTo(v, chartSize);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(0, v);
+      g.lineTo(chartSize, v);
+      g.stroke();
+    }
+
+    // 4. Perimeter compound boundary wall
+    g.strokeStyle = 'rgba(255, 242, 200, 0.42)';
+    g.lineWidth = 3;
+    g.strokeRect(chartHalf - arenaHalfPx, chartHalf - arenaHalfPx, arenaHalfPx * 2, arenaHalfPx * 2);
+
+    // 5. Perimeter oak canopy silhouettes (Windpost meadow frame)
+    const trees: Array<[number, number, number]> = [
+      [-51, -34, 4.2], [-52, 8, 4.6], [-50, 34, 4.0],
+      [51, -32, 4.4], [52, -2, 4.1], [50, 34, 4.5],
+      [-38, -51, 4.3], [26, -52, 4.1], [-14, 52, 4.6], [42, 51, 4.0],
+    ];
+    for (const [tx, tz, tr] of trees) {
+      g.fillStyle = 'rgba(9, 28, 32, 0.35)';
+      g.beginPath();
+      g.arc(chartHalf + (tx + 1.2) * worldToPx, chartHalf + (tz + 1.2) * worldToPx, tr * worldToPx, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#4e8a60';
+      g.beginPath();
+      g.arc(chartHalf + tx * worldToPx, chartHalf + tz * worldToPx, tr * worldToPx, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // 6. Color-coded buildings, walls & crates with crisp cast drop-shadows (Windpost palette!)
+    for (const w of hud.radarWalls) {
+      const rx = chartHalf + w.minX * worldToPx;
+      const ry = chartHalf + w.minZ * worldToPx;
+      const rw = Math.max(4, (w.maxX - w.minX) * worldToPx);
+      const rh = Math.max(4, (w.maxZ - w.minZ) * worldToPx);
+
+      // Soft cast shadow
+      g.fillStyle = 'rgba(6, 22, 30, 0.42)';
+      g.fillRect(rx + 2.6, ry + 2.6, rw, rh);
+
+      if (w.isTall) {
+        // Tall village walls / containers: warm cream-sage with subtle terracotta roofline edge
+        g.fillStyle = '#88a597';
+        g.fillRect(rx, ry, rw, rh);
+        g.strokeStyle = '#d96b47';
+        g.lineWidth = 1.6;
+        g.strokeRect(rx + 0.8, ry + 0.8, Math.max(1, rw - 1.6), Math.max(1, rh - 1.6));
+      } else {
+        // Low wooden crates & stone barriers: Windpost honey-ochre
+        g.fillStyle = '#c4a46a';
+        g.fillRect(rx, ry, rw, rh);
+        g.strokeStyle = 'rgba(255, 246, 215, 0.52)';
+        g.lineWidth = 1.1;
+        g.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+      }
+    }
+
+    // 7. Site A & Site B painted plaza emblems
+    const drawSite = (wx: number, wz: number, label: string, col: string) => {
+      const sx = chartHalf + wx * worldToPx;
+      const sy = chartHalf + wz * worldToPx;
+      g.fillStyle = 'rgba(9, 37, 52, 0.62)';
+      g.beginPath();
+      g.arc(sx, sy, 12, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = col;
+      g.lineWidth = 2;
+      g.stroke();
+      g.fillStyle = col;
+      g.font = 'bold 14px Georgia, serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, sx, sy + 1);
+    };
+    drawSite(-28, -24, 'A', '#ffcf6b');
+    drawSite(28, 24, 'B', '#78d2f2');
+
+    return c;
+  }, [hud.mapId, hud.radarWalls]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, pxSize, pxSize);
+    ctx.save();
+    // Clip to crisp inner circle
+    ctx.beginPath();
+    ctx.arc(half, half, half - 4, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Base fill
+    ctx.fillStyle = '#123138';
+    ctx.fillRect(0, 0, pxSize, pxSize);
+
+    // Draw pre-baked painted terrain rotated around player heading (forward = UP!)
+    if (bakedChart) {
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.rotate(hud.playerYaw);
+      ctx.drawImage(
+        bakedChart,
+        -chartHalf - hud.playerX * worldToPx,
+        -chartHalf - hud.playerZ * worldToPx
+      );
+      ctx.restore();
+    }
+
+    // Subtle concentric distance rings
+    ctx.strokeStyle = 'rgba(255, 246, 215, 0.14)';
+    ctx.lineWidth = 1.4;
+    for (const r of [52, 102]) {
+      ctx.beginPath();
+      ctx.arc(half, half, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Windpost glowing sunlit FOV cone pointing straight up
+    const coneGrad = ctx.createRadialGradient(half, half, 4, half, half, 134);
+    coneGrad.addColorStop(0, 'rgba(255, 252, 178, 0.34)');
+    coneGrad.addColorStop(0.65, 'rgba(255, 245, 152, 0.14)');
+    coneGrad.addColorStop(1, 'rgba(255, 245, 152, 0.0)');
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(half, half);
+    ctx.arc(half, half, 134, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62);
+    ctx.closePath();
+    ctx.fill();
+
+    const cos = Math.cos(hud.playerYaw);
+    const sin = Math.sin(hud.playerYaw);
+    const toRadar = (wx: number, wz: number) => {
+      const dx = wx - hud.playerX;
+      const dz = wz - hud.playerZ;
+      return {
+        x: half + (dx * cos - dz * sin) * worldToPx,
+        y: half + (dx * sin + dz * cos) * worldToPx,
+      };
+    };
+    const clampInCircle = (px: number, py: number, pad = 20) => {
+      const vx = px - half;
+      const vy = py - half;
+      const maxR = half - pad;
+      const d = Math.hypot(vx, vy);
+      if (d <= maxR || d < 0.001) return { x: px, y: py };
+      return { x: half + (vx / d) * maxR, y: half + (vy / d) * maxR };
+    };
+
+    // Extraction safe-zone storm circle
+    if (hud.gameMode === 'extraction') {
+      const center = toRadar(0, 0);
+      ctx.save();
+      ctx.strokeStyle = '#a5b4fc';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, Math.max(8, hud.stormRadius * worldToPx), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active tactical blips (smoke, fire, portals, jump pads, loot, extract, allies, enemies)
+    for (const b of hud.radarBlips) {
+      const pt = toRadar(b.x, b.z);
+      if (b.kind === 'smoke') {
+        ctx.fillStyle = 'rgba(226, 242, 236, 0.45)';
+        ctx.strokeStyle = 'rgba(131, 235, 193, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.kind === 'fire') {
+        ctx.fillStyle = 'rgba(255, 104, 70, 0.56)';
+        ctx.strokeStyle = 'rgba(255, 207, 107, 0.92)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.kind === 'portal') {
+        ctx.fillStyle = 'rgba(131, 235, 193, 0.32)';
+        ctx.strokeStyle = '#83ebc1';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.kind === 'jumppad') {
+        ctx.fillStyle = '#ffcf6b';
+        ctx.strokeStyle = '#092534';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y - 7);
+        ctx.lineTo(pt.x + 7, pt.y);
+        ctx.lineTo(pt.x, pt.y + 7);
+        ctx.lineTo(pt.x - 7, pt.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (b.kind === 'loot') {
+        ctx.fillStyle = b.tier === 3 ? '#ffcf6b' : b.tier === 2 ? '#5bc0eb' : '#83ebc1';
+        ctx.strokeStyle = '#092534';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(pt.x - 4.5, pt.y - 4.5, 9, 9);
+        ctx.strokeRect(pt.x - 4.5, pt.y - 4.5, 9, 9);
+      } else if (b.kind === 'extract') {
+        const cl = clampInCircle(pt.x, pt.y, 24);
+        ctx.fillStyle = 'rgba(131, 235, 193, 0.34)';
+        ctx.strokeStyle = '#83ebc1';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff7dd';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('EX', cl.x, cl.y + 1);
+      } else {
+        const cl = clampInCircle(pt.x, pt.y, 16);
+        ctx.fillStyle = b.kind === 'ally' ? '#5bc0eb' : '#ff5f42';
+        ctx.strokeStyle = b.kind === 'ally' ? '#092534' : '#7a190d';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Rotating Windpost brass compass ticks & N/E/S/W ring
+    const dirs: Array<[string, number, boolean]> = [
+      ['N', 0, true],
+      ['E', Math.PI / 2, false],
+      ['S', Math.PI, false],
+      ['W', -Math.PI / 2, false],
+    ];
+    for (let t = 0; t < 24; t++) {
+      const a = (t / 24) * Math.PI * 2 + hud.playerYaw - Math.PI / 2;
+      const major = t % 6 === 0;
+      const rOuter = half - 5;
+      const rInner = major ? half - 13 : half - 9;
+      ctx.strokeStyle = major ? 'rgba(255, 212, 118, 0.72)' : 'rgba(255, 246, 215, 0.28)';
+      ctx.lineWidth = major ? 2 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(half + Math.cos(a) * rInner, half + Math.sin(a) * rInner);
+      ctx.lineTo(half + Math.cos(a) * rOuter, half + Math.sin(a) * rOuter);
+      ctx.stroke();
+    }
+    for (const [lbl, ang, isNorth] of dirs) {
+      const a = ang + hud.playerYaw - Math.PI / 2;
+      const rx = half + Math.cos(a) * (half - 23);
+      const ry = half + Math.sin(a) * (half - 23);
+      ctx.fillStyle = isNorth ? '#ffcf6b' : 'rgba(255, 246, 215, 0.72)';
+      ctx.font = isNorth ? 'bold 17px sans-serif' : 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, rx, ry);
+    }
+
+    // Local player crisp Windpost golden chevron
+    ctx.fillStyle = '#fffab2';
+    ctx.strokeStyle = '#092534';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(half, half - 13);
+    ctx.lineTo(half + 9, half + 9);
+    ctx.lineTo(half, half + 4.5);
+    ctx.lineTo(half - 9, half + 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner lens vignette rim
+    const rimGrad = ctx.createRadialGradient(half, half, half - 22, half, half, half - 3);
+    rimGrad.addColorStop(0, 'rgba(6, 24, 34, 0)');
+    rimGrad.addColorStop(1, 'rgba(6, 24, 34, 0.45)');
+    ctx.fillStyle = rimGrad;
+    ctx.fillRect(0, 0, pxSize, pxSize);
+
+    ctx.restore();
+  }, [
+    bakedChart,
+    hud.gameMode,
+    hud.playerX,
+    hud.playerYaw,
+    hud.playerZ,
+    hud.radarBlips,
+    hud.stormRadius,
+    half,
+    pxSize,
+  ]);
+
+  const zoneName = getZoneCallout(hud.playerX, hud.playerZ);
 
   return (
-    <div className="pointer-events-none relative h-[144px] w-[144px] overflow-hidden border border-white/15 bg-[#0b1018]/88">
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        {/* Subtle range rings */}
-        <circle cx={half} cy={half} r={32} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-        <circle cx={half} cy={half} r={60} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-        <line x1={half} y1={0} x2={half} y2={size} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-        <line x1={0} y1={half} x2={size} y2={half} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-
-        {/* View cone */}
-        <polygon
-          points={`${half},${half} ${half - 34},10 ${half + 34},10`}
-          fill="rgba(245,158,11,0.09)"
-        />
-
-        {/* Rotated arena walls */}
-        {hud.radarWalls.map((w, idx) => {
-          const p1 = toRadar(w.minX, w.minZ);
-          const p2 = toRadar(w.maxX, w.minZ);
-          const p3 = toRadar(w.maxX, w.maxZ);
-          const p4 = toRadar(w.minX, w.maxZ);
-          return (
-            <polygon
-              key={idx}
-              points={`${p1.x.toFixed(1)},${p1.y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)} ${p3.x.toFixed(1)},${p3.y.toFixed(1)} ${p4.x.toFixed(1)},${p4.y.toFixed(1)}`}
-              fill="rgba(148,163,184,0.28)"
-              stroke="rgba(203,213,225,0.35)"
-              strokeWidth="0.6"
-            />
-          );
-        })}
-
-        {/* Site A / B callouts */}
-        <text x={siteA.x} y={siteA.y} fill="#f59e0b" fontSize="10" fontWeight="700" textAnchor="middle">
-          A
-        </text>
-        <text x={siteB.x} y={siteB.y} fill="#38bdf8" fontSize="10" fontWeight="700" textAnchor="middle">
-          B
-        </text>
-
-        {/* Extraction shrinking storm safe-zone boundary */}
-        {hud.gameMode === 'extraction' && (
-          <circle
-            cx={mapCenter.x}
-            cy={mapCenter.y}
-            r={Math.max(4, hud.stormRadius * scale)}
-            fill="rgba(74, 222, 128, 0.04)"
-            stroke="#818cf8"
-            strokeWidth="1.4"
-            strokeDasharray="4 3"
+    <div className="pointer-events-none flex flex-col items-center">
+      <div className="relative h-[156px] w-[156px] rounded-full border-[2.5px] border-[#ffcf6b]/75 bg-[#092534] p-[2px] shadow-[0_10px_28px_rgba(6,24,34,0.55)]">
+        <div className="h-full w-full overflow-hidden rounded-full border border-[#fff6d7]/45">
+          <canvas
+            ref={canvasRef}
+            width={pxSize}
+            height={pxSize}
+            className="h-full w-full block"
           />
-        )}
+        </div>
+      </div>
 
-        {/* Active smokes, fires, portals, jump pads, loot crates, extraction zones, allies, enemies */}
-        {hud.radarBlips.map((b) => {
-          const pt = toRadar(b.x, b.z);
-          if (b.kind === 'smoke') {
-            return (
-              <circle
-                key={b.id}
-                cx={pt.x}
-                cy={pt.y}
-                r={7.5}
-                fill="rgba(203,213,225,0.45)"
-                stroke="rgba(52,211,153,0.75)"
-                strokeWidth="1"
-              />
-            );
-          }
-          if (b.kind === 'fire') {
-            return (
-              <circle
-                key={b.id}
-                cx={pt.x}
-                cy={pt.y}
-                r={6.5}
-                fill="rgba(249,115,22,0.55)"
-                stroke="rgba(253,186,116,0.9)"
-                strokeWidth="1"
-              />
-            );
-          }
-          if (b.kind === 'portal') {
-            return (
-              <circle
-                key={b.id}
-                cx={pt.x}
-                cy={pt.y}
-                r={3.6}
-                fill="rgba(34,211,238,0.24)"
-                stroke="#22d3ee"
-                strokeWidth="1.4"
-              />
-            );
-          }
-          if (b.kind === 'jumppad') {
-            return (
-              <polygon
-                key={b.id}
-                points={`${pt.x},${pt.y - 3.6} ${pt.x + 3.6},${pt.y} ${pt.x},${pt.y + 3.6} ${pt.x - 3.6},${pt.y}`}
-                fill="#f59e0b"
-                stroke="#0b1018"
-                strokeWidth="0.9"
-              />
-            );
-          }
-          if (b.kind === 'loot') {
-            const fill = b.tier === 3 ? '#fbbf24' : b.tier === 2 ? '#38bdf8' : '#4ade80';
-            return (
-              <rect
-                key={b.id}
-                x={pt.x - 2.3}
-                y={pt.y - 2.3}
-                width={4.6}
-                height={4.6}
-                fill={fill}
-                stroke="#0b1018"
-                strokeWidth="0.8"
-              />
-            );
-          }
-          if (b.kind === 'extract') {
-            const ex = Math.max(9, Math.min(size - 9, pt.x));
-            const ey = Math.max(9, Math.min(size - 9, pt.y));
-            return (
-              <g key={b.id}>
-                <circle
-                  cx={ex}
-                  cy={ey}
-                  r={6.5}
-                  fill="rgba(16, 185, 129, 0.25)"
-                  stroke="#34d399"
-                  strokeWidth="1.5"
-                />
-                <text
-                  x={ex}
-                  y={ey + 2.8}
-                  fill="#a7f3d0"
-                  fontSize="7"
-                  fontWeight="700"
-                  textAnchor="middle"
-                >
-                  EX
-                </text>
-              </g>
-            );
-          }
-          const cx = Math.max(5, Math.min(size - 5, pt.x));
-          const cy = Math.max(5, Math.min(size - 5, pt.y));
-          return (
-            <circle
-              key={b.id}
-              cx={cx}
-              cy={cy}
-              r={3.2}
-              fill={b.kind === 'ally' ? '#38bdf8' : '#ef4444'}
-              stroke="#0b1018"
-              strokeWidth="1"
-            />
-          );
-        })}
-
-        {/* Local player directional triangle */}
-        <polygon
-          points={`${half},${half - 5.5} ${half - 4},${half + 4.5} ${half + 4},${half + 4.5}`}
-          fill="#fbbf24"
-          stroke="#0b1018"
-          strokeWidth="1"
-        />
-      </svg>
-      <div className="absolute bottom-1 left-1.5 text-[10px] font-semibold tracking-wide text-slate-300/90">
-        {MAPS[hud.mapId].name}
+      {/* Windpost dynamic area callout centered cleanly beneath the brass radar bezel */}
+      <div className="mt-1.5 rounded-[8px] border border-[#ffcf6b]/45 bg-[#092534]/88 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-[#fff7dd] shadow">
+        {MAPS[hud.mapId].name} · {zoneName}
       </div>
     </div>
   );
@@ -245,7 +441,7 @@ export function GameHud({
 }: GameHudProps) {
   const activeWeapon = hud.activeWeaponKey ? WEAPONS[hud.activeWeaponKey] : null;
   const spread = Math.max(4, Math.min(34, hud.crosshairSpreadPx));
-  const isLowHp = hud.hp <= 25;
+  const isLowHp = hud.hp <= 30;
   const isLowAmmo =
     activeWeapon !== null &&
     activeWeapon.kind !== 'knife' &&
@@ -256,39 +452,52 @@ export function GameHud({
   const raidSecs = Math.floor(Math.max(0, hud.raidTimeLeft) % 60);
   const raidClock = `${String(raidMins).padStart(2, '0')}:${String(raidSecs).padStart(2, '0')}`;
 
+  const hpPct = Math.max(0, Math.min(100, hud.hp));
+  const ammoPct =
+    hud.activeSlot === 4
+      ? Math.min(100, (hud.grenades[hud.activeGrenade] / Math.max(1, GRENADES[hud.activeGrenade].maxCarry)) * 100)
+      : activeWeapon && activeWeapon.kind !== 'knife'
+        ? hud.reloading
+          ? Math.round(hud.reloadProgress * 100)
+          : Math.round((hud.ammo / Math.max(1, activeWeapon.magSize)) * 100)
+        : 100;
+
+  // Circular crosshair reload arc SVG math
+  const arcR = 19;
+  const arcC = 2 * Math.PI * arcR;
+  const arcOffset = arcC * (1 - Math.max(0, Math.min(1, hud.reloadProgress)));
+
   return (
     <>
-      {/* AWP Optical Dual-Zoom Sniper Scope Overlay */}
+      {/* Windpost Brass-Rimmed Optical Dual-Zoom Sniper Scope */}
       {isScoped && (
         <div className="pointer-events-none fixed inset-0 z-15 flex items-center justify-center" aria-hidden="true">
           <div
             className="absolute inset-0"
             style={{
               background:
-                'radial-gradient(circle at center, transparent 0%, transparent 38%, rgba(4, 6, 10, 0.98) 41%, rgba(4, 6, 10, 1) 100%)',
+                'radial-gradient(circle at center, transparent 0%, transparent 37.5%, rgba(6, 22, 30, 0.96) 40.5%, rgba(6, 22, 30, 0.99) 100%)',
             }}
           />
-          {/* Horizontal & vertical precision hairlines */}
-          <div className="absolute left-0 right-0 top-1/2 h-px -translate-y-1/2 bg-black/90" />
-          <div className="absolute bottom-0 top-0 left-1/2 w-px -translate-x-1/2 bg-black/90" />
-          {/* Fine mil-dot ticks */}
-          <div className="relative h-[74vmin] w-[74vmin] rounded-full border-2 border-black/95 shadow-[0_0_0_9999px_rgba(4,6,10,0.98)]">
-            <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500" />
+          <div className="absolute left-0 right-0 top-1/2 h-px -translate-y-1/2 bg-[#06161e]/90" />
+          <div className="absolute bottom-0 top-0 left-1/2 w-px -translate-x-1/2 bg-[#06161e]/90" />
+          <div className="relative h-[74vmin] w-[74vmin] rounded-full border-[3px] border-[#b78a4c] shadow-[0_0_0_9999px_rgba(6,22,30,0.96)]">
+            <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff5238]" />
             {[-12, -8, -4, 4, 8, 12].map((off) => (
               <span
                 key={`h-${off}`}
-                className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-black/90"
+                className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-[#06161e]/90"
                 style={{ left: `calc(50% + ${off}vmin)` }}
               />
             ))}
             {[-12, -8, -4, 4, 8, 12].map((off) => (
               <span
                 key={`v-${off}`}
-                className="absolute left-1/2 h-px w-2 -translate-x-1/2 bg-black/90"
+                className="absolute left-1/2 h-px w-2 -translate-x-1/2 bg-[#06161e]/90"
                 style={{ top: `calc(50% + ${off}vmin)` }}
               />
             ))}
-            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 font-mono-num text-xs font-semibold text-amber-400/90">
+            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 font-mono-num text-xs font-semibold text-[#ffcf6b]">
               OPTIC {hud.scopeLevel === 2 ? '5.0×' : '2.5×'}
             </div>
           </div>
@@ -301,18 +510,18 @@ export function GameHud({
         style={{
           opacity: hud.damageFlash * 0.72,
           background:
-            'radial-gradient(circle at center, transparent 48%, rgba(220, 38, 38, 0.78) 100%)',
+            'radial-gradient(circle at center, transparent 48%, rgba(221, 56, 34, 0.76) 100%)',
         }}
       />
 
-      {/* Portal warp cyan energy flash */}
+      {/* Portal warp emerald-cyan flash */}
       {hud.portalFlash > 0.01 && (
         <div
           className="pointer-events-none fixed inset-0 z-10"
           style={{
             opacity: Math.min(0.85, hud.portalFlash * 0.85),
             background:
-              'radial-gradient(circle at center, rgba(34, 211, 238, 0.22) 0%, rgba(6, 182, 212, 0.62) 100%)',
+              'radial-gradient(circle at center, rgba(131, 235, 193, 0.22) 0%, rgba(42, 183, 169, 0.58) 100%)',
           }}
         />
       )}
@@ -323,7 +532,7 @@ export function GameHud({
           className="pointer-events-none fixed inset-0 z-10"
           style={{
             background:
-              'radial-gradient(circle at center, transparent 52%, rgba(249, 115, 22, 0.58) 100%)',
+              'radial-gradient(circle at center, transparent 52%, rgba(255, 104, 70, 0.58) 100%)',
           }}
         />
       )}
@@ -342,94 +551,175 @@ export function GameHud({
       {/* Flashbang whiteout blind overlay */}
       {hud.flashBlind > 0.01 && (
         <div
-          className="pointer-events-none fixed inset-0 z-35 bg-white"
+          className="pointer-events-none fixed inset-0 z-35 bg-[#fffdf2]"
           style={{ opacity: Math.min(1, hud.flashBlind * 1.18) }}
         />
       )}
 
-      {/* Dynamic expanding tactical crosshair (hidden while scoped or in buy menu) */}
+      {/* Windpost Crisp Outlined Crosshair + Circular Gold Reload Progress Ring */}
       {hud.alive && !isScoped && !hud.buyMenuOpen && (
         <div
           className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
           aria-hidden="true"
         >
-          <div className="h-[2px] w-[2px] rounded-full bg-emerald-400 shadow-[0_0_2px_rgba(0,0,0,0.95)]" />
+          {hud.reloading && (
+            <svg
+              width="48"
+              height="48"
+              viewBox="0 0 48 48"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90"
+            >
+              <circle
+                cx="24"
+                cy="24"
+                r={arcR}
+                fill="none"
+                stroke="rgba(9, 37, 52, 0.55)"
+                strokeWidth="3"
+              />
+              <circle
+                cx="24"
+                cy="24"
+                r={arcR}
+                fill="none"
+                stroke="#ffcf6b"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray={arcC}
+                strokeDashoffset={arcOffset}
+              />
+            </svg>
+          )}
+          <div className="h-[3px] w-[3px] rounded-full bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]" />
           <div
-            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-emerald-400 shadow-[0_0_2px_rgba(0,0,0,0.95)]"
+            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
             style={{ bottom: `${spread}px` }}
           />
           <div
-            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-emerald-400 shadow-[0_0_2px_rgba(0,0,0,0.95)]"
+            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
             style={{ top: `${spread}px` }}
           />
           <div
-            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-emerald-400 shadow-[0_0_2px_rgba(0,0,0,0.95)]"
+            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
             style={{ right: `${spread}px` }}
           />
           <div
-            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-emerald-400 shadow-[0_0_2px_rgba(0,0,0,0.95)]"
+            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
             style={{ left: `${spread}px` }}
           />
         </div>
       )}
 
-      {/* Hitmarker feedback */}
-      <div
-        className={`pointer-events-none fixed left-1/2 top-1/2 z-20 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rotate-45 transition-opacity duration-75 ${
-          hud.hitmarker === 'none' ? 'opacity-0' : 'opacity-100'
-        }`}
-        aria-hidden="true"
-      >
-        <span
-          className={`absolute left-[11px] top-0 h-6 w-[2px] ${
-            hud.hitmarker === 'head' ? 'bg-red-500' : 'bg-amber-400'
-          }`}
-        />
-        <span
-          className={`absolute left-0 top-[11px] h-[2px] w-6 ${
-            hud.hitmarker === 'head' ? 'bg-red-500' : 'bg-amber-400'
-          }`}
-        />
-      </div>
+      {/* Windpost Crisp Angled X-Hitmarker (white body / gold headshot / crimson kill) */}
+      {hud.hitmarker !== 'none' && (
+        <svg
+          width="48"
+          height="48"
+          viewBox="0 0 48 48"
+          className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+          aria-hidden="true"
+        >
+          {[
+            [15, 15, 7, 7],
+            [33, 15, 41, 7],
+            [15, 33, 7, 41],
+            [33, 33, 41, 41],
+          ].map(([x1, y1, x2, y2], idx) => (
+            <g key={idx}>
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="rgba(18, 30, 38, 0.72)"
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={
+                  hud.hitmarker === 'kill'
+                    ? '#ff4f38'
+                    : hud.hitmarker === 'head'
+                      ? '#ffda44'
+                      : '#ffffff'
+                }
+                strokeWidth="2.8"
+                strokeLinecap="round"
+              />
+            </g>
+          ))}
+        </svg>
+      )}
+
+      {/* Windpost Floating Projected Damage Numbers */}
+      {hud.damagePopups.length > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden" aria-hidden="true">
+          {hud.damagePopups.map((dp) => (
+            <div
+              key={dp.id}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 font-mono-num font-black tracking-tight select-none ${
+                dp.isKill
+                  ? 'text-[22px] text-[#ff5c40]'
+                  : dp.isHead
+                    ? 'text-[21px] text-[#ffdd57]'
+                    : 'text-[17px] text-[#fffef4]'
+              }`}
+              style={{
+                left: `${dp.x.toFixed(2)}%`,
+                top: `${dp.y.toFixed(2)}%`,
+                opacity: dp.alpha,
+                textShadow:
+                  '0 2px 0 #3a201b, 1px 0 0 #3a201b, -1px 0 0 #3a201b, 0 -1px 0 #3a201b, 0 3px 10px rgba(0,0,0,0.45)',
+              }}
+            >
+              {dp.isHead ? `爆头 -${dp.amount}` : `-${dp.amount}`}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Top-Center: TDM Live Team Scoreboard */}
       {hud.gameMode === 'tdm' && (
-        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center border border-white/12 bg-[#0d1118]/88">
+        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 shadow-lg">
           <div
             className={`flex items-center gap-2.5 px-4 py-1.5 ${
-              hud.playerTeam === 'CT' ? 'bg-sky-500/15 border-b-2 border-b-sky-400' : ''
+              hud.playerTeam === 'CT' ? 'bg-[#5bc0eb]/18 border-b-2 border-b-[#5bc0eb]' : ''
             }`}
           >
             <div className="text-right">
-              <div className="text-[11px] font-bold tracking-wider text-sky-400">CT 反恐</div>
+              <div className="text-[11px] font-bold tracking-wider text-[#78d2f2]">CT 蓝翼</div>
               {hud.playerTeam === 'CT' && (
-                <div className="text-[10px] text-sky-200/80">己方阵营</div>
+                <div className="text-[10px] text-[#d6f2fc]">己方阵营</div>
               )}
             </div>
-            <span className="font-mono-num text-2xl font-bold leading-none text-white">
+            <span className="font-mono-num text-2xl font-bold leading-none text-[#fff7dd]">
               {hud.ctScore}
             </span>
           </div>
 
-          <div className="border-x border-white/10 px-3 py-1.5 text-center">
-            <div className="text-[10px] font-semibold tracking-wider text-slate-400">团队竞技</div>
-            <div className="font-mono-num text-[11px] font-semibold text-amber-400">
+          <div className="border-x border-[#fff6d7]/18 px-3 py-1.5 text-center">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">团队竞技</div>
+            <div className="font-mono-num text-[11px] font-semibold text-[#ffcf6b]">
               目标 {ECONOMY.TDM_WIN_TARGET}
             </div>
           </div>
 
           <div
             className={`flex items-center gap-2.5 px-4 py-1.5 ${
-              hud.playerTeam === 'T' ? 'bg-amber-500/15 border-b-2 border-b-amber-400' : ''
+              hud.playerTeam === 'T' ? 'bg-[#ffcf6b]/18 border-b-2 border-b-[#ffcf6b]' : ''
             }`}
           >
-            <span className="font-mono-num text-2xl font-bold leading-none text-white">
+            <span className="font-mono-num text-2xl font-bold leading-none text-[#fff7dd]">
               {hud.tScore}
             </span>
             <div className="text-left">
-              <div className="text-[11px] font-bold tracking-wider text-amber-400">T 突击</div>
+              <div className="text-[11px] font-bold tracking-wider text-[#ffcf6b]">T 赤铜</div>
               {hud.playerTeam === 'T' && (
-                <div className="text-[10px] text-amber-200/80">己方阵营</div>
+                <div className="text-[10px] text-[#ffefc8]">己方阵营</div>
               )}
             </div>
           </div>
@@ -438,43 +728,43 @@ export function GameHud({
 
       {/* Top-Center: Extraction ("搜/打/撤") Raid Status Bar */}
       {hud.gameMode === 'extraction' && (
-        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center border border-emerald-400/25 bg-[#0f141c]/90">
-          <div className="px-3.5 py-1.5 text-center border-r border-white/10">
-            <div className="text-[10px] font-semibold tracking-wider text-emerald-400">搜打撤倒计时</div>
+        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#83ebc1]/45 bg-[#092534]/88 shadow-lg">
+          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#83ebc1]">搜打撤倒计时</div>
             <div
               className={`font-mono-num text-lg font-bold leading-tight ${
-                hud.raidTimeLeft <= 30 ? 'text-red-400' : 'text-white'
+                hud.raidTimeLeft <= 30 ? 'text-[#ff6846]' : 'text-[#fff7dd]'
               }`}
             >
               {raidClock}
             </div>
           </div>
 
-          <div className="px-3.5 py-1.5 text-center border-r border-white/10">
-            <div className="text-[10px] font-semibold tracking-wider text-indigo-300">
+          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#c5d0ff]">
               {hud.inStorm ? '风暴警告' : '安全区半径'}
             </div>
             <div
               className={`font-mono-num text-lg font-bold leading-tight ${
-                hud.inStorm ? 'text-indigo-300' : 'text-slate-100'
+                hud.inStorm ? 'text-[#ff8566]' : 'text-[#fff7dd]'
               }`}
             >
               {Math.round(hud.stormRadius)}m
             </div>
           </div>
 
-          <div className="px-3.5 py-1.5 text-center border-r border-white/10">
-            <div className="text-[10px] font-semibold tracking-wider text-amber-400">
+          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#ffcf6b]">
               背包 ({hud.backpackItems.length} 件)
             </div>
-            <div className="font-mono-num text-lg font-bold leading-tight text-amber-300">
+            <div className="font-mono-num text-lg font-bold leading-tight text-[#ffe093]">
               {hud.backpackValue}
             </div>
           </div>
 
           <div className="px-3.5 py-1.5 text-center">
-            <div className="text-[10px] font-semibold tracking-wider text-slate-400">仓库资产</div>
-            <div className="font-mono-num text-lg font-bold leading-tight text-emerald-300">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">仓库资产</div>
+            <div className="font-mono-num text-lg font-bold leading-tight text-[#83ebc1]">
               {hud.stashTotal}
             </div>
           </div>
@@ -483,7 +773,7 @@ export function GameHud({
 
       {/* Extraction Storm Zone Alert */}
       {hud.gameMode === 'extraction' && hud.inStorm && hud.alive && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed left-1/2 top-20 z-25 -translate-x-1/2 border border-indigo-400/60 bg-[#151329]/92 px-4 py-1 text-xs font-semibold text-indigo-200">
+        <div className="pointer-events-none fixed left-1/2 top-20 z-25 -translate-x-1/2 rounded-[8px] border border-[#a5b4fc]/60 bg-[#1a2244]/90 px-4 py-1 text-xs font-semibold text-[#e0e7ff]">
           处于风暴毒圈外 · 生命持续流失 · 请向地图中心安全区移动
         </div>
       )}
@@ -491,66 +781,66 @@ export function GameHud({
       {/* TDM Round Victory Banner */}
       {hud.teamWinner && (
         <div
-          className={`pointer-events-none fixed left-1/2 top-[24%] z-30 -translate-x-1/2 border bg-[#0d1118]/94 px-10 py-5 text-center ${
-            hud.teamWinner === 'CT' ? 'border-sky-400/60' : 'border-amber-400/60'
+          className={`pointer-events-none fixed left-1/2 top-[24%] z-30 -translate-x-1/2 rounded-[12px] border bg-[#092534]/94 px-10 py-5 text-center shadow-2xl ${
+            hud.teamWinner === 'CT' ? 'border-[#5bc0eb]/65' : 'border-[#ffcf6b]/65'
           }`}
         >
           <div
-            className={`font-display text-2xl font-bold tracking-wide ${
-              hud.teamWinner === 'CT' ? 'text-sky-400' : 'text-amber-400'
+            className={`font-serif-display text-2xl font-black tracking-wide ${
+              hud.teamWinner === 'CT' ? 'text-[#78d2f2]' : 'text-[#ffcf6b]'
             }`}
           >
-            {hud.teamWinner === 'CT' ? 'CT 反恐精英获胜' : 'T 战术突击获胜'}
+            {hud.teamWinner === 'CT' ? 'CT 蓝翼卫队获胜' : 'T 赤铜突击获胜'}
           </div>
-          <div className="mt-1.5 font-mono-num text-lg font-bold text-white">
+          <div className="mt-1.5 font-mono-num text-lg font-bold text-[#fff7dd]">
             CT {hud.ctScore} : {hud.tScore} T
           </div>
-          <div className="mt-1 text-xs text-slate-400">5 秒后自动开启新回合</div>
+          <div className="mt-1 text-xs text-[#b9d4cb]">5 秒后自动开启新回合</div>
         </div>
       )}
 
       {/* Killstreak / Headshot callout banner */}
       {hud.streakBanner && hud.alive && !hud.teamWinner && (
         <div
-          className={`pointer-events-none fixed left-1/2 z-25 -translate-x-1/2 border border-amber-500/45 bg-[#0d1118]/90 px-5 py-2 text-center ${
+          className={`pointer-events-none fixed left-1/2 z-25 -translate-x-1/2 rounded-[10px] border border-[#ffcf6b]/55 bg-[#092534]/90 px-5 py-2 text-center shadow-lg ${
             hud.gameMode === 'tdm' || hud.gameMode === 'extraction' ? 'top-24' : 'top-20'
           }`}
         >
-          <div className="font-display text-sm font-bold tracking-wider text-amber-400">
+          <div className="font-serif-display text-sm font-bold tracking-wider text-[#ffcf6b]">
             {hud.streakBanner}
           </div>
         </div>
       )}
 
-      {/* Top-Left: Rotating Tactical Radar + Quiet Match Telemetry */}
-      <div className="pointer-events-none fixed left-5 top-4 z-20 flex flex-col gap-2">
+      {/* Top-Left: Circular Windpost Radar + Quiet Match Metadata */}
+      <div className="pointer-events-none fixed left-5 top-4 z-20 flex flex-col items-start gap-2">
         <TacticalRadar hud={hud} />
-        <div className="flex items-center gap-2 bg-[#0d1118]/82 px-3 py-1.5 text-xs text-slate-300 border border-white/10">
-          <span className="font-mono-num text-amber-400 font-semibold">{hud.fps} FPS</span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
+        <div className="flex items-center gap-2 rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/80 px-3 py-1 text-[11px] text-[#d8e6dc]">
+          <span className="font-mono-num text-[#ffcf6b] font-semibold">{hud.fps} FPS</span>
+          <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
           <span
             className={
               hud.gameMode === 'extraction'
-                ? 'font-semibold text-emerald-400'
+                ? 'font-semibold text-[#83ebc1]'
                 : hud.gameMode === 'ffa'
-                  ? 'font-semibold text-slate-200'
+                  ? 'font-semibold text-[#fff7dd]'
                   : hud.playerTeam === 'CT'
-                    ? 'font-semibold text-sky-400'
-                    : 'font-semibold text-amber-400'
+                    ? 'font-semibold text-[#78d2f2]'
+                    : 'font-semibold text-[#ffcf6b]'
             }
           >
             {hud.gameMode === 'extraction' ? '搜打撤' : hud.gameMode === 'ffa' ? '混战' : hud.playerTeam}
           </span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
-          <span className="font-mono-num text-slate-300">
+          <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
+          <span className="font-mono-num">
             {hud.connected ? `${hud.pingMs} ms` : '离线练习'}
           </span>
-          <span className="text-slate-600" aria-hidden="true">·</span>
+          <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
           <span className="font-mono-num">{hud.roomPlayerCount} 玩家</span>
           {hud.botCount > 0 && (
             <>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono-num">{hud.botCount} AI</span>
+              <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
+              <span className="font-mono-num">{hud.botCount} 守卫</span>
             </>
           )}
         </div>
@@ -561,22 +851,22 @@ export function GameHud({
         {hud.killFeed.map((entry) => (
           <div
             key={entry.id}
-            className="flex items-center gap-2 bg-[#0d1118]/85 px-3 py-1.5 text-xs border border-white/10"
+            className="flex items-center gap-2 rounded-[8px] border border-[#fff6d7]/32 bg-[#092534]/85 px-3 py-1.5 text-xs shadow"
           >
             <span
               className={
                 entry.killerTeam === 'CT'
-                  ? 'font-semibold text-sky-400'
+                  ? 'font-semibold text-[#78d2f2]'
                   : entry.killerTeam === 'T'
-                    ? 'font-semibold text-amber-400'
-                    : 'font-semibold text-rose-400'
+                    ? 'font-semibold text-[#ffcf6b]'
+                    : 'font-semibold text-[#ff8566]'
               }
             >
               {entry.killerName}
             </span>
-            <span className="text-slate-400 font-mono-num">[{entry.weapon}]</span>
+            <span className="text-[#b9d4cb] font-mono-num">[{entry.weapon}]</span>
             {entry.isHead && (
-              <span className="inline-flex items-center gap-0.5 font-semibold text-red-400">
+              <span className="inline-flex items-center gap-0.5 font-semibold text-[#ff6846]">
                 <Crosshair className="h-3 w-3" />
                 爆头
               </span>
@@ -584,10 +874,10 @@ export function GameHud({
             <span
               className={
                 entry.victimTeam === 'CT'
-                  ? 'font-semibold text-sky-400'
+                  ? 'font-semibold text-[#78d2f2]'
                   : entry.victimTeam === 'T'
-                    ? 'font-semibold text-amber-400'
-                    : 'font-semibold text-rose-400'
+                    ? 'font-semibold text-[#ffcf6b]'
+                    : 'font-semibold text-[#ff8566]'
               }
             >
               {entry.victimName}
@@ -598,16 +888,16 @@ export function GameHud({
 
       {/* Extraction Hold Progress Bar */}
       {hud.gameMode === 'extraction' && hud.extractProgress > 0 && hud.alive && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed bottom-40 left-1/2 z-25 w-[300px] -translate-x-1/2 border border-emerald-400/60 bg-[#0d1714]/92 px-4 py-2.5">
-          <div className="flex items-center justify-between text-xs font-semibold text-emerald-300">
+        <div className="pointer-events-none fixed bottom-40 left-1/2 z-25 w-[300px] -translate-x-1/2 rounded-[10px] border border-[#83ebc1]/60 bg-[#092534]/92 px-4 py-2.5 shadow-lg">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#83ebc1]">
             <span>正在撤离 · {hud.extractZoneName ?? '撤离点'}</span>
             <span className="font-mono-num">
               {Math.max(0.1, (1 - hud.extractProgress) * 5).toFixed(1)}s
             </span>
           </div>
-          <div className="mt-1.5 h-2 w-full bg-emerald-950 overflow-hidden">
+          <div className="mt-1.5 h-2 w-full rounded-full bg-[#061822] overflow-hidden">
             <div
-              className="h-full bg-emerald-400 transition-[width] duration-75"
+              className="h-full rounded-full bg-[#83ebc1] transition-[width] duration-75"
               style={{ width: `${Math.min(100, Math.round(hud.extractProgress * 100))}%` }}
             />
           </div>
@@ -623,12 +913,12 @@ export function GameHud({
           <button
             type="button"
             onClick={onInteractLoot}
-            className={`pointer-events-auto fixed bottom-32 left-1/2 z-25 -translate-x-1/2 border px-4 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap bg-[#10151e]/92 transition-colors ${
+            className={`pointer-events-auto fixed bottom-32 left-1/2 z-25 -translate-x-1/2 rounded-[9px] border px-4 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap bg-[#092534]/92 transition-colors shadow-lg ${
               hud.nearbyLootTier === 3
-                ? 'border-amber-400 text-amber-300 hover:bg-amber-500/20'
+                ? 'border-[#ffcf6b] text-[#ffe093] hover:bg-[#173d50]'
                 : hud.nearbyLootTier === 2
-                  ? 'border-sky-400 text-sky-200 hover:bg-sky-500/20'
-                  : 'border-emerald-400 text-emerald-200 hover:bg-emerald-500/20'
+                  ? 'border-[#5bc0eb] text-[#b8ecff] hover:bg-[#173d50]'
+                  : 'border-[#83ebc1] text-[#c9fae5] hover:bg-[#173d50]'
             }`}
           >
             [E] 搜索 {hud.nearbyLootLabel}
@@ -637,7 +927,7 @@ export function GameHud({
 
       {/* Center-Bottom: Grenade throw hint or buy toast */}
       {!hud.buyMenuOpen && !hud.extractionSummary && (hud.buyMessage || hud.activeSlot === 4) && hud.alive && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 border border-white/12 bg-[#0d1118]/90 px-4 py-1.5 text-xs text-slate-200 whitespace-nowrap">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 rounded-[8px] border border-[#fff6d7]/35 bg-[#092534]/88 px-4 py-1.5 text-xs text-[#fff7dd] whitespace-nowrap shadow">
           {hud.buyMessage
             ? hud.buyMessage
             : hud.grenadeCharging === 'high'
@@ -648,64 +938,69 @@ export function GameHud({
         </div>
       )}
 
-      {/* Bottom-Left: Health, Armor & Economy Score */}
-      <div className="pointer-events-none fixed bottom-6 left-6 z-20 flex items-end gap-5 bg-[#0d1118]/85 px-5 py-3 border border-white/10">
-        <div className="flex items-baseline gap-2">
-          <Heart className={`h-4 w-4 self-center ${isLowHp ? 'text-red-500' : 'text-amber-400'}`} />
-          <span
-            className={`font-mono-num text-4xl font-bold leading-none ${
-              isLowHp ? 'text-red-400' : 'text-white'
-            }`}
-          >
-            {hud.hp}
-          </span>
-          <span className="text-xs text-slate-400">生命</span>
+      {/* Bottom-Left: Windpost Compact Rounded Vitals Card with Mint-Jade HP Bar */}
+      <div className="pointer-events-none fixed bottom-6 left-6 z-20 min-w-[272px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
+        <div className="flex items-end justify-between gap-4">
+          <div className="flex items-baseline gap-2">
+            <Heart className={`h-4 w-4 self-center ${isLowHp ? 'text-[#ff6846]' : 'text-[#83ebc1]'}`} />
+            <span
+              className={`font-mono-num text-3xl font-bold leading-none ${
+                isLowHp ? 'text-[#ff6846]' : 'text-[#fff7dd]'
+              }`}
+            >
+              {hud.hp}
+            </span>
+            <span className="text-[11px] text-[#b9d4cb]">生命</span>
+          </div>
+
+          <div className="flex items-baseline gap-1.5">
+            <Shield className="h-3.5 w-3.5 self-center text-[#78d2f2]" />
+            <span className="font-mono-num text-xl font-semibold leading-none text-[#e4f4fa]">
+              {hud.armor}
+            </span>
+            <span className="text-[11px] text-[#b9d4cb]">
+              {hud.hasHelmet ? '甲+盔' : '护甲'}
+            </span>
+          </div>
+
+          <div className="flex items-baseline gap-1">
+            <span
+              className={`font-mono-num text-xl font-bold leading-none ${
+                hud.score <= 0 ? 'text-[#ff6846]' : 'text-[#ffcf6b]'
+              }`}
+            >
+              {hud.score}
+            </span>
+            <span className="text-[11px] text-[#b9d4cb]">积分</span>
+          </div>
         </div>
 
-        <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-
-        <div className="flex items-baseline gap-2">
-          <Shield className="h-4 w-4 self-center text-sky-400" />
-          <span className="font-mono-num text-2xl font-semibold leading-none text-slate-200">
-            {hud.armor}
-          </span>
-          <span className="text-xs text-slate-400">
-            {hud.hasHelmet ? '护甲+盔' : '护甲'}
-          </span>
-        </div>
-
-        <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-
-        <div className="flex items-baseline gap-1.5">
-          <span
-            className={`font-mono-num text-2xl font-bold leading-none ${
-              hud.score <= 0 ? 'text-red-400' : 'text-amber-400'
-            }`}
-          >
-            {hud.score}
-          </span>
-          <span className="text-xs text-slate-400">积分</span>
+        {/* Windpost Mint-Jade HP Progress Bar */}
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#061822]">
+          <div
+            className="h-full rounded-full transition-[width] duration-150"
+            style={{
+              width: `${hpPct}%`,
+              backgroundColor: isLowHp ? '#ff6846' : '#83ebc1',
+            }}
+          />
         </div>
 
         {hud.crouching && (
-          <>
-            <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-            <span className="self-center text-xs font-semibold text-amber-300">下蹲中</span>
-          </>
+          <div className="mt-1.5 text-[11px] font-semibold text-[#ffcf6b]">下蹲潜行中</div>
         )}
       </div>
 
-      {/* Bottom-Right: Loadout Bar, Grenade Belt, Buy Shortcut & Ammo */}
+      {/* Bottom-Right: Loadout Bar, Grenade Belt, Buy Shortcut & Windpost Gold-Bar Ammo Card */}
       <div className="fixed bottom-6 right-6 z-20 flex flex-col items-end gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
-          {/* Quick B-key Buy Menu Trigger */}
           <button
             type="button"
             onClick={onToggleBuyMenu}
-            className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               hud.score > 0
-                ? 'border-amber-500/60 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                : 'border-white/10 bg-[#0d1118]/82 text-slate-400 hover:text-slate-200'
+                ? 'border-[#ffcf6b]/70 bg-[#ffcf6b]/20 text-[#ffe093] hover:bg-[#ffcf6b]/30'
+                : 'border-[#fff6d7]/28 bg-[#092534]/84 text-[#b9d4cb] hover:text-[#fff7dd]'
             }`}
           >
             <ShoppingBagIcon className="h-3.5 w-3.5" />
@@ -713,17 +1008,17 @@ export function GameHud({
           </button>
 
           {/* 4-Slot Weapon Bar */}
-          <div className="flex items-center gap-1 bg-[#0d1118]/82 p-1 border border-white/10">
+          <div className="flex items-center gap-1 rounded-[8px] border border-[#fff6d7]/32 bg-[#092534]/85 p-1">
             <button
               type="button"
               onClick={() => onSelectSlot(1)}
               disabled={!hud.primaryWeapon}
-              className={`px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-[6px] px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 hud.activeSlot === 1
-                  ? 'bg-amber-500 text-slate-950 font-semibold cursor-pointer'
+                  ? 'bg-[#ffcf6b] text-[#173036] cursor-pointer'
                   : hud.primaryWeapon
-                    ? 'text-slate-300 hover:text-white cursor-pointer'
-                    : 'text-slate-600 cursor-not-allowed'
+                    ? 'text-[#dcebe2] hover:text-[#fff7dd] cursor-pointer'
+                    : 'text-[#628085] cursor-not-allowed'
               }`}
             >
               1. {hud.primaryWeapon ? WEAPONS[hud.primaryWeapon].shortName : '无主枪'}
@@ -731,10 +1026,10 @@ export function GameHud({
             <button
               type="button"
               onClick={() => onSelectSlot(2)}
-              className={`px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`rounded-[6px] px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hud.activeSlot === 2
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'bg-[#ffcf6b] text-[#173036]'
+                  : 'text-[#dcebe2] hover:text-[#fff7dd]'
               }`}
             >
               2. {WEAPONS[hud.secondaryWeapon].shortName}
@@ -742,10 +1037,10 @@ export function GameHud({
             <button
               type="button"
               onClick={() => onSelectSlot(3)}
-              className={`px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`rounded-[6px] px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hud.activeSlot === 3
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'bg-[#ffcf6b] text-[#173036]'
+                  : 'text-[#dcebe2] hover:text-[#fff7dd]'
               }`}
             >
               3. 刺刀
@@ -754,12 +1049,12 @@ export function GameHud({
               type="button"
               onClick={() => onSelectSlot(4)}
               disabled={totalGrenades === 0}
-              className={`px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-[6px] px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 hud.activeSlot === 4
-                  ? 'bg-amber-500 text-slate-950 font-semibold cursor-pointer'
+                  ? 'bg-[#ffcf6b] text-[#173036] cursor-pointer'
                   : totalGrenades > 0
-                    ? 'text-slate-300 hover:text-white cursor-pointer'
-                    : 'text-slate-600 cursor-not-allowed'
+                    ? 'text-[#dcebe2] hover:text-[#fff7dd] cursor-pointer'
+                    : 'text-[#628085] cursor-not-allowed'
               }`}
             >
               4. 投掷 ({totalGrenades})
@@ -769,12 +1064,12 @@ export function GameHud({
 
         {/* Grenade Belt mini readout */}
         {totalGrenades > 0 && (
-          <div className="pointer-events-auto flex items-center gap-2 bg-[#0d1118]/80 px-3 py-1 text-xs border border-white/10">
+          <div className="pointer-events-auto flex items-center gap-2.5 rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/82 px-3 py-1 text-xs">
             {(
               [
-                { type: 'smoke', key: '5', label: '烟', color: 'text-emerald-400', Icon: CloudIcon },
-                { type: 'flash', key: '6', label: '闪', color: 'text-sky-300', Icon: ZapIcon },
-                { type: 'molotov', key: '7', label: '火', color: 'text-orange-400', Icon: FlameIcon },
+                { type: 'smoke', key: '5', label: '烟', color: 'text-[#83ebc1]', Icon: CloudIcon },
+                { type: 'flash', key: '6', label: '闪', color: 'text-[#78d2f2]', Icon: ZapIcon },
+                { type: 'molotov', key: '7', label: '火', color: 'text-[#ff8566]', Icon: FlameIcon },
               ] as const
             ).map(({ type, key, label, color, Icon }) => {
               const count = hud.grenades[type];
@@ -787,13 +1082,13 @@ export function GameHud({
                   onClick={() => onSelectSlot(4, type)}
                   className={`inline-flex items-center gap-1 font-mono-num transition-colors ${
                     selected
-                      ? 'text-amber-300 font-bold cursor-pointer'
+                      ? 'text-[#ffcf6b] font-bold cursor-pointer'
                       : count > 0
-                        ? 'text-slate-300 hover:text-white cursor-pointer'
-                        : 'text-slate-600 cursor-not-allowed'
+                        ? 'text-[#dcebe2] hover:text-[#fff7dd] cursor-pointer'
+                        : 'text-[#5b787d] cursor-not-allowed'
                   }`}
                 >
-                  <Icon className={`h-3 w-3 ${count > 0 ? color : 'text-slate-600'}`} />
+                  <Icon className={`h-3 w-3 ${count > 0 ? color : 'text-[#5b787d]'}`} />
                   [{key}]{label}×{count}
                 </button>
               );
@@ -801,58 +1096,69 @@ export function GameHud({
           </div>
         )}
 
-        {/* Active Weapon / Grenade Readout */}
-        <div className="pointer-events-none flex items-baseline gap-4 bg-[#0d1118]/85 px-5 py-3 border border-white/10">
-          {hud.activeSlot === 4 ? (
-            <>
-              <div className="text-right">
-                <div className="font-display text-sm font-semibold text-amber-400">
-                  {GRENADES[hud.activeGrenade].name}
+        {/* Active Weapon / Grenade Readout Card with Gold Ammo Progress Bar */}
+        <div className="pointer-events-none min-w-[248px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
+          <div className="flex items-baseline justify-between gap-4">
+            {hud.activeSlot === 4 ? (
+              <>
+                <div className="text-left">
+                  <div className="font-serif-display text-sm font-bold text-[#ffcf6b]">
+                    {GRENADES[hud.activeGrenade].name}
+                  </div>
+                  <div className="text-[11px] text-[#b9d4cb]">左键高抛 · 右键低抛</div>
                 </div>
-                <div className="text-xs text-slate-400">左键高抛 · 右键低抛</div>
-              </div>
-              <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-              <span className="font-mono-num text-4xl font-bold leading-none text-white">
-                {hud.grenades[hud.activeGrenade]}
-              </span>
-            </>
-          ) : activeWeapon ? (
-            <>
-              <div className="text-right">
-                <div className="font-display text-sm font-semibold text-amber-400">
-                  {hud.reloading ? '正在换弹...' : activeWeapon.name}
-                </div>
-                <div className="text-xs text-slate-400">
-                  {activeWeapon.canScope ? '右键双倍开镜 · F 检视' : activeWeapon.subtitle}
-                </div>
-              </div>
-              <div className="h-7 w-px bg-white/10" aria-hidden="true" />
-              <div className="flex items-baseline gap-1.5">
-                <span
-                  className={`font-mono-num text-4xl font-bold leading-none ${
-                    isLowAmmo ? 'text-red-400' : 'text-white'
-                  }`}
-                >
-                  {activeWeapon.kind === 'knife' ? '∞' : hud.ammo}
+                <span className="font-mono-num text-3xl font-bold leading-none text-[#fff7dd]">
+                  {hud.grenades[hud.activeGrenade]}
                 </span>
-                {activeWeapon.kind !== 'knife' && (
-                  <span className="font-mono-num text-lg text-slate-400">/ {hud.reserve}</span>
-                )}
-              </div>
-            </>
-          ) : null}
+              </>
+            ) : activeWeapon ? (
+              <>
+                <div className="text-left">
+                  <div className="font-serif-display text-sm font-bold text-[#ffcf6b]">
+                    {hud.reloading ? '换弹装填中...' : activeWeapon.name}
+                  </div>
+                  <div className="text-[11px] text-[#b9d4cb]">
+                    {activeWeapon.canScope ? '右键双倍开镜 · F 检视' : activeWeapon.subtitle}
+                  </div>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    className={`font-mono-num text-3xl font-bold leading-none ${
+                      isLowAmmo ? 'text-[#ff6846]' : 'text-[#fff7dd]'
+                    }`}
+                  >
+                    {activeWeapon.kind === 'knife' ? '∞' : hud.ammo}
+                  </span>
+                  {activeWeapon.kind !== 'knife' && (
+                    <span className="font-mono-num text-base text-[#b9d4cb]">/ {hud.reserve}</span>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {/* Windpost Warm Gold Ammo / Reload Bar */}
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#061822]">
+            <div
+              className="h-full rounded-full transition-[width] duration-75"
+              style={{
+                width: `${ammoPct}%`,
+                backgroundColor: isLowAmmo && !hud.reloading ? '#ff6846' : '#ffcf6b',
+              }}
+            />
+          </div>
         </div>
       </div>
 
       {/* Discreet bottom-center helper when running in drag-look fallback */}
       {hud.dragLookFallback && !hud.buyMenuOpen && (
-        <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 bg-[#0d1118]/90 px-4 py-2 text-xs text-slate-300 border border-white/12">
+        <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-[10px] border border-[#fff6d7]/38 bg-[#092534]/90 px-4 py-2 text-xs text-[#e2efe7] shadow-lg">
           <span className="whitespace-nowrap">左键射击 · 拖拽或 Q/E 转向 · B 商店</span>
           {activeWeapon?.canScope && (
             <button
               type="button"
               onClick={onCycleScope}
-              className="bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="rounded-[6px] bg-[#2b7da8] px-2.5 py-1.5 text-xs font-semibold text-[#fff7dd] hover:bg-[#3894c4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               开镜 (V)
             </button>
@@ -860,7 +1166,7 @@ export function GameHud({
           <button
             type="button"
             onClick={onRequestPointerLock}
-            className="inline-flex items-center gap-1.5 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#ffcf6b] px-3 py-1.5 text-xs font-bold text-[#173036] hover:bg-[#ffe093] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <MousePointerClick className="h-3.5 w-3.5" />
             锁定鼠标
@@ -868,7 +1174,7 @@ export function GameHud({
           <button
             type="button"
             onClick={onReturnToLobby}
-            className="inline-flex items-center gap-1.5 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#fff6d7]/30 bg-[#143747] px-3 py-1.5 text-xs font-medium text-[#fff7dd] hover:bg-[#1c485c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Pause className="h-3.5 w-3.5" />
             菜单
@@ -878,14 +1184,14 @@ export function GameHud({
 
       {/* Respawn countdown banner */}
       {!hud.alive && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed left-1/2 top-[38%] z-30 -translate-x-1/2 -translate-y-1/2 bg-[#0d1118]/92 px-10 py-6 text-center border border-red-500/40">
-          <h2 className="font-display text-2xl font-bold tracking-wide text-red-400">你已被击倒</h2>
-          <p className="mt-1.5 text-xs text-slate-400">
+        <div className="pointer-events-none fixed left-1/2 top-[38%] z-30 -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[#ff6846]/55 bg-[#092534]/94 px-10 py-6 text-center shadow-2xl">
+          <h2 className="font-serif-display text-2xl font-black tracking-wide text-[#ff7b5c]">你已被击倒</h2>
+          <p className="mt-1.5 text-xs text-[#c5dcd4]">
             {hud.gameMode === 'extraction'
               ? `未撤离背包战利品已遗失 · 仓库资产 (${hud.stashTotal}) 保留`
               : `扣除 ${ECONOMY.DEATH_PENALTY} 积分 · 复活后将重置为初始手枪 USP-S`}
           </p>
-          <p className="mt-2 font-mono-num text-sm text-slate-200">
+          <p className="mt-2 font-mono-num text-sm text-[#fff7dd]">
             将在 {hud.respawnSeconds} 秒后重新部署...
           </p>
         </div>
@@ -893,31 +1199,31 @@ export function GameHud({
 
       {/* Extraction Success Summary Modal */}
       {hud.extractionSummary && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#090d12]/78 p-4">
-          <div className="w-full max-w-[460px] border border-emerald-400/50 border-t-2 border-t-emerald-400 bg-[#10161e] p-6 shadow-2xl">
-            <div className="text-xs font-semibold tracking-wider text-emerald-400">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#061822]/78 p-4">
+          <div className="w-full max-w-[460px] rounded-[14px] border border-[#83ebc1]/55 bg-gradient-to-b from-[#163844] to-[#0d2430] p-6 shadow-2xl">
+            <div className="text-xs font-semibold tracking-wider text-[#83ebc1]">
               EXTRACTION COMPLETE · {MAPS[hud.mapId].name}
             </div>
-            <h2 className="mt-1 font-display text-2xl font-bold text-white">
+            <h2 className="mt-1 font-serif-display text-2xl font-black text-[#fff7dd]">
               成功撤离 · 战利品已入库
             </h2>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 border-y border-white/10 py-3 text-center">
+            <div className="mt-4 grid grid-cols-3 gap-2 border-y border-[#fff6d7]/18 py-3 text-center">
               <div>
-                <div className="text-[11px] text-slate-400">带出物资</div>
-                <div className="mt-0.5 font-mono-num text-lg font-bold text-amber-300">
+                <div className="text-[11px] text-[#b9d4cb]">带出物资</div>
+                <div className="mt-0.5 font-mono-num text-lg font-bold text-[#ffcf6b]">
                   +{hud.extractionSummary.lootValue}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">战斗赏金</div>
-                <div className="mt-0.5 font-mono-num text-lg font-bold text-sky-300">
+                <div className="text-[11px] text-[#b9d4cb]">战斗赏金</div>
+                <div className="mt-0.5 font-mono-num text-lg font-bold text-[#78d2f2]">
                   +{hud.extractionSummary.killBonus}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">累计仓库</div>
-                <div className="mt-0.5 font-mono-num text-lg font-bold text-emerald-400">
+                <div className="text-[11px] text-[#b9d4cb]">累计仓库</div>
+                <div className="mt-0.5 font-mono-num text-lg font-bold text-[#83ebc1]">
                   {hud.extractionSummary.stashTotal}
                 </div>
               </div>
@@ -928,25 +1234,25 @@ export function GameHud({
                 {hud.extractionSummary.items.slice(0, 10).map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between border border-white/8 bg-[#0a0f16] px-3 py-1.5 text-xs"
+                    className="flex items-center justify-between rounded-[7px] border border-[#fff6d7]/16 bg-[#09202b] px-3 py-1.5 text-xs"
                   >
                     <span
                       className={
                         item.tier === 3
-                          ? 'font-semibold text-amber-300'
+                          ? 'font-semibold text-[#ffcf6b]'
                           : item.tier === 2
-                            ? 'font-medium text-sky-300'
-                            : 'text-slate-200'
+                            ? 'font-medium text-[#78d2f2]'
+                            : 'text-[#fff7dd]'
                       }
                     >
                       {item.name}
                     </span>
-                    <span className="font-mono-num text-emerald-300">+{item.value}</span>
+                    <span className="font-mono-num text-[#83ebc1]">+{item.value}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="mt-3 border border-white/8 bg-[#0a0f16] px-3 py-3 text-center text-xs text-slate-400">
+              <div className="mt-3 rounded-[7px] border border-[#fff6d7]/16 bg-[#09202b] px-3 py-3 text-center text-xs text-[#b9d4cb]">
                 空手安全撤离 · 下局可优先搜索金色飞行石秘宝盒
               </div>
             )}
@@ -955,14 +1261,14 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onRestartExtraction}
-                className="bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer"
+                className="rounded-[9px] border-b-[3px] border-[#3d9979] bg-[#83ebc1] px-4 py-2.5 text-sm font-bold text-[#0e2d34] hover:bg-[#9ff2d0] transition-colors cursor-pointer"
               >
                 再次部署搜打撤
               </button>
               <button
                 type="button"
                 onClick={onReturnToLobby}
-                className="border border-white/15 bg-[#18202c] px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-[#222c3d] transition-colors cursor-pointer"
+                className="rounded-[9px] border border-[#ffdfa9]/40 bg-[#143747] px-4 py-2.5 text-sm font-semibold text-[#fff7dd] hover:bg-[#1c485c] transition-colors cursor-pointer"
               >
                 返回大厅
               </button>
@@ -973,9 +1279,9 @@ export function GameHud({
 
       {/* Hold-TAB Scoreboard */}
       {showScoreboard && !hud.buyMenuOpen && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed left-1/2 top-1/2 z-30 w-[min(680px,92vw)] -translate-x-1/2 -translate-y-1/2 bg-[#0d1118]/94 p-6 border border-white/15">
-          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-white/10 pb-3">
-            <h3 className="font-display text-lg font-bold text-white">
+        <div className="pointer-events-none fixed left-1/2 top-1/2 z-30 w-[min(680px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-[#ffdfa9]/45 bg-[#092534]/94 p-6 shadow-2xl">
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-[#fff6d7]/18 pb-3">
+            <h3 className="font-serif-display text-lg font-black text-[#fff7dd]">
               {hud.gameMode === 'extraction'
                 ? '搜打撤行动榜'
                 : hud.gameMode === 'tdm'
@@ -986,18 +1292,18 @@ export function GameHud({
             <div className="flex items-center gap-3 text-xs font-mono-num">
               {hud.gameMode === 'tdm' && (
                 <span className="font-bold">
-                  <span className="text-sky-400">CT {hud.ctScore}</span>
-                  <span className="mx-1.5 text-slate-500">:</span>
-                  <span className="text-amber-400">{hud.tScore} T</span>
+                  <span className="text-[#78d2f2]">CT {hud.ctScore}</span>
+                  <span className="mx-1.5 text-[#88a8a8]">:</span>
+                  <span className="text-[#ffcf6b]">{hud.tScore} T</span>
                 </span>
               )}
-              <span className="text-slate-400">{hud.scoreboard.length} 名参战单位</span>
+              <span className="text-[#b9d4cb]">{hud.scoreboard.length} 名参战单位</span>
             </div>
           </div>
 
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-white/10 text-xs text-slate-400">
+              <tr className="border-b border-[#fff6d7]/16 text-xs text-[#b9d4cb]">
                 <th className="py-2 font-medium">玩家名称</th>
                 <th className="py-2 font-medium">阵营</th>
                 <th className="py-2 font-medium">状态</th>
@@ -1011,44 +1317,44 @@ export function GameHud({
               {hud.scoreboard.map((row) => (
                 <tr
                   key={row.id}
-                  className={`border-b border-white/5 ${
-                    row.isSelf ? 'bg-amber-500/10 text-white' : 'text-slate-300'
+                  className={`border-b border-[#fff6d7]/10 ${
+                    row.isSelf ? 'bg-[#ffcf6b]/14 text-[#fff7dd]' : 'text-[#dcebe2]'
                   }`}
                 >
                   <td className="py-2.5 font-medium">
                     {row.name}
-                    {row.isSelf && <span className="ml-2 text-xs text-amber-400">(你)</span>}
+                    {row.isSelf && <span className="ml-2 text-xs text-[#ffcf6b]">(你)</span>}
                   </td>
                   <td className="py-2.5 text-xs">
                     <span
                       className={
                         row.team === 'CT'
-                          ? 'text-sky-400 font-semibold'
+                          ? 'text-[#78d2f2] font-semibold'
                           : row.team === 'T'
-                            ? 'text-amber-400 font-semibold'
-                            : 'text-rose-400'
+                            ? 'text-[#ffcf6b] font-semibold'
+                            : 'text-[#ff8566]'
                       }
                     >
-                      {row.isBot ? `AI · ${row.team}` : row.team}
+                      {row.isBot ? `守卫 · ${row.team}` : row.team}
                     </span>
                   </td>
-                  <td className="py-2.5 text-xs text-slate-400">
+                  <td className="py-2.5 text-xs text-[#b9d4cb]">
                     {row.alive ? '作战中' : '阵亡'}
                   </td>
                   <td
                     className={`py-2.5 text-right font-mono-num font-bold ${
-                      row.score <= 0 ? 'text-red-400' : 'text-amber-400'
+                      row.score <= 0 ? 'text-[#ff6846]' : 'text-[#ffcf6b]'
                     }`}
                   >
                     {row.score}
                   </td>
-                  <td className="py-2.5 text-right font-mono-num font-semibold text-white">
+                  <td className="py-2.5 text-right font-mono-num font-semibold text-[#fff7dd]">
                     {row.kills}
                   </td>
-                  <td className="py-2.5 text-right font-mono-num text-slate-300">
+                  <td className="py-2.5 text-right font-mono-num text-[#dcebe2]">
                     {row.headshots}
                   </td>
-                  <td className="py-2.5 text-right font-mono-num text-slate-400">{row.deaths}</td>
+                  <td className="py-2.5 text-right font-mono-num text-[#b9d4cb]">{row.deaths}</td>
                 </tr>
               ))}
             </tbody>

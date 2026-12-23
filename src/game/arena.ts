@@ -112,11 +112,9 @@ export function buildArenaMap(
     return g;
   };
 
-  // Warm Miyazaki sepia architectural edge linework
-  const addInkEdges = (mesh: THREE.Mesh, thresholdDeg = 34) => {
-    const edgeGeo = trackGeo(new THREE.EdgesGeometry(mesh.geometry, thresholdDeg));
-    const lines = new THREE.LineSegments(edgeGeo, mats.edgeLineMat);
-    mesh.add(lines);
+  // Clean Windpost painterly shading relies on crisp sunlight & shadows (no wireframe box lines)
+  const addInkEdges = (_mesh: THREE.Mesh, _thresholdDeg = 34) => {
+    // Intentionally empty — clean sunlit gouache silhouettes match Windpost
   };
 
   const registerBox = (
@@ -142,6 +140,7 @@ export function buildArenaMap(
         maxX: x + w / 2,
         minZ: z - d / 2,
         maxZ: z + d / 2,
+        isTall: h >= 2.8,
       });
     }
   };
@@ -203,6 +202,15 @@ export function buildArenaMap(
     }
   };
 
+  // Shared Windpost architectural facade geometries (windows, shutters, flowerboxes, timber trim)
+  const fWinGeo = trackGeo(new THREE.BoxGeometry(1.1, 1.24, 0.08));
+  const fMuntinVGeo = trackGeo(new THREE.BoxGeometry(0.08, 1.24, 0.1));
+  const fMuntinHGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.08, 0.1));
+  const fShutGeo = trackGeo(new THREE.BoxGeometry(0.36, 1.28, 0.08));
+  const fSillGeo = trackGeo(new THREE.BoxGeometry(1.36, 0.24, 0.24));
+  const fLeafGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.2, 0.2));
+  const fFlowerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.22));
+
   const addWall = (
     x: number,
     y: number,
@@ -217,25 +225,68 @@ export function buildArenaMap(
     main.position.set(x, y + h / 2, z);
     main.castShadow = true;
     main.receiveShadow = true;
-    addInkEdges(main);
     arenaRoot.add(main);
     wallMeshes.push(main);
 
-    const capPad = withCap ? 0.14 : 0;
+    const capPad = withCap ? 0.16 : 0;
     if (withCap) {
       const cap = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(w + capPad, 0.24, d + capPad)),
+        trackGeo(new THREE.BoxGeometry(w + capPad, 0.28, d + capPad)),
         trimMat
       );
-      cap.position.set(x, y + h + 0.12, z);
+      cap.position.set(x, y + h + 0.14, z);
       cap.castShadow = true;
       cap.receiveShadow = true;
-      addInkEdges(cap);
       arenaRoot.add(cap);
       wallMeshes.push(cap);
     }
 
-    registerBox(x, y, z, w + capPad, h + (withCap ? 0.24 : 0), d + capPad, onRadar);
+    // Windpost timber corner pilasters & shuttered upper-story village windows (strictly >= 2.6m height, zero collision!)
+    if (y === 0 && h >= 4.2 && Math.max(w, d) >= 6.0) {
+      const isLongX = w >= d;
+      const span = isLongX ? w : d;
+      const winY = Math.min(h - 1.15, Math.max(2.95, h * 0.62));
+      const count = span >= 40 ? 6 : span >= 10 ? 2 : 1;
+      const faces = Math.abs(x) > 40 || Math.abs(z) > 40
+        ? [isLongX ? (z < 0 ? 1 : -1) : x < 0 ? 1 : -1]
+        : [-1, 1];
+
+      for (const face of faces) {
+        for (let i = 0; i < count; i++) {
+          const frac = count === 1 ? 0 : (i + 0.5) / count - 0.5;
+          const offset = frac * (span - 4.4);
+          const winGroup = new THREE.Group();
+          if (isLongX) {
+            winGroup.position.set(x + offset, winY, z + face * (d / 2 + 0.04));
+            if (face < 0) winGroup.rotation.y = Math.PI;
+          } else {
+            winGroup.position.set(x + face * (w / 2 + 0.04), winY, z + offset);
+            winGroup.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2;
+          }
+
+          const glass = new THREE.Mesh(fWinGeo, mats.windowGlass);
+          const mv = new THREE.Mesh(fMuntinVGeo, mats.plasterCream);
+          const mh = new THREE.Mesh(fMuntinHGeo, mats.plasterCream);
+          const ls = new THREE.Mesh(fShutGeo, mats.shutterSage);
+          ls.position.x = -0.76;
+          const rs = new THREE.Mesh(fShutGeo, mats.shutterSage);
+          rs.position.x = 0.76;
+          const sill = new THREE.Mesh(fSillGeo, mats.roofTile);
+          sill.position.set(0, -0.74, 0.08);
+          const leaves = new THREE.Mesh(fLeafGeo, mats.foliageLight);
+          leaves.position.set(0, -0.56, 0.09);
+          const flA = new THREE.Mesh(fFlowerGeo, mats.flowerCoral);
+          flA.position.set(-0.34, -0.49, 0.12);
+          const flB = new THREE.Mesh(fFlowerGeo, mats.flowerCoral);
+          flB.position.set(0.28, -0.48, 0.12);
+
+          winGroup.add(glass, mv, mh, ls, rs, sill, leaves, flA, flB);
+          arenaRoot.add(winGroup);
+        }
+      }
+    }
+
+    registerBox(x, y, z, w + capPad, h + (withCap ? 0.28 : 0), d + capPad, onRadar);
   };
 
   const addCrate = (x: number, y: number, z: number, w: number, h: number, d: number) => {
@@ -700,12 +751,40 @@ export function buildArenaMap(
   outerGround.receiveShadow = true;
   arenaRoot.add(outerGround);
 
-  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(96, 96)), innerGroundMat);
+  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(88, 88)), innerGroundMat);
   innerGround.rotation.x = -Math.PI / 2;
   innerGround.position.y = 0;
   innerGround.receiveShadow = true;
   arenaRoot.add(innerGround);
   wallMeshes.push(innerGround);
+
+  // Decorative Windpost wall-mounted street lanterns (high at y = 3.8m along inner perimeter, zero collision!)
+  const lanternBracketGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.12, 0.65));
+  const lanternCapGeo = trackGeo(new THREE.ConeGeometry(0.32, 0.26, 4));
+  const lanternBulbGeo = trackGeo(new THREE.BoxGeometry(0.3, 0.42, 0.3));
+  for (const [lx, lz, rotY] of [
+    [-22, -43.6, 0],
+    [22, -43.6, 0],
+    [-22, 43.6, Math.PI],
+    [22, 43.6, Math.PI],
+    [-43.6, -22, Math.PI / 2],
+    [-43.6, 22, Math.PI / 2],
+    [43.6, -22, -Math.PI / 2],
+    [43.6, 22, -Math.PI / 2],
+  ]) {
+    const lantern = new THREE.Group();
+    lantern.position.set(lx, 3.9, lz);
+    lantern.rotation.y = rotY;
+    const arm = new THREE.Mesh(lanternBracketGeo, mats.crateTrim);
+    arm.position.set(0, 0.2, 0.32);
+    const cap = new THREE.Mesh(lanternCapGeo, mats.crateTrim);
+    cap.position.set(0, 0.12, 0.56);
+    cap.rotation.y = Math.PI / 4;
+    const bulb = new THREE.Mesh(lanternBulbGeo, mats.lanternGlow);
+    bulb.position.set(0, -0.14, 0.56);
+    lantern.add(arm, cap, bulb);
+    arenaRoot.add(lantern);
+  }
 
   // Outer stone garden walls
   addWall(0, 0, -45, 92, 6.2, 2.2, true, false);
@@ -855,7 +934,326 @@ export function buildArenaMap(
     addBarrier(18, 22, 4.5, 0);
   }
 
-  // Lush Miyazaki rolling valley hills + tree groves framing the compound horizon (zero gameplay obstruction!)
+  // --- WINDPOST PASTORAL ARCHITECTURE & LANDMARKS (zero gameplay collider obstruction!) ---
+
+  // 1. Detailed Windpost Ghibli Cottage (cream plaster, terracotta gable roof, chimney, shuttered windows, flowerboxes, canopy door)
+  const addWindpostCottage = (
+    cx: number,
+    cz: number,
+    rotY: number,
+    w: number,
+    h: number,
+    d: number,
+    warmTint = false
+  ) => {
+    const cottage = new THREE.Group();
+    cottage.position.set(cx, 0, cz);
+    cottage.rotation.y = rotY;
+
+    const wallM = warmTint ? mats.plasterWarm : mats.plasterCream;
+    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), wallM);
+    body.position.y = h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    addInkEdges(body);
+    cottage.add(body);
+
+    // Stone plinth foundation
+    const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.35, 0.7, d + 0.35)), mats.concreteBarrier);
+    plinth.position.y = 0.35;
+    cottage.add(plinth);
+
+    // Pitched terracotta gable roof (two overhanging eaves slopes + ridge cap)
+    const roofRise = Math.min(3.4, d * 0.44);
+    const slopeLen = Math.hypot(d / 2 + 0.75, roofRise);
+    const slopeAngle = Math.atan2(roofRise, d / 2 + 0.75);
+    const roofSlopeGeo = trackGeo(new THREE.BoxGeometry(w + 1.1, 0.28, slopeLen));
+
+    const frontSlope = new THREE.Mesh(roofSlopeGeo, mats.terracottaRoof);
+    frontSlope.position.set(0, h + roofRise / 2 - 0.1, (d / 2 + 0.75) / 2);
+    frontSlope.rotation.x = slopeAngle;
+    frontSlope.castShadow = true;
+    addInkEdges(frontSlope);
+
+    const backSlope = new THREE.Mesh(roofSlopeGeo, mats.terracottaRoof);
+    backSlope.position.set(0, h + roofRise / 2 - 0.1, -(d / 2 + 0.75) / 2);
+    backSlope.rotation.x = -slopeAngle;
+    backSlope.castShadow = true;
+    addInkEdges(backSlope);
+
+    const ridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 1.2, 0.32, 0.36)), mats.roofTile);
+    ridge.position.set(0, h + roofRise, 0);
+    cottage.add(frontSlope, backSlope, ridge);
+
+    // Gable end triangles (simple prism fill using rotated 3-sided cylinder)
+    const gableGeo = trackGeo(new THREE.ConeGeometry(d / 2, roofRise, 4));
+    const lGable = new THREE.Mesh(gableGeo, wallM);
+    lGable.scale.set(0.06, 1, 1.38);
+    lGable.rotation.y = Math.PI / 4;
+    lGable.position.set(-w / 2 + 0.08, h + roofRise / 2, 0);
+    const rGable = lGable.clone();
+    rGable.position.x = w / 2 - 0.08;
+    cottage.add(lGable, rGable);
+
+    // Brick chimney rising above roof
+    const chimney = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 2.5, 0.95)), mats.chimneyBrick);
+    chimney.position.set(w * 0.26, h + roofRise * 0.75, -d * 0.18);
+    addInkEdges(chimney);
+    cottage.add(chimney);
+
+    // Front teal-glass paned windows with sage shutters & terracotta flowerboxes
+    const winGeo = trackGeo(new THREE.BoxGeometry(1.15, 1.35, 0.12));
+    const shutterGeo = trackGeo(new THREE.BoxGeometry(0.42, 1.38, 0.1));
+    const boxGeo = trackGeo(new THREE.BoxGeometry(1.3, 0.32, 0.36));
+    const shrubGeo = trackGeo(new THREE.BoxGeometry(1.12, 0.28, 0.28));
+
+    for (const wx of [-w * 0.26, w * 0.26]) {
+      const win = new THREE.Mesh(winGeo, mats.windowGlass);
+      win.position.set(wx, h * 0.56, d / 2 + 0.04);
+      const lShut = new THREE.Mesh(shutterGeo, mats.shutterSage);
+      lShut.position.set(wx - 0.82, h * 0.56, d / 2 + 0.05);
+      const rShut = new THREE.Mesh(shutterGeo, mats.shutterSage);
+      rShut.position.set(wx + 0.82, h * 0.56, d / 2 + 0.05);
+      const fBox = new THREE.Mesh(boxGeo, mats.roofTile);
+      fBox.position.set(wx, h * 0.56 - 0.82, d / 2 + 0.16);
+      const fGreens = new THREE.Mesh(shrubGeo, mats.foliageLight);
+      fGreens.position.set(wx, h * 0.56 - 0.58, d / 2 + 0.16);
+      cottage.add(win, lShut, rShut, fBox, fGreens);
+    }
+
+    // Wooden door + terracotta awning canopy
+    const door = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 2.3, 0.14)), mats.fenceWood);
+    door.position.set(0, 1.5, d / 2 + 0.04);
+    const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.85, 0.16, 0.95)), mats.terracottaRoof);
+    awning.position.set(0, 2.85, d / 2 + 0.44);
+    awning.rotation.x = 0.28;
+    cottage.add(door, awning);
+
+    arenaRoot.add(cottage);
+  };
+
+  // 2. Iconic Rotating Valley Windmill Landmark (dramatic skyline focal point behind North wall!)
+  const addWindmill = (wx: number, wz: number, yaw = 0) => {
+    const mill = new THREE.Group();
+    mill.position.set(wx, 0, wz);
+    mill.rotation.y = yaw;
+
+    // Stone foundation drum
+    const plinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.85, 4.2, 2.4, 12)), mats.concreteBarrier);
+    plinth.position.y = 1.2;
+    plinth.castShadow = true;
+    addInkEdges(plinth);
+
+    // Tapered cream plaster tower
+    const tower = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.35, 3.65, 13.8, 12)), mats.plasterCream);
+    tower.position.y = 9.1;
+    tower.castShadow = true;
+    addInkEdges(tower);
+
+    // Timber observation gallery collar
+    const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.15, 3.15, 0.42, 12)), mats.fenceWood);
+    collar.position.y = 14.5;
+
+    // Conical terracotta roof + brass spire finial
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.05, 4.0, 12)), mats.terracottaRoof);
+    roof.position.y = 17.9;
+    roof.castShadow = true;
+    addInkEdges(roof, 24);
+
+    const finial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 1.3, 6)), mats.gunGold);
+    finial.position.y = 20.3;
+
+    // Small arched teal-glass tower windows
+    const winGeo = trackGeo(new THREE.BoxGeometry(1.0, 1.5, 0.2));
+    for (const wy of [6.2, 11.0]) {
+      const win = new THREE.Mesh(winGeo, mats.windowGlass);
+      win.position.set(0, wy, 3.15 - (wy - 6.2) * 0.08);
+      mill.add(win);
+    }
+
+    // Rotating 4-sail wooden & cream-canvas rotor hub
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 14.9, 2.75);
+    rotor.userData = { anim: 'windmill' };
+
+    const hub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 1.2, 10)), mats.crateTrim);
+    hub.rotation.x = Math.PI / 2;
+    rotor.add(hub);
+
+    const sparGeo = trackGeo(new THREE.BoxGeometry(0.24, 7.6, 0.18));
+    const canvasGeo = trackGeo(new THREE.BoxGeometry(1.55, 6.2, 0.05));
+    const ribGeo = trackGeo(new THREE.BoxGeometry(1.62, 0.09, 0.1));
+
+    for (let i = 0; i < 4; i++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = (i * Math.PI) / 2;
+
+      const spar = new THREE.Mesh(sparGeo, mats.fenceWood);
+      spar.position.y = 3.9;
+      arm.add(spar);
+
+      const sail = new THREE.Mesh(canvasGeo, mats.windmillSail);
+      sail.position.set(0.86, 4.35, 0.04);
+      sail.rotation.y = 0.16;
+      sail.castShadow = true;
+      arm.add(sail);
+
+      for (const ry of [1.8, 3.4, 5.0, 6.6]) {
+        const rib = new THREE.Mesh(ribGeo, mats.fenceWood);
+        rib.position.set(0.86, ry, 0.06);
+        rib.rotation.y = 0.16;
+        arm.add(rib);
+      }
+
+      rotor.add(arm);
+    }
+
+    animatedProps.push(rotor);
+    mill.add(plinth, tower, collar, roof, finial, rotor);
+    arenaRoot.add(mill);
+  };
+
+  // 3. Festive Windpost Overhead Pennant Bunting Strings (strung high at y = 7.4m, zero collision!)
+  const pennantColors = [0xe84826, 0xffcf6b, 0x10a6a7, 0xfff3d1];
+  const pennantMats = pennantColors.map((hex) => {
+    const m = new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide });
+    extraMaterials.push(m);
+    return m;
+  });
+  const cordMat = new THREE.LineBasicMaterial({ color: 0x4b4036 });
+  extraMaterials.push(cordMat);
+  const pennantGeo = trackGeo(new THREE.ConeGeometry(0.32, 0.62, 3));
+
+  const addBuntingString = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, flags = 10) => {
+    const pts: THREE.Vector3[] = [];
+    const segs = flags + 1;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const sag = Math.sin(t * Math.PI) * 1.15;
+      pts.push(
+        new THREE.Vector3(
+          THREE.MathUtils.lerp(x1, x2, t),
+          THREE.MathUtils.lerp(y1, y2, t) - sag,
+          THREE.MathUtils.lerp(z1, z2, t)
+        )
+      );
+    }
+    const lineGeo = trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
+    arenaRoot.add(new THREE.Line(lineGeo, cordMat));
+
+    const yaw = Math.atan2(x2 - x1, z2 - z1);
+    for (let i = 1; i <= flags; i++) {
+      const p = pts[i];
+      const flag = new THREE.Mesh(pennantGeo, pennantMats[i % pennantMats.length]);
+      flag.position.set(p.x, p.y - 0.3, p.z);
+      flag.rotation.set(Math.PI, yaw + Math.PI / 2, 0);
+      arenaRoot.add(flag);
+    }
+  };
+
+  // 4. Windpost Wooden Ranch Perimeter Fence enclosing outer meadow (±56m)
+  const fencePostGeo = trackGeo(new THREE.BoxGeometry(0.26, 1.45, 0.26));
+  const fenceRailGeo = trackGeo(new THREE.BoxGeometry(5.8, 0.14, 0.12));
+  const addFenceRun = (x1: number, z1: number, x2: number, z2: number) => {
+    const dist = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.round(dist / 5.8));
+    const yaw = Math.atan2(x2 - x1, z2 - z1);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const px = THREE.MathUtils.lerp(x1, x2, t);
+      const pz = THREE.MathUtils.lerp(z1, z2, t);
+      const post = new THREE.Mesh(fencePostGeo, mats.fenceWood);
+      post.position.set(px, 0.72, pz);
+      arenaRoot.add(post);
+      if (i < steps) {
+        const nx = THREE.MathUtils.lerp(x1, x2, (i + 0.5) / steps);
+        const nz = THREE.MathUtils.lerp(z1, z2, (i + 0.5) / steps);
+        for (const ry of [0.55, 1.08]) {
+          const rail = new THREE.Mesh(fenceRailGeo, mats.fenceWood);
+          rail.position.set(nx, ry, nz);
+          rail.rotation.y = yaw + Math.PI / 2;
+          arenaRoot.add(rail);
+        }
+      }
+    }
+  };
+
+  // Place iconic Windmill + Perimeter Windpost Cottages + Ranch Fences (outside ±45m walls, 0 collision risk)
+  addWindmill(mapId === 'warehouse' ? -10 : 8, -60, 0.18);
+
+  addWindpostCottage(-59, -18, Math.PI / 2, 10, 6.2, 7.6, false);
+  addWindpostCottage(59, 16, -Math.PI / 2, 10.5, 6.4, 7.8, true);
+  addWindpostCottage(-24, -61, 0.12, 9.5, 5.8, 7.2, true);
+  addWindpostCottage(28, 60, Math.PI - 0.1, 10.2, 6.0, 7.5, false);
+
+  // Overhead festive courtyard bunting strung cleanly between perimeter walls at y = 7.6m
+  addBuntingString(-43.8, 7.6, -24, 43.8, 7.6, -24, 16);
+  addBuntingString(-43.8, 7.6, 24, 43.8, 7.6, 24, 16);
+  if (mapId !== 'warehouse') {
+    addBuntingString(-20, 7.4, -12, 20, 7.4, -12, 9);
+    addBuntingString(-20, 7.4, 12, 20, 7.4, 12, 9);
+  }
+
+  // Ranch fence segments framing the sunlit outer meadow
+  addFenceRun(-76, -54, -49, -54);
+  addFenceRun(49, -54, 76, -54);
+  addFenceRun(-76, 54, -49, 54);
+  addFenceRun(49, 54, 76, 54);
+
+  // 5. Single-draw-call InstancedMesh Grass Blades & Windpost Wildflowers in outer meadow & courtyard corners
+  const grassGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.72, 4));
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0x6fb347, roughness: 0.9, metalness: 0 });
+  extraMaterials.push(grassMat);
+  const grassCount = 160;
+  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+  const flowerGeo = trackGeo(new THREE.IcosahedronGeometry(0.17, 0));
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
+  extraMaterials.push(flowerMat);
+  const flowerCount = 96;
+  const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+
+  const dummy = new THREE.Object3D();
+  const tmpColor = new THREE.Color();
+  const flowerHexes = [0xfffbd4, 0xffcf6b, 0xff6846];
+  const grassHexes = [0x6fb347, 0x8cc248, 0x4b9448];
+
+  const placeMeadowPoint = (idx: number, minR: number, maxR: number) => {
+    const angle = idx * 2.399963229728653; // golden-angle distribution
+    const r = minR + ((idx * 37) % 100) / 100 * (maxR - minR);
+    return { x: Math.cos(angle) * r, z: Math.sin(angle) * r };
+  };
+
+  for (let i = 0; i < grassCount; i++) {
+    const pt = placeMeadowPoint(i, 48, 86);
+    const sc = 0.8 + ((i * 19) % 10) * 0.07;
+    dummy.position.set(pt.x, 0.32 * sc, pt.z);
+    dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(i, dummy.matrix);
+    grassInst.setColorAt(i, tmpColor.setHex(grassHexes[i % grassHexes.length]));
+  }
+  grassInst.instanceMatrix.needsUpdate = true;
+  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+  grassInst.computeBoundingSphere();
+  arenaRoot.add(grassInst);
+
+  for (let i = 0; i < flowerCount; i++) {
+    const pt = placeMeadowPoint(i + 200, 48, 82);
+    const sc = 0.85 + ((i * 13) % 8) * 0.07;
+    dummy.position.set(pt.x, 0.22 * sc, pt.z);
+    dummy.rotation.set(0, i * 0.7, 0);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    flowerInst.setMatrixAt(i, dummy.matrix);
+    flowerInst.setColorAt(i, tmpColor.setHex(flowerHexes[i % flowerHexes.length]));
+  }
+  flowerInst.instanceMatrix.needsUpdate = true;
+  if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+  flowerInst.computeBoundingSphere();
+  arenaRoot.add(flowerInst);
+
+  // Lush Miyazaki rolling valley hills framing the compound horizon
   const hillGeo = trackGeo(new THREE.SphereGeometry(26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
   for (const [hx, hz, sx, sy] of [
     [-92, -88, 1.8, 0.9],
@@ -871,23 +1269,23 @@ export function buildArenaMap(
     arenaRoot.add(hill);
   }
 
-  // Perimeter Miyazaki tree groves peeking gracefully above compound walls
+  // Perimeter Windpost oak tree groves peeking gracefully above compound walls
   for (const [tx, tz, sc] of [
-    [-53, -30, 1.9],
+    [-53, -34, 1.9],
     [-55, 8, 2.1],
     [-52, 34, 1.8],
     [53, -32, 2.0],
-    [55, 4, 1.85],
-    [52, 33, 2.1],
-    [-28, -53, 2.0],
-    [14, -55, 1.9],
+    [55, -2, 1.85],
+    [52, 34, 2.1],
+    [-38, -53, 2.0],
+    [26, -54, 1.9],
     [-14, 54, 2.1],
-    [30, 53, 1.85],
+    [42, 53, 1.85],
   ]) {
     addGhibliTree(tx, tz, sc, false);
   }
 
-  // Distant Laputa-inspired floating sky-islands high on the horizon (pure eye candy, 4 meshes total!)
+  // Distant Laputa-inspired floating sky-islands high on the horizon
   const skyIslandGeo = trackGeo(new THREE.ConeGeometry(8, 11, 7));
   const skyCapGeo = trackGeo(new THREE.CylinderGeometry(8.4, 7.6, 2.4, 7));
   for (const [ix, iy, iz, isc] of [
@@ -922,7 +1320,7 @@ export function buildArenaMap(
     color: mapId === 'mirage' ? 0xffe6a8 : 0xfffce0,
     size: 0.24,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.76,
     depthWrite: false,
   });
   extraMaterials.push(moteMat);
@@ -942,36 +1340,36 @@ export function buildArenaMap(
     { pos: new THREE.Vector3(20, 0, -35), yaw: Math.PI - 0.2, team: 'T' },
   ];
 
-  // Warm Miyazaki / Studio Ghibli lighting & gentle sunlit horizon mist
+  // Windpost-calibrated Miyazaki sunlit lighting & airy horizon mist
   const atmosphere =
     mapId === 'warehouse'
       ? {
-          skyColor: 0x5ab2e4,
-          fogColor: 0xd9edf2,
-          fogDensity: 0.0038,
+          skyColor: 0x3f9fe5,
+          fogColor: 0xaad8ea,
+          fogDensity: 0.0033,
           sunColor: 0xfff5db,
-          sunIntensity: 1.85,
+          sunIntensity: 1.9,
           hemiSky: 0xd2f0ff,
-          hemiGround: 0x7b9676,
+          hemiGround: 0x6f9678,
         }
       : mapId === 'mirage'
         ? {
-            skyColor: 0xeb9279,
-            fogColor: 0xf9d8b0,
-            fogDensity: 0.004,
+            skyColor: 0xeb8f70,
+            fogColor: 0xf4cfa6,
+            fogDensity: 0.0035,
             sunColor: 0xffe0ad,
             sunIntensity: 1.95,
             hemiSky: 0xffe8cf,
             hemiGround: 0x99795c,
           }
         : {
-            skyColor: 0x58b4ec,
-            fogColor: 0xedf3e2,
-            fogDensity: 0.0036,
+            skyColor: 0x4ca8ec,
+            fogColor: 0xb3dbe8,
+            fogDensity: 0.0032,
             sunColor: 0xfff4d6,
-            sunIntensity: 1.9,
+            sunIntensity: 1.95,
             hemiSky: 0xd4f0ff,
-            hemiGround: 0x7ea162,
+            hemiGround: 0x72a158,
           };
 
   return {
