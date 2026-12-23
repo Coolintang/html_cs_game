@@ -1,0 +1,6 @@
+{
+  "name": "CS:WEB 4K — Tactical Arena",
+  "description": "4K PBR WebGL tactical first-person shooter with real-time WebSocket multiplayer rooms, procedural Dust arena, weapon ballistics, and AI practice bots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
