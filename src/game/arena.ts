@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { ArenaMaterials } from './materials';
+import { createAnimeSkyTexture, type ArenaMaterials } from './materials';
+import type { MapId, RadarBox, TeamId } from './types';
 
 export interface AabbCollider {
   minX: number;
@@ -10,19 +11,100 @@ export interface AabbCollider {
   maxZ: number;
 }
 
+export interface RampSurface {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  yStart: number;
+  yEnd: number;
+  axis: 'x' | 'z';
+}
+
+export interface JumpPad {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  launchY: number;
+  boostX: number;
+  boostZ: number;
+}
+
+export interface PortalNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  exitYaw: number;
+  color: 'cyan' | 'amber';
+}
+
+export interface VentPathCheck {
+  id: string;
+  axis: 'x' | 'z';
+  x: number;
+  z: number;
+  length: number;
+  width: number;
+  clearance: number;
+}
+
+export interface PipePathCheck {
+  id: string;
+  axis: 'x' | 'z';
+  x: number;
+  z: number;
+  length: number;
+  topY: number;
+  bottomY: number;
+}
+
 export interface ArenaBuildResult {
   wallMeshes: THREE.Object3D[];
   colliders: AabbCollider[];
-  spawnPoints: Array<{ pos: THREE.Vector3; yaw: number }>;
+  ramps: RampSurface[];
+  jumpPads: JumpPad[];
+  portals: PortalNode[];
+  ventPaths: VentPathCheck[];
+  pipePaths: PipePathCheck[];
+  animatedProps: THREE.Object3D[];
+  radarWalls: RadarBox[];
+  spawnPoints: Array<{ pos: THREE.Vector3; yaw: number; team: TeamId }>;
+  skyColor: number;
+  fogColor: number;
+  fogDensity: number;
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
   dispose: () => void;
 }
 
-export function buildDustArena(scene: THREE.Scene, mats: ArenaMaterials): ArenaBuildResult {
+export function buildArenaMap(
+  scene: THREE.Scene,
+  mats: ArenaMaterials,
+  mapId: MapId
+): ArenaBuildResult {
   const wallMeshes: THREE.Object3D[] = [];
   const colliders: AabbCollider[] = [];
+  const ramps: RampSurface[] = [];
+  const jumpPads: JumpPad[] = [];
+  const portals: PortalNode[] = [];
+  const ventPaths: VentPathCheck[] = [];
+  const pipePaths: PipePathCheck[] = [];
+  const animatedProps: THREE.Object3D[] = [];
+  const radarWalls: RadarBox[] = [];
   const geometries: THREE.BufferGeometry[] = [];
+  const extraTextures: THREE.Texture[] = [];
+  const extraMaterials: THREE.Material[] = [];
   const arenaRoot = new THREE.Group();
-  arenaRoot.name = 'DustArenaRoot';
+  arenaRoot.name = `Arena_${mapId}`;
   scene.add(arenaRoot);
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -30,107 +112,22 @@ export function buildDustArena(scene: THREE.Scene, mats: ArenaMaterials): ArenaB
     return g;
   };
 
-  // Extended desert landscape beyond playable courtyard so the arena never floats in a void
-  const outerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(420, 420)), mats.desertOuter);
-  outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.y = -0.04;
-  outerGround.receiveShadow = true;
-  arenaRoot.add(outerGround);
+  // Warm Miyazaki sepia architectural edge linework
+  const addInkEdges = (mesh: THREE.Mesh, thresholdDeg = 34) => {
+    const edgeGeo = trackGeo(new THREE.EdgesGeometry(mesh.geometry, thresholdDeg));
+    const lines = new THREE.LineSegments(edgeGeo, mats.edgeLineMat);
+    mesh.add(lines);
+  };
 
-  // Playable courtyard floor (slightly raised by 0.04 to prevent Z-fighting)
-  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(96, 96)), mats.sandGround);
-  innerGround.rotation.x = -Math.PI / 2;
-  innerGround.position.y = 0;
-  innerGround.receiveShadow = true;
-  arenaRoot.add(innerGround);
-  wallMeshes.push(innerGround);
-
-  // Bombsite A & B painted ground markings
-  const siteAMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteADecal);
-  siteAMesh.rotation.x = -Math.PI / 2;
-  siteAMesh.position.set(-28, 0.02, -24);
-  arenaRoot.add(siteAMesh);
-
-  const siteBMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteBDecal);
-  siteBMesh.rotation.x = -Math.PI / 2;
-  siteBMesh.position.set(28, 0.02, 24);
-  arenaRoot.add(siteBMesh);
-
-  // Helper: sandstone wall with parapet cap (composite 3-part structure)
-  const addMasonryWall = (
+  const registerBox = (
     x: number,
     y: number,
     z: number,
     w: number,
     h: number,
     d: number,
-    withCap = true
+    includeOnRadar = true
   ) => {
-    const group = new THREE.Group();
-    const main = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.sandstoneWall);
-    main.position.set(x, y + h / 2, z);
-    main.castShadow = true;
-    main.receiveShadow = true;
-    group.add(main);
-    wallMeshes.push(main);
-
-    if (withCap) {
-      const cap = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(w + 0.24, 0.28, d + 0.24)),
-        mats.sandstoneTrim
-      );
-      cap.position.set(x, y + h + 0.14, z);
-      cap.castShadow = true;
-      cap.receiveShadow = true;
-      group.add(cap);
-      wallMeshes.push(cap);
-
-      const plinth = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(w + 0.18, 0.32, d + 0.18)),
-        mats.sandstoneTrim
-      );
-      plinth.position.set(x, y + 0.16, z);
-      plinth.receiveShadow = true;
-      group.add(plinth);
-    }
-
-    arenaRoot.add(group);
-    colliders.push({
-      minX: x - w / 2,
-      maxX: x + w / 2,
-      minY: y,
-      maxY: y + h + (withCap ? 0.28 : 0),
-      minZ: z - d / 2,
-      maxZ: z + d / 2,
-    });
-  };
-
-  // Helper: reinforced military crate (wood core + metal edge corner brackets)
-  const addCrate = (x: number, y: number, z: number, w: number, h: number, d: number) => {
-    const group = new THREE.Group();
-    const core = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.crateWood);
-    core.position.set(x, y + h / 2, z);
-    core.castShadow = true;
-    core.receiveShadow = true;
-    group.add(core);
-    wallMeshes.push(core);
-
-    // Metal corner edge straps for PBR metal/wood roughness contrast
-    const bandH = Math.min(0.14, h * 0.12);
-    const topBand = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(w + 0.04, bandH, d + 0.04)),
-      mats.crateTrim
-    );
-    topBand.position.set(x, y + h - bandH / 2, z);
-    topBand.castShadow = true;
-    const botBand = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(w + 0.04, bandH, d + 0.04)),
-      mats.crateTrim
-    );
-    botBand.position.set(x, y + bandH / 2, z);
-    group.add(topBand, botBand);
-
-    arenaRoot.add(group);
     colliders.push({
       minX: x - w / 2,
       maxX: x + w / 2,
@@ -139,9 +136,128 @@ export function buildDustArena(scene: THREE.Scene, mats: ArenaMaterials): ArenaB
       minZ: z - d / 2,
       maxZ: z + d / 2,
     });
+    if (includeOnRadar && y < 1.5 && h >= 1.1) {
+      radarWalls.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
+      });
+    }
   };
 
-  // Helper: corrugated shipping container with structural corner posts
+  // Painterly Studio Ghibli Sky Dome (cumulus thunderheads + warm horizon glow)
+  if (typeof document !== 'undefined') {
+    const skyTex = createAnimeSkyTexture(mapId);
+    extraTextures.push(skyTex);
+    const skyMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    });
+    extraMaterials.push(skyMat);
+    const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(255, 20, 14)), skyMat);
+    skyDome.renderOrder = -10;
+    arenaRoot.add(skyDome);
+  }
+
+  const wallMat =
+    mapId === 'warehouse'
+      ? mats.warehouseWall
+      : mapId === 'mirage'
+        ? mats.mirageWall
+        : mats.sandstoneWall;
+  const trimMat = mapId === 'warehouse' ? mats.crateTrim : mats.sandstoneTrim;
+
+  // Lush rounded Studio Ghibli tree (layered painterly canopy puffs + grounded trunk)
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.52, 2.8, 7));
+  const puffGeo = trackGeo(new THREE.IcosahedronGeometry(1.65, 1));
+  const addGhibliTree = (x: number, z: number, scale = 1.0, addCollider = false) => {
+    const tree = new THREE.Group();
+    tree.position.set(x, 0, z);
+    tree.scale.setScalar(scale);
+
+    const trunk = new THREE.Mesh(trunkGeo, mats.treeTrunk);
+    trunk.position.y = 1.4;
+    trunk.castShadow = true;
+    tree.add(trunk);
+
+    const canopyOffsets: Array<[number, number, number, number, THREE.Material]> = [
+      [0, 3.6, 0, 1.25, mats.foliageMid],
+      [-1.15, 3.1, 0.65, 0.95, mats.foliageDark],
+      [1.1, 3.25, -0.55, 1.0, mats.foliageMid],
+      [0.2, 4.55, 0.25, 0.92, mats.foliageLight],
+    ];
+    for (const [ox, oy, oz, s, mat] of canopyOffsets) {
+      const puff = new THREE.Mesh(puffGeo, mat);
+      puff.position.set(ox, oy, oz);
+      puff.scale.setScalar(s);
+      puff.castShadow = true;
+      tree.add(puff);
+    }
+
+    arenaRoot.add(tree);
+    if (addCollider) {
+      registerBox(x, 0, z, 1.2 * scale, 4.0 * scale, 1.2 * scale, false);
+    }
+  };
+
+  const addWall = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    withCap = true,
+    onRadar = true
+  ) => {
+    const main = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), wallMat);
+    main.position.set(x, y + h / 2, z);
+    main.castShadow = true;
+    main.receiveShadow = true;
+    addInkEdges(main);
+    arenaRoot.add(main);
+    wallMeshes.push(main);
+
+    const capPad = withCap ? 0.14 : 0;
+    if (withCap) {
+      const cap = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(w + capPad, 0.24, d + capPad)),
+        trimMat
+      );
+      cap.position.set(x, y + h + 0.12, z);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      addInkEdges(cap);
+      arenaRoot.add(cap);
+      wallMeshes.push(cap);
+    }
+
+    registerBox(x, y, z, w + capPad, h + (withCap ? 0.24 : 0), d + capPad, onRadar);
+  };
+
+  const addCrate = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    const core = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.crateWood);
+    core.position.set(x, y + h / 2, z);
+    core.castShadow = true;
+    core.receiveShadow = true;
+    addInkEdges(core);
+    arenaRoot.add(core);
+    wallMeshes.push(core);
+
+    const bandH = Math.min(0.14, h * 0.12);
+    const topBand = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(w + 0.04, bandH, d + 0.04)),
+      mats.crateTrim
+    );
+    topBand.position.set(x, y + h - bandH / 2 + 0.005, z);
+    arenaRoot.add(topBand);
+
+    registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true);
+  };
+
   const addContainer = (
     x: number,
     y: number,
@@ -149,181 +265,732 @@ export function buildDustArena(scene: THREE.Scene, mats: ArenaMaterials): ArenaB
     w: number,
     h: number,
     d: number,
-    variant: 'blue' | 'rust'
+    variant: 'blue' | 'rust' | 'olive'
   ) => {
-    const group = new THREE.Group();
-    const mat = variant === 'blue' ? mats.containerBlue : mats.containerRust;
+    const mat =
+      variant === 'blue'
+        ? mats.containerBlue
+        : variant === 'olive'
+          ? mats.containerOlive
+          : mats.containerRust;
     const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
     body.position.set(x, y + h / 2, z);
     body.castShadow = true;
     body.receiveShadow = true;
-    group.add(body);
+    addInkEdges(body);
+    arenaRoot.add(body);
     wallMeshes.push(body);
 
-    // Heavy corner stanchions
-    const postGeo = trackGeo(new THREE.BoxGeometry(0.24, h + 0.06, 0.24));
-    const offsets = [
-      [-w / 2, -d / 2],
-      [w / 2, -d / 2],
-      [-w / 2, d / 2],
-      [w / 2, d / 2],
-    ];
-    for (const [ox, oz] of offsets) {
+    const postGeo = trackGeo(new THREE.BoxGeometry(0.22, h + 0.04, 0.22));
+    for (const [ox, oz] of [
+      [-w / 2 + 0.04, -d / 2 + 0.04],
+      [w / 2 - 0.04, -d / 2 + 0.04],
+      [-w / 2 + 0.04, d / 2 - 0.04],
+      [w / 2 - 0.04, d / 2 - 0.04],
+    ]) {
       const post = new THREE.Mesh(postGeo, mats.crateTrim);
       post.position.set(x + ox, y + h / 2, z + oz);
-      post.castShadow = true;
-      group.add(post);
+      arenaRoot.add(post);
     }
 
-    arenaRoot.add(group);
-    colliders.push({
-      minX: x - w / 2,
-      maxX: x + w / 2,
-      minY: y,
-      maxY: y + h,
-      minZ: z - d / 2,
-      maxZ: z + d / 2,
-    });
+    registerBox(x, y, z, w + 0.18, h + 0.02, d + 0.18, true);
   };
 
-  // Helper: concrete tactical Jersey barrier
   const addBarrier = (x: number, z: number, len: number, rotY = 0) => {
-    const w = rotY === 0 ? len : 0.9;
-    const d = rotY === 0 ? 0.9 : len;
-    const h = 1.25;
-    const group = new THREE.Group();
+    const w = rotY === 0 ? len : 0.92;
+    const d = rotY === 0 ? 0.92 : len;
     const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.45, d)), mats.concreteBarrier);
     base.position.set(x, 0.225, z);
     base.castShadow = true;
     base.receiveShadow = true;
-
+    addInkEdges(base);
     const upper = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(rotY === 0 ? len : 0.48, 0.8, rotY === 0 ? 0.48 : len)),
+      trackGeo(new THREE.BoxGeometry(rotY === 0 ? len - 0.04 : 0.48, 0.8, rotY === 0 ? 0.48 : len - 0.04)),
       mats.concreteBarrier
     );
     upper.position.set(x, 0.85, z);
     upper.castShadow = true;
     upper.receiveShadow = true;
-    group.add(base, upper);
+    addInkEdges(upper);
+    arenaRoot.add(base, upper);
     wallMeshes.push(base, upper);
-    arenaRoot.add(group);
+    registerBox(x, 0, z, w, 1.25, d, true);
+  };
 
-    colliders.push({
-      minX: x - w / 2,
-      maxX: x + w / 2,
-      minY: 0,
-      maxY: h,
-      minZ: z - d / 2,
-      maxZ: z + d / 2,
+  // Smooth walkable sloped viaduct ramp
+  const addRamp = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    yStart: number,
+    yEnd: number,
+    axis: 'x' | 'z'
+  ) => {
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const run = axis === 'x' ? w : d;
+    const rise = yEnd - yStart;
+    const hyp = Math.hypot(run, rise);
+    const angle = Math.atan2(rise, run);
+
+    const deck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(axis === 'x' ? hyp : w, 0.26, axis === 'z' ? hyp : d)),
+      mats.steelBridge
+    );
+    deck.position.set(cx, (yStart + yEnd) / 2 - 0.13, cz);
+    if (axis === 'x') deck.rotation.z = angle;
+    else deck.rotation.x = -angle;
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    addInkEdges(deck);
+    arenaRoot.add(deck);
+    wallMeshes.push(deck);
+
+    const railH = 0.62;
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(axis === 'x' ? hyp : 0.14, railH, axis === 'z' ? hyp : 0.14)),
+        mats.crateTrim
+      );
+      if (axis === 'x') {
+        rail.position.set(cx, (yStart + yEnd) / 2 + railH / 2 - 0.13, cz + side * (d / 2 - 0.08));
+        rail.rotation.z = angle;
+      } else {
+        rail.position.set(cx + side * (w / 2 - 0.08), (yStart + yEnd) / 2 + railH / 2 - 0.13, cz);
+        rail.rotation.x = -angle;
+      }
+      addInkEdges(rail);
+      arenaRoot.add(rail);
+    }
+
+    ramps.push({ minX, maxX, minZ, maxZ, yStart, yEnd, axis });
+  };
+
+  // Elevated Ghibli stone-and-timber Skybridge with generous open ends and solid waist-high railings
+  const addSkybridge = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+    openEnds: 'x' | 'z' | 'cross'
+  ) => {
+    const deckH = 0.34;
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, deckH, d)), mats.steelBridge);
+    deck.position.set(x, y - deckH / 2, z);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    addInkEdges(deck);
+    arenaRoot.add(deck);
+    wallMeshes.push(deck);
+    registerBox(x, y - deckH, z, w, deckH, d, false);
+
+    const addRailingSeg = (rx: number, rz: number, rw: number, rd: number) => {
+      const railH = 0.92;
+      const bar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, 0.14, rd)), mats.crateTrim);
+      bar.position.set(rx, y + railH, rz);
+      const skirt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, 0.44, rd)), mats.steelBridge);
+      skirt.position.set(rx, y + 0.22, rz);
+      addInkEdges(skirt);
+      arenaRoot.add(bar, skirt);
+      wallMeshes.push(skirt, bar);
+      registerBox(rx, y, rz, Math.max(rw, 0.24), railH + 0.07, Math.max(rd, 0.24), false);
+    };
+
+    if (openEnds === 'x') {
+      for (const side of [-1, 1]) {
+        addRailingSeg(x, z + side * (d / 2 - 0.12), w, 0.18);
+      }
+    } else if (openEnds === 'z') {
+      for (const side of [-1, 1]) {
+        addRailingSeg(x + side * (w / 2 - 0.12), z, 0.18, d);
+      }
+    } else {
+      // Wide 3.8m Z-gap so players transition smoothly onto Mirage aqueduct pipes without snagging
+      const segW = (w - 3.8) / 2;
+      if (segW > 0.5) {
+        for (const sideZ of [-1, 1]) {
+          addRailingSeg(x - (w / 2 - segW / 2), z + sideZ * (d / 2 - 0.12), segW, 0.18);
+          addRailingSeg(x + (w / 2 - segW / 2), z + sideZ * (d / 2 - 0.12), segW, 0.18);
+        }
+      }
+    }
+
+    const colH = y - deckH;
+    const colGeo = trackGeo(new THREE.BoxGeometry(0.62, colH, 0.62));
+    const offsets: Array<[number, number]> =
+      openEnds === 'z'
+        ? [
+            [-w / 2 + 0.45, -d / 2 + 1.2],
+            [w / 2 - 0.45, -d / 2 + 1.2],
+            [-w / 2 + 0.45, d / 2 - 1.2],
+            [w / 2 - 0.45, d / 2 - 1.2],
+          ]
+        : [
+            [-w / 2 + 1.2, -d / 2 + 0.45],
+            [-w / 2 + 1.2, d / 2 - 0.45],
+            [w / 2 - 1.2, -d / 2 + 0.45],
+            [w / 2 - 1.2, d / 2 - 0.45],
+          ];
+    for (const [ox, oz] of offsets) {
+      const col = new THREE.Mesh(colGeo, mats.crateTrim);
+      col.position.set(x + ox, colH / 2, z + oz);
+      col.castShadow = true;
+      addInkEdges(col);
+      arenaRoot.add(col);
+      wallMeshes.push(col);
+      registerBox(x + ox, 0, z + oz, 0.68, colH, 0.68, false);
+    }
+  };
+
+  // Walkable Laputa Copper Pipe Walkway — guaranteed >= 1.98m under-pipe clearance & flush top deck!
+  const addWalkablePipe = (
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    length: number,
+    axis: 'x' | 'z',
+    radius = 0.62
+  ) => {
+    const cyl = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius, radius, length, 14)),
+      mats.pipeMetal
+    );
+    cyl.position.set(x, y, z);
+    if (axis === 'x') cyl.rotation.z = Math.PI / 2;
+    else cyl.rotation.x = Math.PI / 2;
+    cyl.castShadow = true;
+    cyl.receiveShadow = true;
+    arenaRoot.add(cyl);
+    wallMeshes.push(cyl);
+
+    const ringGeo = trackGeo(new THREE.CylinderGeometry(radius + 0.1, radius + 0.1, 0.2, 14));
+    for (const t of [-0.36, 0, 0.36]) {
+      const ring = new THREE.Mesh(ringGeo, mats.crateTrim);
+      if (axis === 'x') {
+        ring.position.set(x + t * length, y, z);
+        ring.rotation.z = Math.PI / 2;
+      } else {
+        ring.position.set(x, y, z + t * length);
+        ring.rotation.x = Math.PI / 2;
+      }
+      arenaRoot.add(ring);
+    }
+
+    // Wide 1.75m timber-stone catwalk deck flush on pipe crown so players never slip off
+    const catWidth = 1.75;
+    const catW = axis === 'x' ? length : catWidth;
+    const catD = axis === 'z' ? length : catWidth;
+    const catwalk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(catW, 0.12, catD)), mats.steelBridge);
+    catwalk.position.set(x, y + radius - 0.02, z);
+    addInkEdges(catwalk);
+    arenaRoot.add(catwalk);
+    wallMeshes.push(catwalk);
+
+    // Collider covers full catwalk footprint cleanly; underside stays >= y - radius (1.98m+)
+    const colBottom = y - radius;
+    const colTop = y + radius + 0.04;
+    registerBox(x, colBottom, z, catW, colTop - colBottom, catD, false);
+
+    pipePaths.push({
+      id,
+      axis,
+      x,
+      z,
+      length,
+      topY: colTop,
+      bottomY: colBottom,
     });
   };
 
-  // Helper: Dust2 compound perimeter wall segments with corner watchtowers
-  addMasonryWall(0, 0, -45, 92, 6.2, 2.2);
-  addMasonryWall(0, 0, 45, 92, 6.2, 2.2);
-  addMasonryWall(-45, 0, 0, 2.2, 6.2, 90);
-  addMasonryWall(45, 0, 0, 2.2, 6.2, 90);
+  // Wide Anti-Stuck Crouch Vent Tunnel (3.0m total width -> 2.52m inner passage, 1.64m ceiling)
+  const addVentTunnel = (
+    id: string,
+    x: number,
+    z: number,
+    length: number,
+    axis: 'x' | 'z',
+    width = 3.0,
+    clearance = 1.64
+  ) => {
+    const thick = 0.24;
+    const w = axis === 'x' ? length : width;
+    const d = axis === 'z' ? length : width;
 
-  // Corner architectural towers (visual silhouettes above perimeter)
-  const towerPositions = [
+    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, thick, d)), mats.ventDark);
+    roof.position.set(x, clearance + thick / 2, z);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    addInkEdges(roof);
+    arenaRoot.add(roof);
+    wallMeshes.push(roof);
+    registerBox(x, clearance, z, w, thick, d, true);
+
+    for (const side of [-1, 1]) {
+      const sw = axis === 'x' ? length : thick;
+      const sd = axis === 'z' ? length : thick;
+      const sx = axis === 'x' ? x : x + side * (width / 2 - thick / 2);
+      const sz = axis === 'z' ? z : z + side * (width / 2 - thick / 2);
+      const sideWall = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(sw, clearance, sd)),
+        mats.pipeMetal
+      );
+      sideWall.position.set(sx, clearance / 2, sz);
+      sideWall.castShadow = true;
+      sideWall.receiveShadow = true;
+      addInkEdges(sideWall);
+      arenaRoot.add(sideWall);
+      wallMeshes.push(sideWall);
+      registerBox(sx, 0, sz, sw, clearance, sd, false);
+    }
+
+    // Warm antique brass arch markers above tunnel openings
+    const rimGeo = trackGeo(
+      new THREE.BoxGeometry(axis === 'x' ? 0.18 : width + 0.12, 0.14, axis === 'z' ? 0.18 : width + 0.12)
+    );
+    for (const end of [-1, 1]) {
+      const rim = new THREE.Mesh(rimGeo, mats.gunGold);
+      rim.position.set(
+        axis === 'x' ? x + end * (length / 2 - 0.1) : x,
+        clearance + thick + 0.08,
+        axis === 'z' ? z + end * (length / 2 - 0.1) : z
+      );
+      addInkEdges(rim);
+      arenaRoot.add(rim);
+    }
+
+    ventPaths.push({
+      id,
+      axis,
+      x,
+      z,
+      length,
+      width: width - thick * 2,
+      clearance,
+    });
+  };
+
+  // Laputa Wind-Crystal Updraft Jump Pad (弹跳台)
+  const addJumpPad = (
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    launchY: number,
+    boostX = 0,
+    boostZ = 0
+  ) => {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.48, 1.68, 0.2, 16)), mats.concreteBarrier);
+    base.position.y = 0.1;
+    base.receiveShadow = true;
+
+    const glowDisc = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.12, 1.12, 0.08, 16)),
+      mats.jumpPadGlow
+    );
+    glowDisc.position.y = 0.22;
+
+    const floatRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.05, 0.065, 8, 20)),
+      mats.jumpPadGlow
+    );
+    floatRing.rotation.x = Math.PI / 2;
+    floatRing.position.y = 0.56;
+    floatRing.userData = { anim: 'bob', baseY: 0.56, phase: x + z };
+    animatedProps.push(floatRing);
+
+    group.add(base, glowDisc, floatRing);
+    arenaRoot.add(group);
+
+    jumpPads.push({ id, x, y, z, radius: 1.5, launchY, boostX, boostZ });
+  };
+
+  // Spirited Wind-Shrine Stone Portal Archways (传送门)
+  const addPortalPair = (
+    idA: string,
+    ax: number,
+    ay: number,
+    az: number,
+    yawA: number,
+    idB: string,
+    bx: number,
+    by: number,
+    bz: number,
+    yawB: number
+  ) => {
+    const buildGate = (x: number, y: number, z: number, yaw: number, mat: THREE.Material) => {
+      const gate = new THREE.Group();
+      gate.position.set(x, y, z);
+      gate.rotation.y = yaw;
+
+      const arch = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.38, 0.18, 10, 24)), mats.concreteBarrier);
+      arch.position.y = 1.52;
+      arch.castShadow = true;
+
+      const energy = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.2, 20)), mat);
+      energy.position.y = 1.52;
+      energy.userData = { anim: 'spin' };
+      animatedProps.push(energy);
+
+      const pedestal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.18, 0.9)), mats.steelBridge);
+      pedestal.position.y = 0.09;
+      addInkEdges(pedestal);
+
+      gate.add(arch, energy, pedestal);
+      arenaRoot.add(gate);
+    };
+
+    buildGate(ax, ay, az, yawA, mats.portalCyan);
+    buildGate(bx, by, bz, yawB, mats.portalAmber);
+
+    const safeTarget = (px: number, pz: number, yaw: number) => ({
+      x: THREE.MathUtils.clamp(px - Math.sin(yaw) * 2.5, -39.5, 39.5),
+      z: THREE.MathUtils.clamp(pz - Math.cos(yaw) * 2.5, -39.5, 39.5),
+    });
+    const exitFromA = safeTarget(bx, bz, yawB);
+    const exitFromB = safeTarget(ax, az, yawA);
+
+    portals.push(
+      {
+        id: idA,
+        x: ax,
+        y: ay,
+        z: az,
+        radius: 1.5,
+        targetX: exitFromA.x,
+        targetY: by,
+        targetZ: exitFromA.z,
+        exitYaw: yawB,
+        color: 'cyan',
+      },
+      {
+        id: idB,
+        x: bx,
+        y: by,
+        z: bz,
+        radius: 1.5,
+        targetX: exitFromB.x,
+        targetY: ay,
+        targetZ: exitFromB.z,
+        exitYaw: yawA,
+        color: 'amber',
+      }
+    );
+  };
+
+  // Extended lush Ghibli valley meadow outer ground + sunlit playable courtyard floor
+  const outerGroundMat = mats.desertOuter;
+  const innerGroundMat =
+    mapId === 'warehouse'
+      ? mats.asphaltGround
+      : mapId === 'mirage'
+        ? mats.mirageGround
+        : mats.sandGround;
+
+  const outerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(440, 440)), outerGroundMat);
+  outerGround.rotation.x = -Math.PI / 2;
+  outerGround.position.y = -0.05;
+  outerGround.receiveShadow = true;
+  arenaRoot.add(outerGround);
+
+  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(96, 96)), innerGroundMat);
+  innerGround.rotation.x = -Math.PI / 2;
+  innerGround.position.y = 0;
+  innerGround.receiveShadow = true;
+  arenaRoot.add(innerGround);
+  wallMeshes.push(innerGround);
+
+  // Outer stone garden walls
+  addWall(0, 0, -45, 92, 6.2, 2.2, true, false);
+  addWall(0, 0, 45, 92, 6.2, 2.2, true, false);
+  addWall(-45, 0, 0, 2.2, 6.2, 90, true, false);
+  addWall(45, 0, 0, 2.2, 6.2, 90, true, false);
+
+  // Corner Miyazaki stone watchtowers with pitched terracotta tile roofs!
+  const roofGeo = trackGeo(new THREE.ConeGeometry(5.1, 3.6, 4));
+  for (const [tx, tz] of [
     [-45, -45],
     [45, -45],
     [-45, 45],
     [45, 45],
-  ];
-  for (const [tx, tz] of towerPositions) {
-    const tower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.5, 11.5, 6.5)), mats.sandstoneWall);
-    tower.position.set(tx, 5.75, tz);
+  ]) {
+    const tower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 10.6, 6.4)), wallMat);
+    tower.position.set(tx, 5.3, tz);
     tower.castShadow = true;
-    tower.receiveShadow = true;
-    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.6, 7.2)), mats.sandstoneTrim);
-    roof.position.set(tx, 11.8, tz);
-    arenaRoot.add(tower, roof);
+    addInkEdges(tower);
+    arenaRoot.add(tower);
+
+    const roof = new THREE.Mesh(roofGeo, mats.roofTile);
+    roof.position.set(tx, 12.3, tz);
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    addInkEdges(roof, 24);
+    arenaRoot.add(roof);
   }
 
-  // Mid courtyard sandstone gateway arches (iconic Dust2 double-doors / mid frame)
-  addMasonryWall(-15.5, 0, -12, 11, 5.2, 2.8);
-  addMasonryWall(15.5, 0, -12, 11, 5.2, 2.8);
-  addMasonryWall(-15.5, 0, 12, 11, 5.2, 2.8);
-  addMasonryWall(15.5, 0, 12, 11, 5.2, 2.8);
+  // Painted courtyard site emblems
+  const siteAMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteADecal);
+  siteAMesh.rotation.x = -Math.PI / 2;
+  siteAMesh.position.set(-28, 0.025, -24);
+  arenaRoot.add(siteAMesh);
 
-  // Overhead lintel beams across Mid gates (visual depth, players walk cleanly beneath)
-  const lintelN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(21, 1.4, 2.6)), mats.sandstoneWall);
-  lintelN.position.set(0, 5.3, -12);
-  lintelN.castShadow = true;
-  lintelN.receiveShadow = true;
-  const lintelS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(21, 1.4, 2.6)), mats.sandstoneWall);
-  lintelS.position.set(0, 5.3, 12);
-  lintelS.castShadow = true;
-  lintelS.receiveShadow = true;
-  arenaRoot.add(lintelN, lintelS);
-  wallMeshes.push(lintelN, lintelS);
+  const siteBMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteBDecal);
+  siteBMesh.rotation.x = -Math.PI / 2;
+  siteBMesh.position.set(28, 0.025, 24);
+  arenaRoot.add(siteBMesh);
 
-  // Central climbable military crate stack (step-box -> main crate -> upper crate)
-  addCrate(0, 0, 0, 4.6, 2.1, 4.6);
-  addCrate(1.25, 2.1, 0.85, 1.9, 1.65, 1.9);
-  addCrate(-2.95, 0, 1.4, 1.55, 1.05, 1.55); // Jump step
+  if (mapId === 'dust2') {
+    addWall(-15.5, 0, -12, 11, 5.0, 2.6);
+    addWall(15.5, 0, -12, 11, 5.0, 2.6);
+    addWall(-15.5, 0, 12, 11, 5.0, 2.6);
+    addWall(15.5, 0, 12, 11, 5.0, 2.6);
 
-  // West & East lane corrugated shipping containers
-  addContainer(-28, 0, 0, 3.6, 3.2, 9.6, 'blue');
-  addContainer(28, 0, 0, 3.6, 3.2, 9.6, 'rust');
+    // Elevated Skybridge spanning East-West across Mid courtyard (y = 4.2m)
+    addSkybridge(0, 4.2, 0, 28, 3.8, 'x');
+    addRamp(-23, -14, -1.9, 1.9, 0, 4.2, 'x');
+    addRamp(14, 23, -1.9, 1.9, 4.2, 0, 'x');
 
-  // Site A (North-West) & Site B (South-East) cover clusters
-  addCrate(-10, 0, -26, 3.0, 2.1, 3.0);
-  addCrate(-12.2, 0, -24.5, 1.4, 1.05, 1.4);
-  addMasonryWall(12, 0, -28, 6.2, 4.2, 2.4);
+    // Walkable copper pipe FLUSH with West container top (yTop = 3.24 vs container 3.22!) + ramp onto container
+    addWalkablePipe('d2-pipe-w', -28, 2.6, -12.5, 15.6, 'z', 0.62);
+    addRamp(-29.5, -26.5, 4.8, 12.8, 3.22, 0, 'z');
 
-  addMasonryWall(-12, 0, 28, 6.2, 4.2, 2.4);
-  addCrate(10, 0, 26, 3.0, 2.1, 3.0);
-  addCrate(12.2, 0, 24.5, 1.4, 1.05, 1.4);
+    // Wide 3.0m crouch-crawl wind tunnels (2.52m inner passage, zero snagging!)
+    addVentTunnel('d2-vent-w', -36, 0, 14, 'z');
+    addVentTunnel('d2-vent-e', 36, 0, 14, 'z');
 
-  addCrate(-30, 0, -24, 3.8, 2.1, 3.8);
-  addCrate(-28.8, 2.1, -24.8, 1.6, 1.5, 1.6);
-  addCrate(30, 0, 24, 3.8, 2.1, 3.8);
-  addCrate(28.8, 2.1, 24.8, 1.6, 1.5, 1.6);
+    // Wind-crystal jump pads launching onto Mid skybridge
+    addJumpPad('jp-south', 0, 0, 18, 13.8, 0, -4.5);
+    addJumpPad('jp-north', 0, 0, -18, 13.8, 0, 4.5);
 
-  // Tactical waist-high concrete barriers for head-glitch & peek fights
-  addBarrier(-7.5, -5.5, 4.2, 0);
-  addBarrier(7.5, 5.5, 4.2, 0);
-  addBarrier(-22, 18, 4.5, Math.PI / 2);
-  addBarrier(22, -18, 4.5, Math.PI / 2);
+    // Spirited Wind-Shrine portals
+    addPortalPair('p-dust-a', -36, 0, -33, Math.PI * 0.75, 'p-dust-b', 36, 0, 33, -Math.PI * 0.25);
 
-  // Distant desert sandstone mesas & ridges outside the compound for rich horizon silhouette
-  const mesaGeo = trackGeo(new THREE.CylinderGeometry(10, 22, 18, 7));
-  const mesaSpecs: Array<[number, number, number, number, number]> = [
-    [-95, -90, 1.8, 1.5, 0.4],
-    [105, -85, 2.1, 1.9, 1.1],
-    [-110, 40, 1.6, 1.3, 2.2],
-    [115, 70, 2.2, 1.7, 0.8],
-    [10, -118, 2.6, 1.4, 1.7],
-    [-25, 118, 2.4, 1.6, 0.2],
-    [82, 110, 1.5, 1.2, 2.8],
-    [-85, -18, 1.4, 1.1, 1.9],
-  ];
-  for (const [mx, mz, sx, sy, rot] of mesaSpecs) {
-    const mesa = new THREE.Mesh(mesaGeo, mats.mesaRock);
-    mesa.position.set(mx, (18 * sy) / 2 - 1.5, mz);
-    mesa.scale.set(sx, sy, sx * 0.82);
-    mesa.rotation.y = rot;
-    arenaRoot.add(mesa);
+    // Ground cover crates & harbor containers
+    addCrate(0, 0, 0, 3.4, 1.8, 3.4);
+    addContainer(-28, 0, 0, 3.6, 3.2, 9.6, 'blue');
+    addContainer(28, 0, 0, 3.6, 3.2, 9.6, 'rust');
+    addCrate(-10, 0, -26, 3.0, 2.1, 3.0);
+    addWall(12, 0, -28, 6.2, 4.2, 2.4);
+    addWall(-12, 0, 28, 6.2, 4.2, 2.4);
+    addCrate(10, 0, 26, 3.0, 2.1, 3.0);
+    addBarrier(-7.5, -5.5, 4.2, 0);
+    addBarrier(7.5, 5.5, 4.2, 0);
+  } else if (mapId === 'warehouse') {
+    addContainer(-12, 0, -14, 3.6, 3.2, 11, 'blue');
+    addContainer(12, 0, 14, 3.6, 3.2, 11, 'rust');
+    addContainer(14, 0, -16, 10.5, 3.2, 3.6, 'olive');
+    addContainer(-14, 0, 16, 10.5, 3.2, 3.6, 'blue');
+
+    // Elevated central cross Skybridge (y = 4.2m) with dual ramps
+    addSkybridge(0, 4.2, 0, 4.2, 30, 'z');
+    addRamp(-2.1, 2.1, 15, 24, 4.2, 0, 'z');
+    addRamp(-2.1, 2.1, -24, -15, 0, 4.2, 'z');
+
+    // Twin walkable copper pipes FLUSH with container roofs (yTop = 3.24, under-pipe clearance 1.98m!)
+    addWalkablePipe('wh-pipe-w', -18.5, 2.6, 0, 28.4, 'z', 0.62);
+    addWalkablePipe('wh-pipe-e', 18.5, 2.6, 0, 28.4, 'z', 0.62);
+
+    // Wide 3.0m central wind tunnel underneath skybridge (zero column interference)
+    addVentTunnel('wh-vent-mid', 0, 0, 14, 'x');
+
+    // Wind-crystal jump pads launching onto container roofs & pipes
+    addJumpPad('jp-wh-w', -26, 0, 0, 13.6, 4.2, 0);
+    addJumpPad('jp-wh-e', 26, 0, 0, 13.6, -4.2, 0);
+    addJumpPad('jp-wh-mid', -8, 0, 8, 13.6, 3.2, -3.2);
+
+    addPortalPair('p-wh-nw', -35, 0, -31, Math.PI * 0.85, 'p-wh-se', 35, 0, 31, -Math.PI * 0.15);
+
+    addContainer(-30, 0, -12, 3.6, 3.2, 11, 'olive');
+    addContainer(30, 0, 12, 3.6, 3.2, 11, 'blue');
+
+    for (const bz of [-22, 0, 22]) {
+      const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(88, 0.7, 0.9)), mats.crateTrim);
+      beam.position.set(0, 10.4, bz);
+      addInkEdges(beam);
+      arenaRoot.add(beam);
+    }
+
+    addBarrier(-12, -28, 5.5, 0);
+    addBarrier(12, 28, 5.5, 0);
+  } else {
+    // Twilight Courtyard (Mirage) — wide 3.8m cross skybridge openings flush with aqueduct pipes!
+    addSkybridge(0, 4.0, 0, 10, 10, 'cross');
+    addRamp(-14, -5, -2.0, 2.0, 0, 4.0, 'x');
+    addRamp(5, 14, -2.0, 2.0, 4.0, 0, 'x');
+
+    // Overhead palace copper aqueducts flush with skybridge (yTop = 4.02, under-pipe clearance 2.76m!)
+    addWalkablePipe('mr-pipe-n', 0, 3.38, -14, 18.2, 'z', 0.62);
+    addWalkablePipe('mr-pipe-s', 0, 3.38, 14, 18.2, 'z', 0.62);
+
+    // Wide 3.0m courtyard secret passages
+    addVentTunnel('mr-vent-w', -24, 0, 14, 'z');
+    addVentTunnel('mr-vent-e', 24, 0, 14, 'z');
+
+    addJumpPad('jp-mir-sw', -16, 0, 20, 14.0, 4.5, -4.5);
+    addJumpPad('jp-mir-ne', 16, 0, -20, 14.0, -4.5, 4.5);
+
+    addPortalPair('p-mir-a', -34, 0, -26, Math.PI * 0.65, 'p-mir-b', 34, 0, 26, -Math.PI * 0.35);
+
+    for (const [px, pz] of [
+      [-14, -14],
+      [14, -14],
+      [-14, 14],
+      [14, 14],
+    ]) {
+      addWall(px, 0, pz, 3.2, 7.6, 3.2);
+    }
+
+    addWall(-10, 0, -28, 10, 4.2, 2.4);
+    addWall(10, 0, 28, 10, 4.2, 2.4);
+    addCrate(16, 0, -27, 3.2, 2.1, 3.2);
+    addCrate(-16, 0, 27, 3.2, 2.1, 3.2);
+    addBarrier(-18, -22, 4.5, 0);
+    addBarrier(18, 22, 4.5, 0);
   }
 
-  const spawnPoints = [
-    { pos: new THREE.Vector3(0, 0, 36), yaw: 0 },
-    { pos: new THREE.Vector3(0, 0, -36), yaw: Math.PI },
-    { pos: new THREE.Vector3(-33, 0, 30), yaw: -0.6 },
-    { pos: new THREE.Vector3(33, 0, -30), yaw: Math.PI - 0.6 },
-    { pos: new THREE.Vector3(-33, 0, -30), yaw: Math.PI + 0.6 },
-    { pos: new THREE.Vector3(33, 0, 30), yaw: 0.6 },
+  // Lush Miyazaki rolling valley hills + tree groves framing the compound horizon (zero gameplay obstruction!)
+  const hillGeo = trackGeo(new THREE.SphereGeometry(26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
+  for (const [hx, hz, sx, sy] of [
+    [-92, -88, 1.8, 0.9],
+    [102, -82, 2.0, 1.15],
+    [-108, 38, 1.7, 0.85],
+    [112, 68, 2.1, 1.0],
+    [12, -112, 2.4, 0.95],
+    [-22, 114, 2.2, 1.05],
+  ]) {
+    const hill = new THREE.Mesh(hillGeo, mats.mesaRock);
+    hill.position.set(hx, -2.5, hz);
+    hill.scale.set(sx, sy, sx * 0.85);
+    arenaRoot.add(hill);
+  }
+
+  // Perimeter Miyazaki tree groves peeking gracefully above compound walls
+  for (const [tx, tz, sc] of [
+    [-53, -30, 1.9],
+    [-55, 8, 2.1],
+    [-52, 34, 1.8],
+    [53, -32, 2.0],
+    [55, 4, 1.85],
+    [52, 33, 2.1],
+    [-28, -53, 2.0],
+    [14, -55, 1.9],
+    [-14, 54, 2.1],
+    [30, 53, 1.85],
+  ]) {
+    addGhibliTree(tx, tz, sc, false);
+  }
+
+  // Distant Laputa-inspired floating sky-islands high on the horizon (pure eye candy, 4 meshes total!)
+  const skyIslandGeo = trackGeo(new THREE.ConeGeometry(8, 11, 7));
+  const skyCapGeo = trackGeo(new THREE.CylinderGeometry(8.4, 7.6, 2.4, 7));
+  for (const [ix, iy, iz, isc] of [
+    [-75, 42, -98, 1.1],
+    [88, 48, -92, 0.85],
+  ]) {
+    const island = new THREE.Group();
+    island.position.set(ix, iy, iz);
+    island.scale.setScalar(isc);
+    const rock = new THREE.Mesh(skyIslandGeo, mats.concreteBarrier);
+    rock.rotation.x = Math.PI;
+    rock.position.y = -5.2;
+    const cap = new THREE.Mesh(skyCapGeo, mats.foliageMid);
+    cap.position.y = 0.6;
+    island.add(rock, cap);
+    island.userData = { anim: 'bob', baseY: iy, phase: ix };
+    animatedProps.push(island);
+    arenaRoot.add(island);
+  }
+
+  // Single-draw-call sunlit drifting dandelion/pollen motes (56 points — ultra-lightweight Ghibli magic!)
+  const moteCount = 56;
+  const motePos = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    motePos[i * 3] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 76;
+    motePos[i * 3 + 1] = 1.2 + Math.abs(Math.sin(i * 78.233)) * 10.5;
+    motePos[i * 3 + 2] = (Math.cos(i * 39.425) * 23421.631 % 1) * 76;
+  }
+  const moteGeo = trackGeo(new THREE.BufferGeometry());
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  const moteMat = new THREE.PointsMaterial({
+    color: mapId === 'mirage' ? 0xffe6a8 : 0xfffce0,
+    size: 0.24,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  extraMaterials.push(moteMat);
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.userData = { anim: 'drift' };
+  animatedProps.push(motes);
+  arenaRoot.add(motes);
+
+  const spawnPoints: Array<{ pos: THREE.Vector3; yaw: number; team: TeamId }> = [
+    { pos: new THREE.Vector3(0, 0, 36), yaw: 0, team: 'CT' },
+    { pos: new THREE.Vector3(-32, 0, 31), yaw: -0.6, team: 'CT' },
+    { pos: new THREE.Vector3(30, 0, 33), yaw: 0.6, team: 'CT' },
+    { pos: new THREE.Vector3(-20, 0, 35), yaw: -0.2, team: 'CT' },
+    { pos: new THREE.Vector3(0, 0, -36), yaw: Math.PI, team: 'T' },
+    { pos: new THREE.Vector3(32, 0, -31), yaw: Math.PI - 0.6, team: 'T' },
+    { pos: new THREE.Vector3(-30, 0, -33), yaw: Math.PI + 0.6, team: 'T' },
+    { pos: new THREE.Vector3(20, 0, -35), yaw: Math.PI - 0.2, team: 'T' },
   ];
+
+  // Warm Miyazaki / Studio Ghibli lighting & gentle sunlit horizon mist
+  const atmosphere =
+    mapId === 'warehouse'
+      ? {
+          skyColor: 0x5ab2e4,
+          fogColor: 0xd9edf2,
+          fogDensity: 0.0038,
+          sunColor: 0xfff5db,
+          sunIntensity: 1.85,
+          hemiSky: 0xd2f0ff,
+          hemiGround: 0x7b9676,
+        }
+      : mapId === 'mirage'
+        ? {
+            skyColor: 0xeb9279,
+            fogColor: 0xf9d8b0,
+            fogDensity: 0.004,
+            sunColor: 0xffe0ad,
+            sunIntensity: 1.95,
+            hemiSky: 0xffe8cf,
+            hemiGround: 0x99795c,
+          }
+        : {
+            skyColor: 0x58b4ec,
+            fogColor: 0xedf3e2,
+            fogDensity: 0.0036,
+            sunColor: 0xfff4d6,
+            sunIntensity: 1.9,
+            hemiSky: 0xd4f0ff,
+            hemiGround: 0x7ea162,
+          };
 
   return {
     wallMeshes,
     colliders,
+    ramps,
+    jumpPads,
+    portals,
+    ventPaths,
+    pipePaths,
+    animatedProps,
+    radarWalls,
     spawnPoints,
+    ...atmosphere,
     dispose: () => {
       scene.remove(arenaRoot);
       geometries.forEach((g) => g.dispose());
+      extraTextures.forEach((t) => t.dispose());
+      extraMaterials.forEach((m) => m.dispose());
     },
   };
 }

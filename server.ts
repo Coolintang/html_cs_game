@@ -10,11 +10,16 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+type MapId = 'dust2' | 'warehouse' | 'mirage';
+type GameMode = 'tdm' | 'ffa' | 'extraction';
+type TeamId = 'CT' | 'T';
+
 interface SpawnPoint {
   x: number;
   y: number;
   z: number;
   yaw: number;
+  team?: TeamId;
 }
 
 interface ServerPlayer {
@@ -22,7 +27,7 @@ interface ServerPlayer {
   ws: WebSocket;
   roomId: string | null;
   name: string;
-  team: 'CT' | 'T';
+  team: TeamId;
   x: number;
   y: number;
   z: number;
@@ -31,46 +36,120 @@ interface ServerPlayer {
   crouching: boolean;
   hp: number;
   armor: number;
+  hasHelmet: boolean;
+  score: number;
   alive: boolean;
   kills: number;
   deaths: number;
   headshots: number;
-  weapon: number;
+  weaponKey: string;
 }
 
+interface RoomState {
+  mapId: MapId;
+  gameMode: GameMode;
+  ctScore: number;
+  tScore: number;
+  teamWinner: TeamId | null;
+  openedCrates: Set<string>;
+  raidStartedAt: number;
+  players: Map<string, ServerPlayer>;
+}
+
+const VALID_MAPS = new Set<MapId>(['dust2', 'warehouse', 'mirage']);
+const TDM_WIN_TARGET = 30;
+const EXTRACTION_RAID_SEC = 240;
+
+const ITEM_COSTS: Record<string, number> = {
+  glock: 200,
+  deagle: 300,
+  mp9: 400,
+  nova: 450,
+  p90: 550,
+  m4a1s: 600,
+  ak47: 700,
+  negev: 850,
+  awp: 1000,
+  armor: 250,
+  smoke: 150,
+  flash: 150,
+  molotov: 200,
+};
+
+const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string }> = {
+  usps: { body: 32, head: 95, label: 'USP-S' },
+  glock: { body: 28, head: 86, label: 'Glock-18' },
+  deagle: { body: 60, head: 132, label: 'Desert Eagle' },
+  mp9: { body: 28, head: 82, label: 'MP9' },
+  nova: { body: 165, head: 240, label: 'Nova' },
+  p90: { body: 30, head: 84, label: 'P90' },
+  m4a1s: { body: 36, head: 104, label: 'M4A1-S' },
+  ak47: { body: 40, head: 120, label: 'AK-47' },
+  negev: { body: 34, head: 92, label: 'Negev' },
+  awp: { body: 125, head: 280, label: 'AWP' },
+  knife: { body: 65, head: 115, label: 'M9 Bayonet' },
+  molotov: { body: 22, head: 22, label: '燃烧弹' },
+};
+
+// South side spawns for CT, North side spawns for T
 const SPAWN_POINTS: SpawnPoint[] = [
-  { x: 0, y: 0, z: 36, yaw: 0 },
-  { x: 0, y: 0, z: -36, yaw: Math.PI },
-  { x: -33, y: 0, z: 30, yaw: -0.6 },
-  { x: 33, y: 0, z: -30, yaw: Math.PI - 0.6 },
-  { x: -33, y: 0, z: -30, yaw: Math.PI + 0.6 },
-  { x: 33, y: 0, z: 30, yaw: 0.6 },
-  { x: -20, y: 0, z: 35, yaw: -0.2 },
-  { x: 20, y: 0, z: -35, yaw: Math.PI - 0.2 },
+  { x: 0, y: 0, z: 36, yaw: 0, team: 'CT' },
+  { x: -33, y: 0, z: 30, yaw: -0.6, team: 'CT' },
+  { x: 33, y: 0, z: 30, yaw: 0.6, team: 'CT' },
+  { x: -20, y: 0, z: 35, yaw: -0.2, team: 'CT' },
+  { x: 0, y: 0, z: -36, yaw: Math.PI, team: 'T' },
+  { x: 33, y: 0, z: -30, yaw: Math.PI - 0.6, team: 'T' },
+  { x: -33, y: 0, z: -30, yaw: Math.PI + 0.6, team: 'T' },
+  { x: 20, y: 0, z: -35, yaw: Math.PI - 0.2, team: 'T' },
 ];
 
-const rooms = new Map<string, Map<string, ServerPlayer>>();
+const rooms = new Map<string, RoomState>();
 let nextPlayerSeq = 1;
 
-function getOrCreateRoom(roomId: string): Map<string, ServerPlayer> {
+function normalizeMapId(raw: unknown): MapId {
+  if (typeof raw === 'string' && VALID_MAPS.has(raw as MapId)) {
+    return raw as MapId;
+  }
+  return 'dust2';
+}
+
+function normalizeGameMode(raw: unknown): GameMode {
+  if (raw === 'extraction') return 'extraction';
+  if (raw === 'ffa') return 'ffa';
+  return 'tdm';
+}
+
+function getOrCreateRoom(roomId: string, preferredMap: MapId, preferredMode: GameMode): RoomState {
   let room = rooms.get(roomId);
   if (!room) {
-    room = new Map<string, ServerPlayer>();
+    room = {
+      mapId: preferredMap,
+      gameMode: preferredMode,
+      ctScore: 0,
+      tScore: 0,
+      teamWinner: null,
+      openedCrates: new Set<string>(),
+      raidStartedAt: Date.now(),
+      players: new Map<string, ServerPlayer>(),
+    };
     rooms.set(roomId, room);
   }
   return room;
 }
 
-function pickSpawn(room?: Map<string, ServerPlayer>): SpawnPoint {
-  if (!room || room.size === 0) {
-    return SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
+function pickSpawn(room?: RoomState, team?: TeamId): SpawnPoint {
+  const pool =
+    room && room.gameMode === 'tdm' && team
+      ? SPAWN_POINTS.filter((sp) => sp.team === team)
+      : SPAWN_POINTS;
+  if (!room || room.players.size === 0) {
+    return pool[Math.floor(Math.random() * pool.length)];
   }
-  // Prefer spawn point farthest from living opponents
-  let best = SPAWN_POINTS[0];
+  let best = pool[0];
   let bestMinDist = -1;
-  for (const sp of SPAWN_POINTS) {
+  for (const sp of pool) {
     let minDist = Infinity;
-    room.forEach((p) => {
+    room.players.forEach((p) => {
       if (!p.alive) return;
       const dx = p.x - sp.x;
       const dz = p.z - sp.z;
@@ -86,17 +165,53 @@ function pickSpawn(room?: Map<string, ServerPlayer>): SpawnPoint {
   return best;
 }
 
+function countRoomTeams(room: RoomState, excludeId?: string): { ctCount: number; tCount: number } {
+  let ctCount = 0;
+  let tCount = 0;
+  room.players.forEach((p) => {
+    if (p.id === excludeId) return;
+    if (p.team === 'CT') ctCount++;
+    else tCount++;
+  });
+  return { ctCount, tCount };
+}
+
 function getLobbyStats() {
   let total = 0;
-  const list: Array<{ roomId: string; count: number; max: number }> = [];
-  rooms.forEach((map, roomId) => {
-    if (map.size > 0) {
-      total += map.size;
-      list.push({ roomId, count: map.size, max: 16 });
+  const list: Array<{
+    roomId: string;
+    mapId: MapId;
+    gameMode: GameMode;
+    ctCount: number;
+    tCount: number;
+    count: number;
+    max: number;
+  }> = [];
+  rooms.forEach((room, roomId) => {
+    if (room.players.size > 0) {
+      total += room.players.size;
+      const { ctCount, tCount } = countRoomTeams(room);
+      list.push({
+        roomId,
+        mapId: room.mapId,
+        gameMode: room.gameMode,
+        ctCount,
+        tCount,
+        count: room.players.size,
+        max: 16,
+      });
     }
   });
   if (!list.some((r) => r.roomId === 'dust2-public')) {
-    list.unshift({ roomId: 'dust2-public', count: 0, max: 16 });
+    list.unshift({
+      roomId: 'dust2-public',
+      mapId: 'dust2',
+      gameMode: 'tdm',
+      ctCount: 0,
+      tCount: 0,
+      count: 0,
+      max: 16,
+    });
   }
   return { total, list };
 }
@@ -105,7 +220,7 @@ function broadcastRoom(roomId: string, msg: object, excludeId?: string) {
   const room = rooms.get(roomId);
   if (!room) return;
   const raw = JSON.stringify(msg);
-  room.forEach((p) => {
+  room.players.forEach((p) => {
     if (p.id !== excludeId && p.ws.readyState === WebSocket.OPEN) {
       p.ws.send(raw);
     }
@@ -122,6 +237,30 @@ function clampNum(val: unknown, min: number, max: number, fallback = 0): number 
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+function checkTdmRoundWin(roomId: string, room: RoomState) {
+  if (room.gameMode !== 'tdm' || room.teamWinner) return;
+  if (room.ctScore >= TDM_WIN_TARGET) {
+    room.teamWinner = 'CT';
+  } else if (room.tScore >= TDM_WIN_TARGET) {
+    room.teamWinner = 'T';
+  }
+  if (room.teamWinner) {
+    broadcastRoom(roomId, {
+      type: 'teamWin',
+      winner: room.teamWinner,
+      ctScore: room.ctScore,
+      tScore: room.tScore,
+    });
+    setTimeout(() => {
+      const r = rooms.get(roomId);
+      if (!r) return;
+      r.ctScore = 0;
+      r.tScore = 0;
+      r.teamWinner = null;
+    }, 5000);
+  }
 }
 
 async function startServer() {
@@ -182,12 +321,14 @@ async function startServer() {
       pitch: 0,
       crouching: false,
       hp: 100,
-      armor: 100,
+      armor: 0,
+      hasHelmet: false,
+      score: 0,
       alive: true,
       kills: 0,
       deaths: 0,
       headshots: 0,
-      weapon: 1,
+      weaponKey: 'usps',
     };
 
     ws.send(
@@ -204,8 +345,8 @@ async function startServer() {
       if (!player.roomId) return;
       const room = rooms.get(player.roomId);
       if (room) {
-        room.delete(player.id);
-        if (room.size === 0) {
+        room.players.delete(player.id);
+        if (room.players.size === 0) {
           rooms.delete(player.roomId);
         }
       }
@@ -236,61 +377,81 @@ async function startServer() {
       if (msg.type === 'join') {
         const targetRoom = sanitizeText(msg.roomId, 'dust2-public', 24).toLowerCase();
         const cleanName = sanitizeText(msg.name, player.name, 16);
+        const requestedMap = normalizeMapId(msg.mapId);
+        const requestedMode = normalizeGameMode(msg.gameMode);
+        const preferredTeam = msg.team === 'CT' || msg.team === 'T' ? (msg.team as TeamId) : 'auto';
         player.name = cleanName;
 
-        const existingRoom = getOrCreateRoom(targetRoom);
-        if (player.roomId !== targetRoom && existingRoom.size >= 16) {
+        const room = getOrCreateRoom(targetRoom, requestedMap, requestedMode);
+        if (player.roomId !== targetRoom && room.players.size >= 16) {
           ws.send(
             JSON.stringify({
               type: 'error',
-              message: 'Room is full (16/16). Try another room ID.',
+              message: '房间已满 (16/16)，请更换房间号。',
             })
           );
           return;
         }
 
-        if (player.roomId !== targetRoom) {
+        // If room is empty or only has this player, allow configuring map & game mode
+        if (room.players.size === 0 || (room.players.size === 1 && room.players.has(player.id))) {
+          if (room.mapId !== requestedMap || room.gameMode !== requestedMode) {
+            room.openedCrates.clear();
+            room.raidStartedAt = Date.now();
+          }
+          room.mapId = requestedMap;
+          room.gameMode = requestedMode;
+        }
+
+        const { ctCount, tCount } = countRoomTeams(room, player.id);
+        let chosenTeam: TeamId;
+        if (preferredTeam === 'CT' || preferredTeam === 'T') {
+          chosenTeam = preferredTeam;
+        } else {
+          chosenTeam = ctCount <= tCount ? 'CT' : 'T';
+        }
+
+        const switchingRoom = player.roomId !== targetRoom;
+        const switchingTeam = player.team !== chosenTeam;
+
+        if (switchingRoom) {
           leaveCurrentRoom();
           player.roomId = targetRoom;
-          // Auto-balance team
-          let ctCount = 0;
-          let tCount = 0;
-          existingRoom.forEach((p) => {
-            if (p.team === 'CT') ctCount++;
-            else tCount++;
-          });
-          player.team = ctCount <= tCount ? 'CT' : 'T';
-          existingRoom.set(player.id, player);
+          room.players.set(player.id, player);
+        }
 
-          const respawnPt = pickSpawn(existingRoom);
+        player.team = chosenTeam;
+
+        if (switchingRoom || switchingTeam) {
+          const respawnPt = pickSpawn(room, player.team);
           player.x = respawnPt.x;
           player.y = respawnPt.y;
           player.z = respawnPt.z;
           player.yaw = respawnPt.yaw;
           player.hp = 100;
-          player.armor = 100;
           player.alive = true;
-
-          ws.send(
-            JSON.stringify({
-              type: 'joined',
-              roomId: targetRoom,
-              team: player.team,
-              spawn: respawnPt,
-              stats: getLobbyStats(),
-            })
-          );
-        } else {
-          ws.send(
-            JSON.stringify({
-              type: 'joined',
-              roomId: targetRoom,
-              team: player.team,
-              spawn: { x: player.x, y: player.y, z: player.z, yaw: player.yaw },
-              stats: getLobbyStats(),
-            })
-          );
         }
+
+        const raidElapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
+        const raidTimeLeft = Math.max(0, EXTRACTION_RAID_SEC - raidElapsed);
+
+        ws.send(
+          JSON.stringify({
+            type: 'joined',
+            roomId: targetRoom,
+            mapId: room.mapId,
+            gameMode: room.gameMode,
+            team: player.team,
+            score: player.score,
+            ctScore: room.ctScore,
+            tScore: room.tScore,
+            teamWinner: room.teamWinner,
+            openedCrates: Array.from(room.openedCrates),
+            raidTimeLeft,
+            spawn: { x: player.x, y: player.y, z: player.z, yaw: player.yaw },
+            stats: getLobbyStats(),
+          })
+        );
         return;
       }
 
@@ -299,12 +460,106 @@ async function startServer() {
       if (msg.type === 'state') {
         if (!player.alive) return;
         player.x = clampNum(msg.x, -46, 46, player.x);
-        player.y = clampNum(msg.y, 0, 12, player.y);
+        player.y = clampNum(msg.y, 0, 18, player.y);
         player.z = clampNum(msg.z, -46, 46, player.z);
         player.yaw = clampNum(msg.yaw, -100, 100, player.yaw);
         player.pitch = clampNum(msg.pitch, -1.6, 1.6, 0);
         player.crouching = Boolean(msg.crouching);
-        player.weapon = clampNum(msg.weapon, 1, 3, 1);
+        if (typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPON_MAX_DMG) {
+          player.weaponKey = msg.weaponKey;
+        }
+      } else if (msg.type === 'buy') {
+        const itemId = typeof msg.itemId === 'string' ? msg.itemId : '';
+        const cost = ITEM_COSTS[itemId];
+        if (!cost || !player.alive) return;
+        if (player.score <= 0 || player.score < cost) {
+          ws.send(
+            JSON.stringify({
+              type: 'buyResult',
+              ok: false,
+              itemId,
+              score: player.score,
+              reason: player.score <= 0 ? '无得分或负得分，无法购买装备' : '积分不足',
+            })
+          );
+          return;
+        }
+        player.score -= cost;
+        if (itemId === 'armor') {
+          player.armor = 100;
+          player.hasHelmet = true;
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'buyResult',
+            ok: true,
+            itemId,
+            score: player.score,
+            armor: player.armor,
+            hasHelmet: player.hasHelmet,
+          })
+        );
+      } else if (msg.type === 'botScore') {
+        const room = rooms.get(player.roomId);
+        const delta = clampNum(msg.delta, -200, 400, 0);
+        player.score = clampNum(player.score + delta, -5000, 99999, player.score);
+        if (delta > 0) {
+          player.kills += 1;
+          if (msg.isHead) player.headshots += 1;
+          if (room && room.gameMode === 'tdm' && !room.teamWinner) {
+            if (player.team === 'CT') room.ctScore += 1;
+            else room.tScore += 1;
+            checkTdmRoundWin(player.roomId, room);
+          }
+        } else if (delta < 0) {
+          player.deaths += 1;
+          player.armor = 0;
+          player.hasHelmet = false;
+          if (room && room.gameMode === 'tdm' && !room.teamWinner) {
+            if (player.team === 'CT') room.tScore += 1;
+            else room.ctScore += 1;
+            checkTdmRoundWin(player.roomId, room);
+          }
+        }
+      } else if (msg.type === 'lootCrate') {
+        const room = rooms.get(player.roomId);
+        if (!room || room.gameMode !== 'extraction' || !player.alive) return;
+        const crateId = sanitizeText(msg.crateId, '', 48);
+        if (!crateId || room.openedCrates.has(crateId)) return;
+        room.openedCrates.add(crateId);
+        broadcastRoom(player.roomId, {
+          type: 'crateOpened',
+          crateId,
+          openerId: player.id,
+          openerName: player.name,
+        });
+      } else if (msg.type === 'extractSuccess') {
+        const room = rooms.get(player.roomId);
+        if (!room || room.gameMode !== 'extraction' || !player.alive) return;
+        const payout = clampNum(msg.payout, 0, 12000, 0);
+        player.score = clampNum(player.score + payout, -5000, 999999, player.score);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'extracted',
+              score: player.score,
+              payout,
+            })
+          );
+        }
+      } else if (msg.type === 'resetRaid') {
+        const room = rooms.get(player.roomId);
+        if (!room || room.gameMode !== 'extraction') return;
+        // Allow fresh crate replenishment when raid timer has expired or room has 1 player
+        const elapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
+        if (room.players.size <= 1 || elapsed >= EXTRACTION_RAID_SEC - 5) {
+          room.openedCrates.clear();
+          room.raidStartedAt = Date.now();
+          broadcastRoom(player.roomId, {
+            type: 'raidReset',
+            raidTimeLeft: EXTRACTION_RAID_SEC,
+          });
+        }
       } else if (msg.type === 'shoot') {
         if (!player.alive) return;
         if (!Array.isArray(msg.from) || !Array.isArray(msg.to)) return;
@@ -315,18 +570,42 @@ async function startServer() {
             shooterId: player.id,
             from: [
               clampNum(msg.from[0], -60, 60),
-              clampNum(msg.from[1], -5, 25),
+              clampNum(msg.from[1], -5, 28),
               clampNum(msg.from[2], -60, 60),
             ],
             to: [
-              clampNum(msg.to[0], -180, 180),
-              clampNum(msg.to[1], -20, 80),
-              clampNum(msg.to[2], -180, 180),
+              clampNum(msg.to[0], -220, 220),
+              clampNum(msg.to[1], -20, 90),
+              clampNum(msg.to[2], -220, 220),
             ],
-            weaponType:
-              msg.weaponType === 'pistol' || msg.weaponType === 'knife'
-                ? msg.weaponType
-                : 'rifle',
+            weaponKey: typeof msg.weaponKey === 'string' ? msg.weaponKey : 'usps',
+          },
+          player.id
+        );
+      } else if (msg.type === 'grenade') {
+        if (!player.alive) return;
+        const gType =
+          msg.grenadeType === 'smoke' || msg.grenadeType === 'flash' || msg.grenadeType === 'molotov'
+            ? msg.grenadeType
+            : 'smoke';
+        if (!Array.isArray(msg.origin) || !Array.isArray(msg.vel)) return;
+        broadcastRoom(
+          player.roomId,
+          {
+            type: 'grenade',
+            throwerId: player.id,
+            throwerName: player.name,
+            grenadeType: gType,
+            origin: [
+              clampNum(msg.origin[0], -50, 50),
+              clampNum(msg.origin[1], 0, 20),
+              clampNum(msg.origin[2], -50, 50),
+            ],
+            vel: [
+              clampNum(msg.vel[0], -45, 45),
+              clampNum(msg.vel[1], -30, 35),
+              clampNum(msg.vel[2], -45, 45),
+            ],
           },
           player.id
         );
@@ -334,21 +613,34 @@ async function startServer() {
         const room = rooms.get(player.roomId);
         if (!room || !player.alive) return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
-        const target = room.get(targetId);
-        if (!target || !target.alive || target.id === player.id) return;
+        const target = room.players.get(targetId);
+        if (!target || !target.alive) return;
+        if (target.id === player.id && msg.weaponKey !== 'molotov') return;
+        // Disable friendly fire in Team Deathmatch mode
+        if (room.gameMode === 'tdm' && target.id !== player.id && target.team === player.team) {
+          return;
+        }
 
-        const weaponId = clampNum(msg.weaponId, 1, 3, 1);
-        const isHead = Boolean(msg.isHead);
-        const maxAllowed =
-          weaponId === 2 ? (isHead ? 125 : 58) : weaponId === 3 ? (isHead ? 105 : 60) : isHead ? 108 : 38;
-        const rawDmg = clampNum(msg.dmg, 1, maxAllowed, 30);
+        const wKey =
+          typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPON_MAX_DMG
+            ? msg.weaponKey
+            : 'usps';
+        const spec = WEAPON_MAX_DMG[wKey];
+        const isHead = Boolean(msg.isHead) && wKey !== 'molotov';
+        const maxAllowed = isHead ? spec.head : spec.body;
+        const rawDmg = clampNum(msg.dmg, 1, maxAllowed, 25);
 
-        // Armor absorbs 20% of body damage
         let appliedHpDmg = rawDmg;
-        if (!isHead && target.armor > 0) {
-          const absorbed = Math.round(rawDmg * 0.22);
-          target.armor = Math.max(0, target.armor - absorbed);
-          appliedHpDmg = Math.max(1, rawDmg - Math.round(absorbed * 0.6));
+        if (target.armor > 0 && wKey !== 'molotov') {
+          if (isHead && target.hasHelmet && wKey !== 'awp' && wKey !== 'ak47' && wKey !== 'deagle') {
+            const absorbed = Math.round(rawDmg * 0.25);
+            target.armor = Math.max(0, target.armor - absorbed);
+            appliedHpDmg = Math.max(1, rawDmg - Math.round(absorbed * 0.7));
+          } else if (!isHead) {
+            const absorbed = Math.round(rawDmg * 0.24);
+            target.armor = Math.max(0, target.armor - absorbed);
+            appliedHpDmg = Math.max(1, rawDmg - Math.round(absorbed * 0.65));
+          }
         }
 
         target.hp = Math.max(0, target.hp - appliedHpDmg);
@@ -360,9 +652,8 @@ async function startServer() {
               hp: target.hp,
               armor: target.armor,
               attackerName: player.name,
-              fromX: player.x,
-              fromZ: player.z,
               isHead,
+              burning: wKey === 'molotov',
             })
           );
         }
@@ -370,41 +661,56 @@ async function startServer() {
         if (target.hp <= 0) {
           target.alive = false;
           target.deaths += 1;
-          player.kills += 1;
-          if (isHead) player.headshots += 1;
+          target.armor = 0;
+          target.hasHelmet = false;
+          target.score = clampNum(target.score - 200, -5000, 99999, target.score);
 
-          const weaponLabel =
-            weaponId === 1 ? 'AK-47' : weaponId === 2 ? 'Desert Eagle' : 'M9 Bayonet';
+          if (target.id !== player.id) {
+            player.kills += 1;
+            if (isHead) player.headshots += 1;
+            const reward = 300 + (isHead ? 100 : 0);
+            player.score = clampNum(player.score + reward, -5000, 99999, player.score);
+
+            if (room.gameMode === 'tdm' && !room.teamWinner) {
+              if (player.team === 'CT') room.ctScore += 1;
+              else room.tScore += 1;
+              checkTdmRoundWin(player.roomId, room);
+            }
+          }
 
           broadcastRoom(player.roomId, {
             type: 'kill',
             killerId: player.id,
             killerName: player.name,
             killerTeam: player.team,
+            killerScore: player.score,
             victimId: target.id,
             victimName: target.name,
             victimTeam: target.team,
-            weapon: weaponLabel,
+            victimScore: target.score,
+            weapon: spec.label,
             isHead,
           });
 
           const currentRoomId = player.roomId;
           setTimeout(() => {
             const activeRoom = rooms.get(currentRoomId);
-            if (!activeRoom || !activeRoom.has(target.id)) return;
-            const pt = pickSpawn(activeRoom);
+            if (!activeRoom || !activeRoom.players.has(target.id)) return;
+            const pt = pickSpawn(activeRoom, target.team);
             target.x = pt.x;
             target.y = pt.y;
             target.z = pt.z;
             target.yaw = pt.yaw;
             target.hp = 100;
-            target.armor = 100;
+            target.armor = 0;
+            target.hasHelmet = false;
             target.alive = true;
             if (target.ws.readyState === WebSocket.OPEN) {
               target.ws.send(
                 JSON.stringify({
                   type: 'respawn',
                   spawn: pt,
+                  score: target.score,
                 })
               );
             }
@@ -418,12 +724,12 @@ async function startServer() {
     });
   });
 
-  // 30Hz authoritative state broadcast per active room
+  // 25Hz lightweight authoritative room snapshot (keeps CPU usage low on 2-core servers)
   setInterval(() => {
     rooms.forEach((room) => {
-      if (room.size === 0) return;
+      if (room.players.size === 0) return;
       const players: Array<Record<string, unknown>> = [];
-      room.forEach((p) => {
+      room.players.forEach((p) => {
         players.push({
           id: p.id,
           name: p.name,
@@ -436,21 +742,44 @@ async function startServer() {
           crouching: p.crouching,
           hp: p.hp,
           armor: p.armor,
+          hasHelmet: p.hasHelmet,
+          score: p.score,
           alive: p.alive,
           kills: p.kills,
           deaths: p.deaths,
           headshots: p.headshots,
-          weapon: p.weapon,
+          weaponKey: p.weaponKey,
         });
       });
-      const payload = JSON.stringify({ type: 'snapshot', players });
-      room.forEach((p) => {
+      if (room.gameMode === 'extraction') {
+        const elapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
+        if (elapsed >= EXTRACTION_RAID_SEC) {
+          room.openedCrates.clear();
+          room.raidStartedAt = Date.now();
+        }
+      }
+      const raidTimeLeft =
+        room.gameMode === 'extraction'
+          ? Math.max(0, EXTRACTION_RAID_SEC - Math.floor((Date.now() - room.raidStartedAt) / 1000))
+          : 0;
+      const payload = JSON.stringify({
+        type: 'snapshot',
+        mapId: room.mapId,
+        gameMode: room.gameMode,
+        ctScore: room.ctScore,
+        tScore: room.tScore,
+        teamWinner: room.teamWinner,
+        raidTimeLeft,
+        openedCrates: room.gameMode === 'extraction' ? Array.from(room.openedCrates) : undefined,
+        players,
+      });
+      room.players.forEach((p) => {
         if (p.ws.readyState === WebSocket.OPEN) {
           p.ws.send(payload);
         }
       });
     });
-  }, 33);
+  }, 40);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`CS:WEB 4K server listening on http://0.0.0.0:${PORT}`);
