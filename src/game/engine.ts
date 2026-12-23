@@ -293,6 +293,52 @@ export class CSGameEngine {
     audioEngine.setMuted(muted);
   }
 
+  private async lockBrowserShortcuts() {
+    try {
+      // Request fullscreen on top-level window so Chromium Keyboard Lock can intercept Ctrl+W
+      if (window.self === window.top && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      // Fullscreen may be declined or restricted; proceed cleanly with pointer lock + beforeunload guard
+    }
+    try {
+      const kb = (
+        navigator as Navigator & {
+          keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void };
+        }
+      ).keyboard;
+      await kb?.lock?.([
+        'KeyW',
+        'KeyA',
+        'KeyS',
+        'KeyD',
+        'KeyR',
+        'KeyC',
+        'ControlLeft',
+        'ControlRight',
+        'ShiftLeft',
+        'Space',
+        'Tab',
+      ]);
+    } catch {
+      // Keyboard Lock API is Chromium-only in fullscreen; beforeunload + preventDefault remain active
+    }
+  }
+
+  private unlockBrowserShortcuts() {
+    try {
+      const kb = (
+        navigator as Navigator & {
+          keyboard?: { unlock?: () => void };
+        }
+      ).keyboard;
+      kb?.unlock?.();
+    } catch {
+      // Ignore unlock errors
+    }
+  }
+
   public async deploy(playerName: string, roomId: string, quality: QualityPreset) {
     audioEngine.unlock();
     this.serverError = null;
@@ -310,6 +356,7 @@ export class CSGameEngine {
       this.weaponRig.pivot.visible = true;
     }
 
+    await this.lockBrowserShortcuts();
     await this.requestPointerLockSafe();
     this.emitHud(true);
   }
@@ -334,8 +381,13 @@ export class CSGameEngine {
     this.playMode = 'lobby';
     this.mouseDown = false;
     this.dragLooking = false;
+    this.keys = {};
+    this.unlockBrowserShortcuts();
     if (document.pointerLockElement === this.renderer?.domElement) {
       document.exitPointerLock?.();
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
     }
     if (this.weaponRig) {
       this.weaponRig.pivot.visible = false;
@@ -1277,6 +1329,8 @@ export class CSGameEngine {
       // Pressing ESC releases pointer lock and returns cleanly to tactical menu
       this.playMode = 'lobby';
       this.mouseDown = false;
+      this.keys = {};
+      this.unlockBrowserShortcuts();
       if (this.weaponRig) this.weaponRig.pivot.visible = false;
     }
     this.emitHud(true);
@@ -1333,10 +1387,45 @@ export class CSGameEngine {
     this.switchWeapon(next);
   };
 
+  private static readonly BLOCKED_CTRL_CODES = new Set([
+    'KeyW',
+    'KeyA',
+    'KeyS',
+    'KeyD',
+    'KeyR',
+    'KeyC',
+    'KeyQ',
+    'KeyE',
+    'KeyF',
+    'KeyG',
+    'KeyT',
+    'KeyN',
+    'KeyP',
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Space',
+    'Tab',
+  ]);
+
   private handleKeyDown = (e: KeyboardEvent) => {
     // Do not intercept typing inside lobby inputs
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+    if (this.playMode === 'playing') {
+      // Block browser shortcuts (Ctrl+W/D/S/A/R/F/1/2/3, Space scroll, Tab focus) during combat
+      if (
+        ((e.ctrlKey || e.metaKey || e.altKey) && CSGameEngine.BLOCKED_CTRL_CODES.has(e.code)) ||
+        e.code === 'Space' ||
+        e.code === 'Tab'
+      ) {
+        e.preventDefault();
+        if (e.code !== 'Tab') {
+          e.stopPropagation();
+        }
+      }
+    }
 
     this.keys[e.code] = true;
     if (this.playMode !== 'playing') return;
@@ -1352,6 +1441,20 @@ export class CSGameEngine {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     this.keys[e.code] = false;
+  };
+
+  private handleBeforeUnload = (e: BeforeUnloadEvent) => {
+    if (this.playMode === 'playing') {
+      // Prevent accidental tab closure (e.g. Ctrl+W while crouched in windowed mode)
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  };
+
+  private handleWindowBlur = () => {
+    this.keys = {};
+    this.mouseDown = false;
+    this.dragLooking = false;
   };
 
   private handleResize = () => {
@@ -1383,13 +1486,16 @@ export class CSGameEngine {
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('wheel', this.handleWheel, { passive: true });
-    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keydown', this.handleKeyDown, { capture: true });
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener('resize', this.handleResize);
   }
 
   public dispose() {
     this.disposed = true;
+    this.unlockBrowserShortcuts();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.clearTimeout(this.weaponState.reloadTimer);
@@ -1404,8 +1510,10 @@ export class CSGameEngine {
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('wheel', this.handleWheel);
-    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keydown', this.handleKeyDown, { capture: true });
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('resize', this.handleResize);
 
     if (this.ws) {

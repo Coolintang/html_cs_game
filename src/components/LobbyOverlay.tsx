@@ -262,7 +262,7 @@ export function LobbyOverlay({
                 <div>WASD — 战术移动</div>
                 <div>鼠标左键 — 开火射击</div>
                 <div>Space — 跳跃 / 跳箱子</div>
-                <div>Shift / Ctrl — 静步 / 下蹲</div>
+                <div>Shift / C / Ctrl — 静步 / 下蹲（已防快捷键误触）</div>
                 <div>1 / 2 / 3 — 步枪 / 沙鹰 / 刺刀</div>
                 <div>R / Tab / Esc — 换弹 / 战绩 / 菜单</div>
               </div>
