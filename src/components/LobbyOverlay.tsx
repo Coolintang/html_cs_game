@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { Play, Bot, Trash2, Volume2, VolumeX, Users, SlidersHorizontal } from 'lucide-react';
+import {
+  PlayIcon as Play,
+  BotIcon as Bot,
+  Trash2Icon as Trash2,
+  Volume2Icon as Volume2,
+  VolumeXIcon as VolumeX,
+  UsersIcon as Users,
+  SlidersHorizontalIcon as SlidersHorizontal,
+} from './Icons';
 import type { HudSnapshot, QualityPreset } from '../game/types';
 
 interface LobbyOverlayProps {

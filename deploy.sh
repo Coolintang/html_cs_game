@@ -10,6 +10,7 @@ APP_NAME="${APP_NAME:-cs4k}"
 APP_PORT="${PORT:-3000}"
 HTTPS_PORT="${HTTPS_PORT:-8443}"
 PUBLIC_IP=""
+SKIP_BUILD=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,9 +26,13 @@ while [[ $# -gt 0 ]]; do
       HTTPS_PORT="${2:-8443}"
       shift 2
       ;;
+    --skip-build)
+      SKIP_BUILD=1
+      shift 1
+      ;;
     *)
       echo "未知参数: $1"
-      echo "用法: bash deploy.sh [--nginx 公网IP] [--port 3000] [--https-port 8443]"
+      echo "用法: bash deploy.sh [--nginx 公网IP] [--port 3000] [--https-port 8443] [--skip-build]"
       exit 1
       ;;
   esac
@@ -47,10 +52,15 @@ fi
 echo "==> [2/4] 安装依赖并构建前端"
 npm install --legacy-peer-deps
 
-if ! npm run build; then
-  echo "警告：默认 Vite 构建失败（部分云主机 CPU 不兼容 Vite 8 原生打包器），自动回退至 Vite 6 重试..."
-  npm install --no-save vite@6 @vitejs/plugin-react@4 --legacy-peer-deps
-  npm run build
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  export NODE_OPTIONS="--max-old-space-size=1024"
+  if ! npm run build; then
+    echo "警告：默认 Vite 构建失败（部分云主机 CPU 不兼容 Vite 8 原生打包器），自动回退至 Vite 6 重试..."
+    npm install --no-save vite@6 @vitejs/plugin-react@4 --legacy-peer-deps
+    npm run build
+  fi
+else
+  echo "已跳过前端构建（使用现有 dist 目录）"
 fi
 
 echo "==> [3/4] 启动 PM2 后台服务 (端口: ${APP_PORT})"

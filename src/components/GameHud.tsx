@@ -1,4 +1,10 @@
-import { Crosshair, Shield, Heart, Pause, MousePointerClick } from 'lucide-react';
+import {
+  CrosshairIcon as Crosshair,
+  ShieldIcon as Shield,
+  HeartIcon as Heart,
+  PauseIcon as Pause,
+  MousePointerClickIcon as MousePointerClick,
+} from './Icons';
 import { WEAPONS, type HudSnapshot, type WeaponId } from '../game/types';
 
 interface GameHudProps {
