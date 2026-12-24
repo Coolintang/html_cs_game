@@ -1891,11 +1891,13 @@ export class CSGameEngine {
             this.removeEntity(p.id);
             ent = undefined;
           }
+          let newlyCreated = false;
           if (!ent && this.mats) {
             ent = createCombatEntity(this.scene, this.mats, p.id, p.name, p.team, false);
             ent.pos.set(p.x, p.y, p.z);
             this.entities.set(p.id, ent);
             this.hitboxes.push(ent.bodyMesh, ent.headMesh);
+            newlyCreated = true;
           }
           if (!ent) continue;
 
@@ -1911,14 +1913,34 @@ export class CSGameEngine {
           ent.targetYaw = p.yaw;
           ent.crouching = Boolean(p.crouching);
           ent.hp = p.hp;
-          ent.alive = p.alive;
           ent.score = typeof p.score === 'number' ? p.score : ent.score;
           ent.kills = p.kills;
           ent.deaths = p.deaths;
           ent.headshots = p.headshots;
-          ent.group.visible = p.alive;
-          ent.bodyMesh.visible = p.alive;
-          ent.headMesh.visible = p.alive;
+
+          if (newlyCreated && !p.alive) {
+            ent.alive = false;
+            ent.group.visible = false;
+            ent.bodyMesh.visible = false;
+            ent.headMesh.visible = false;
+            ent.labelSprite.visible = false;
+          } else if (prevAlive && !p.alive) {
+            ent.triggerDownAnim();
+          } else if (!prevAlive && p.alive) {
+            ent.alive = true;
+            ent.triggerRespawnAnim();
+          } else if (p.alive) {
+            ent.alive = true;
+            ent.group.visible = true;
+            ent.bodyMesh.visible = true;
+            ent.headMesh.visible = true;
+            ent.labelSprite.visible = true;
+          } else {
+            ent.alive = false;
+            ent.bodyMesh.visible = false;
+            ent.headMesh.visible = false;
+            ent.labelSprite.visible = false;
+          }
         }
 
         const disconnected: string[] = [];
@@ -1927,6 +1949,9 @@ export class CSGameEngine {
         });
         disconnected.forEach((id) => this.removeEntity(id));
       } else if (msg.type === 'shoot') {
+        if (typeof msg.shooterId === 'string') {
+          this.entities.get(msg.shooterId)?.triggerFireAnim();
+        }
         if (Array.isArray(msg.from) && Array.isArray(msg.to)) {
           const from = new THREE.Vector3(Number(msg.from[0]), Number(msg.from[1]), Number(msg.from[2]));
           const to = new THREE.Vector3(Number(msg.to[0]), Number(msg.to[1]), Number(msg.to[2]));
@@ -3863,13 +3888,13 @@ export class CSGameEngine {
   ) {
     if (!bot.alive) return;
     bot.hp -= dmg;
+    if (killer !== 'player' && bot.hp > 0) {
+      bot.triggerHitFlash();
+    }
     if (bot.hp <= 0) {
-      bot.alive = false;
       bot.deaths += 1;
       bot.score -= ECONOMY.DEATH_PENALTY;
-      bot.group.visible = false;
-      bot.bodyMesh.visible = false;
-      bot.headMesh.visible = false;
+      bot.triggerDownAnim();
 
       if (killer === 'player') {
         const reward = ECONOMY.KILL_REWARD + (isHead ? ECONOMY.HEADSHOT_BONUS : 0);
@@ -3930,9 +3955,7 @@ export class CSGameEngine {
         bot.hp = 100;
         bot.blindTimer = 0;
         bot.alive = true;
-        bot.group.visible = true;
-        bot.bodyMesh.visible = true;
-        bot.headMesh.visible = true;
+        bot.triggerRespawnAnim();
         bot.group.position.copy(bot.pos);
         this.emitHud(true);
       }, 3000);
@@ -4008,10 +4031,15 @@ export class CSGameEngine {
   }
 
   private updateEntities(dt: number) {
+    const safeDt = Math.max(dt, 0.001);
     this.entities.forEach((ent) => {
-      ent.updateHitFlash(dt);
-      ent.updatePosture(dt);
       if (!ent.isBot) {
+        if (!ent.alive) {
+          ent.moveSpeed = 0;
+          ent.updateHitFlash(dt);
+          ent.updatePosture(dt);
+          return;
+        }
         const prevX = ent.pos.x;
         const prevZ = ent.pos.z;
         ent.pos.lerp(ent.targetPos, 1 - Math.exp(-16 * dt));
@@ -4020,18 +4048,22 @@ export class CSGameEngine {
         ent.group.rotation.y = ent.yaw;
 
         const moved = Math.hypot(ent.pos.x - prevX, ent.pos.z - prevZ);
+        const instantSpeed = moved / safeDt;
+        ent.moveSpeed = THREE.MathUtils.damp(ent.moveSpeed, instantSpeed, 14, dt);
         if (moved > 0.01) {
           ent.walkPhase += dt * (ent.crouching ? 7.5 : 11);
-          ent.leftLeg.rotation.x = Math.sin(ent.walkPhase) * (ent.crouching ? 0.35 : 0.55);
-          ent.rightLeg.rotation.x = -Math.sin(ent.walkPhase) * (ent.crouching ? 0.35 : 0.55);
-        } else {
-          ent.leftLeg.rotation.x = THREE.MathUtils.damp(ent.leftLeg.rotation.x, 0, 10, dt);
-          ent.rightLeg.rotation.x = THREE.MathUtils.damp(ent.rightLeg.rotation.x, 0, 10, dt);
         }
+        ent.updateHitFlash(dt);
+        ent.updatePosture(dt);
         return;
       }
 
-      if (!ent.alive) return;
+      if (!ent.alive) {
+        ent.moveSpeed = 0;
+        ent.updateHitFlash(dt);
+        ent.updatePosture(dt);
+        return;
+      }
 
       if (ent.blindTimer > 0) {
         ent.blindTimer = Math.max(0, ent.blindTimer - dt);
@@ -4044,6 +4076,8 @@ export class CSGameEngine {
         ent.aiDir.set(Math.cos(angle), 0, Math.sin(angle));
       }
 
+      const prevBotX = ent.pos.x;
+      const prevBotZ = ent.pos.z;
       const speed = ent.blindTimer > 0 ? 1.8 : 4.2;
       const step = speed * dt;
       let nx = ent.pos.x + ent.aiDir.x * step;
@@ -4082,11 +4116,12 @@ export class CSGameEngine {
         ent.pos.x = nx;
         ent.pos.z = nz;
         ent.walkPhase += dt * 9;
-        ent.leftLeg.rotation.x = Math.sin(ent.walkPhase) * 0.45;
-        ent.rightLeg.rotation.x = -Math.sin(ent.walkPhase) * 0.45;
       } else {
         ent.aiTimer = 0;
       }
+
+      const botMoved = Math.hypot(ent.pos.x - prevBotX, ent.pos.z - prevBotZ);
+      ent.moveSpeed = THREE.MathUtils.damp(ent.moveSpeed, botMoved / safeDt, 12, dt);
 
       // Find nearest hostile target (respecting TDM teams: allied bots fight enemy bots!)
       let targetPos: THREE.Vector3 | null = null;
@@ -4141,6 +4176,7 @@ export class CSGameEngine {
             const wallHits = this.raycaster.intersectObjects(this.wallMeshes, false);
 
             if (wallHits.length === 0) {
+              ent.triggerFireAnim();
               const aimEnd = _tmpVecC
                 .clone()
                 .add(
@@ -4164,6 +4200,9 @@ export class CSGameEngine {
           }
         }
       }
+
+      ent.updateHitFlash(dt);
+      ent.updatePosture(dt);
     });
   }
 

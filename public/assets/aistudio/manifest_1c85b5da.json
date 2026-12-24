@@ -1,0 +1,95 @@
+{
+  "piper": {
+    "bytes": 806948,
+    "triangles": 20440,
+    "meshes": 11,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Fire",
+      "Hit",
+      "Down"
+    ],
+    "errors": 0,
+    "warnings": 0
+  },
+  "forge": {
+    "bytes": 682868,
+    "triangles": 16456,
+    "meshes": 11,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Fire",
+      "Hit",
+      "Down"
+    ],
+    "errors": 0,
+    "warnings": 0
+  },
+  "moss": {
+    "bytes": 643360,
+    "triangles": 15516,
+    "meshes": 11,
+    "clips": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Fire",
+      "Hit",
+      "Down"
+    ],
+    "errors": 0,
+    "warnings": 0
+  },
+  "carbine": {
+    "bytes": 84928,
+    "triangles": 1872,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  },
+  "cargo": {
+    "bytes": 103208,
+    "triangles": 2940,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  },
+  "aid": {
+    "bytes": 38004,
+    "triangles": 1260,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  },
+  "lantern": {
+    "bytes": 47376,
+    "triangles": 1156,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  },
+  "spring": {
+    "bytes": 63244,
+    "triangles": 2136,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  },
+  "cell": {
+    "bytes": 35036,
+    "triangles": 1036,
+    "meshes": 1,
+    "clips": [],
+    "errors": 0,
+    "warnings": 0
+  }
+}

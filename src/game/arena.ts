@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createAnimeSkyTexture, type ArenaMaterials } from './materials';
 import type { MapId, RadarBox, TeamId } from './types';
+import { createSkyport, disposeSkyport, type SkyportItemId } from './Skyport.mjs';
 
 export interface AabbCollider {
   minX: number;
@@ -103,6 +104,7 @@ export function buildArenaMap(
   const geometries: THREE.BufferGeometry[] = [];
   const extraTextures: THREE.Texture[] = [];
   const extraMaterials: THREE.Material[] = [];
+  const skyportProps: THREE.Object3D[] = [];
   const arenaRoot = new THREE.Group();
   arenaRoot.name = `Arena_${mapId}`;
   scene.add(arenaRoot);
@@ -110,6 +112,26 @@ export function buildArenaMap(
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
     return g;
+  };
+
+  const addSkyportProp = (
+    id: SkyportItemId,
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0,
+    scale = 1,
+    rotX = 0,
+    rotZ = 0,
+    parent: THREE.Object3D = arenaRoot
+  ) => {
+    const prop = createSkyport(id, { shadows: true });
+    prop.position.set(x, y, z);
+    prop.rotation.set(rotX, rotY, rotZ);
+    if (scale !== 1) prop.scale.setScalar(scale);
+    parent.add(prop);
+    skyportProps.push(prop);
+    return prop;
   };
 
   // Clean Windpost painterly shading relies on crisp sunlight & shadows (no wireframe box lines)
@@ -640,7 +662,7 @@ export function buildArenaMap(
     });
   };
 
-  // Laputa Wind-Crystal Updraft Jump Pad (弹跳台)
+  // Skyport 07 Spring-Boost Updraft Jump Pad (弹跳台 — preserves exact jumpPads trigger!)
   const addJumpPad = (
     id: string,
     x: number,
@@ -653,15 +675,7 @@ export function buildArenaMap(
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
-    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.48, 1.68, 0.2, 16)), mats.concreteBarrier);
-    base.position.y = 0.1;
-    base.receiveShadow = true;
-
-    const glowDisc = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(1.12, 1.12, 0.08, 16)),
-      mats.jumpPadGlow
-    );
-    glowDisc.position.y = 0.22;
+    addSkyportProp('spring', 0, 0, 0, 0, 1.85, 0, 0, group);
 
     const floatRing = new THREE.Mesh(
       trackGeo(new THREE.TorusGeometry(1.05, 0.065, 8, 20)),
@@ -672,13 +686,13 @@ export function buildArenaMap(
     floatRing.userData = { anim: 'bob', baseY: 0.56, phase: x + z };
     animatedProps.push(floatRing);
 
-    group.add(base, glowDisc, floatRing);
+    group.add(floatRing);
     arenaRoot.add(group);
 
     jumpPads.push({ id, x, y, z, radius: 1.5, launchY, boostX, boostZ });
   };
 
-  // Spirited Wind-Shrine Stone Portal Archways (传送门)
+  // Spirited Wind-Shrine Stone Portal Archways (传送门 — flanked by Skyport energy cells)
   const addPortalPair = (
     idA: string,
     ax: number,
@@ -708,6 +722,9 @@ export function buildArenaMap(
       const pedestal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.18, 0.9)), mats.steelBridge);
       pedestal.position.y = 0.09;
       addInkEdges(pedestal);
+
+      addSkyportProp('cell', -1.24, 0.18, 0, 0.3, 1.25, 0, 0, gate);
+      addSkyportProp('cell', 1.24, 0.18, 0, -0.3, 1.25, 0, 0, gate);
 
       gate.add(arch, energy, pedestal);
       arenaRoot.add(gate);
@@ -948,6 +965,60 @@ export function buildArenaMap(
     addCrate(-16, 0, 27, 3.2, 2.1, 3.2);
     addBarrier(-18, -22, 4.5, 0);
     addBarrier(18, 22, 4.5, 0);
+  }
+
+  // --- SKYPORT 07 TACTICAL PROPS (cargo, aid, lantern, cell, carbine; zero collider obstruction!) ---
+  // CT & T Spawn Supply Depots tucked cleanly along North/South perimeter walls (z = ±41.8, well behind ±36 spawns)
+  for (const sideZ of [1, -1]) {
+    const zBase = sideZ * 41.8;
+    const faceYaw = sideZ > 0 ? 0 : Math.PI;
+    // West depot: cargo crate + resting Skyport carbine + field aid kit + guiding lantern
+    addSkyportProp('cargo', -8.2, 0, zBase, faceYaw + 0.14, 1.2);
+    addSkyportProp('carbine', -8.2, 1.03, zBase, faceYaw + 0.35, 1.25, 0, Math.PI / 2);
+    addSkyportProp('aid', -6.85, 0, zBase + sideZ * 0.1, faceYaw - 0.25, 1.25);
+    addSkyportProp('lantern', -10.2, 0, zBase + sideZ * 0.2, faceYaw, 1.18);
+    // East depot: cargo crate + aid kit atop + energy cell + guiding lantern
+    addSkyportProp('cargo', 8.2, 0, zBase, faceYaw - 0.16, 1.2);
+    addSkyportProp('aid', 8.2, 0.97, zBase, faceYaw + 0.38, 1.2);
+    addSkyportProp('cell', 6.85, 0, zBase + sideZ * 0.15, faceYaw + 0.4, 1.3);
+    addSkyportProp('lantern', 10.2, 0, zBase + sideZ * 0.2, faceYaw, 1.18);
+  }
+
+  // Map-specific Skyport tactical cover accents (mounted atop existing crates/containers & safe ramp flanks)
+  if (mapId === 'dust2') {
+    addSkyportProp('cargo', 0, 1.8, 0, 0.42, 1.08);
+    addSkyportProp('aid', -1.0, 1.8, 0.85, 0.28, 1.15);
+    addSkyportProp('cell', 1.0, 1.8, -0.85, -0.3, 1.25);
+    addSkyportProp('lantern', -10, 2.1, -26, 0.2, 1.05);
+    addSkyportProp('aid', -10.8, 2.1, -25.2, 0.55, 1.1);
+    addSkyportProp('lantern', 10, 2.1, 26, -0.2, 1.05);
+    addSkyportProp('aid', 10.8, 2.1, 25.2, -0.55, 1.1);
+    addSkyportProp('lantern', -23.5, 0, -3.2, 0, 1.15);
+    addSkyportProp('lantern', -23.5, 0, 3.2, 0, 1.15);
+    addSkyportProp('lantern', 23.5, 0, -3.2, Math.PI, 1.15);
+    addSkyportProp('lantern', 23.5, 0, 3.2, Math.PI, 1.15);
+  } else if (mapId === 'warehouse') {
+    addSkyportProp('cargo', -12, 3.2, -14, 0.22, 1.15);
+    addSkyportProp('cell', -12, 3.2, -12.3, 0.5, 1.3);
+    addSkyportProp('lantern', -12, 3.2, -16.2, 0, 1.08);
+    addSkyportProp('cargo', 12, 3.2, 14, -0.22, 1.15);
+    addSkyportProp('aid', 12, 3.2, 12.3, -0.4, 1.2);
+    addSkyportProp('lantern', 12, 3.2, 16.2, Math.PI, 1.08);
+    addSkyportProp('lantern', -3.2, 0, 24.5, 0, 1.15);
+    addSkyportProp('lantern', 3.2, 0, 24.5, 0, 1.15);
+    addSkyportProp('lantern', -3.2, 0, -24.5, Math.PI, 1.15);
+    addSkyportProp('lantern', 3.2, 0, -24.5, Math.PI, 1.15);
+  } else {
+    addSkyportProp('cargo', 16, 2.1, -27, 0.35, 1.12);
+    addSkyportProp('aid', 14.9, 2.1, -26.2, 0.6, 1.15);
+    addSkyportProp('lantern', 16.9, 2.1, -27.9, 0, 1.05);
+    addSkyportProp('cargo', -16, 2.1, 27, -0.35, 1.12);
+    addSkyportProp('aid', -14.9, 2.1, 26.2, -0.6, 1.15);
+    addSkyportProp('lantern', -16.9, 2.1, 27.9, Math.PI, 1.05);
+    addSkyportProp('lantern', 4.1, 4.0, 4.1, 0, 1.05);
+    addSkyportProp('lantern', -4.1, 4.0, -4.1, Math.PI, 1.05);
+    addSkyportProp('lantern', -14.5, 0, -3.2, 0, 1.15);
+    addSkyportProp('lantern', 14.5, 0, 3.2, Math.PI, 1.15);
   }
 
   // --- WINDPOST PASTORAL ARCHITECTURE & LANDMARKS (zero gameplay collider obstruction!) ---
@@ -1401,6 +1472,7 @@ export function buildArenaMap(
     spawnPoints,
     ...atmosphere,
     dispose: () => {
+      skyportProps.forEach((p) => disposeSkyport(p));
       scene.remove(arenaRoot);
       geometries.forEach((g) => g.dispose());
       extraTextures.forEach((t) => t.dispose());

@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import type { ArenaMaterials } from './materials';
+import {
+  mountSkyport,
+  motions,
+  type SkyportCrewId,
+  type SkyportMotion,
+  type SkyportSkin,
+} from './Skyport.mjs';
 
 export interface CombatEntity {
   id: string;
@@ -33,10 +40,34 @@ export interface CombatEntity {
   burnTickAccum: number;
   walkPhase: number;
   hitFlashTimer: number;
+  moveSpeed: number;
+  skyportId: SkyportCrewId;
+  skyportSkin: SkyportSkin;
   updatePosture: (dt: number) => void;
   triggerHitFlash: () => void;
   updateHitFlash: (dt: number) => void;
+  triggerFireAnim: () => void;
+  triggerDownAnim: () => void;
+  triggerRespawnAnim: () => void;
+  setSkyportCrew: (crewId: SkyportCrewId) => void;
   dispose: () => void;
+}
+
+function pickSkyportCrew(id: string, team: 'CT' | 'T' | 'BOT'): SkyportCrewId {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const idx = Math.abs(hash);
+  if (team === 'CT') {
+    return idx % 3 === 2 ? 'moss' : 'piper';
+  }
+  if (team === 'T') {
+    return 'forge';
+  }
+  const roster: SkyportCrewId[] = ['piper', 'forge', 'moss'];
+  return roster[idx % roster.length];
 }
 
 // Shared cached resources across all anime operatives (minimal VRAM for 2c2g)
@@ -707,7 +738,14 @@ export function createCombatEntity(
   group.add(leftLeg, rightLeg, upperBody, labelSprite);
   scene.add(group);
 
-  let animTime = Math.random() * 10;
+  const HIT_FLASH_DURATION = 0.16;
+  const DOWN_HIDE_DELAY = 1.35;
+  let currentAction: SkyportMotion = 'Idle';
+  let actionTime = Math.random() * motions.Idle;
+  let fireAnimTimer = 0;
+  let hitAnimTimer = 0;
+  let downHideTimer = 0;
+  const initialCrewId = pickSkyportCrew(id, team);
 
   const entity: CombatEntity = {
     id,
@@ -741,75 +779,141 @@ export function createCombatEntity(
     burnTickAccum: 0,
     walkPhase: 0,
     hitFlashTimer: 0,
+    moveSpeed: 0,
+    skyportId: initialCrewId,
+    skyportSkin: null as unknown as SkyportSkin,
     updatePosture: (dt: number) => {
-      animTime += dt;
       const target = entity.crouching ? 1 : 0;
       entity.crouchBlend = THREE.MathUtils.damp(entity.crouchBlend, target, 14, dt);
       const dropY = -0.45 * entity.crouchBlend;
 
-      // Subtle living anime idle breath + running bounce
-      const legSwing = Math.abs(leftLeg.rotation.x);
-      const runFactor = Math.min(1, legSwing * 2.1);
-      const breathY = Math.sin(animTime * 2.6) * 0.014 * (1 - runFactor);
-      const runBobY = Math.abs(Math.sin(entity.walkPhase)) * 0.045 * runFactor;
-
-      upperBody.position.y = dropY + breathY + runBobY;
-      // Forward combat lean + hit flinch
-      const flinchX = entity.hitFlashTimer > 0 ? -0.16 * (entity.hitFlashTimer / 0.13) : 0;
-      upperBody.rotation.x = entity.crouchBlend * 0.16 + runFactor * 0.07 + flinchX;
-      upperBody.rotation.z = Math.sin(entity.walkPhase) * 0.03 * runFactor;
-
-      // Natural knee bend during stride & crouch
-      const lFlex = Math.max(0, -leftLeg.rotation.x) * 0.85 + entity.crouchBlend * 0.55;
-      const rFlex = Math.max(0, -rightLeg.rotation.x) * 0.85 + entity.crouchBlend * 0.55;
-      leftLegRig.knee.rotation.x = THREE.MathUtils.damp(leftLegRig.knee.rotation.x, lFlex, 16, dt);
-      rightLegRig.knee.rotation.x = THREE.MathUtils.damp(rightLegRig.knee.rotation.x, rFlex, 16, dt);
-
-      leftLeg.scale.y = 1 - entity.crouchBlend * 0.3;
-      rightLeg.scale.y = 1 - entity.crouchBlend * 0.3;
-      leftLeg.position.y = 0.84 * (1 - entity.crouchBlend * 0.3);
-      rightLeg.position.y = 0.84 * (1 - entity.crouchBlend * 0.3);
-
-      // Flowing anime scarf, hair tail & pleated coat tail physics!
-      const windWave = Math.sin(animTime * 4.2 + entity.pos.x * 0.4) * 0.14;
-      const windFlutter = Math.sin(animTime * 7.8) * 0.1;
-      scarfTailPivot.rotation.x = 0.18 + runFactor * 0.52 + windWave;
-      scarfTailPivot.rotation.z = Math.cos(animTime * 3.1) * 0.12;
-      scarfTailTip.rotation.x = 0.14 + runFactor * 0.35 + windFlutter;
-
-      hairTailPivot.rotation.x = 0.1 + runFactor * 0.42 + windWave * 0.7;
-      hairTailPivot.rotation.z = -Math.sin(entity.walkPhase) * 0.12 * runFactor + windFlutter * 0.4;
-
-      coatTailGroup.rotation.x = 0.06 + runFactor * 0.36 + windWave * 0.45;
-      armPivot.rotation.x = Math.sin(animTime * 2.6) * 0.025 + Math.sin(entity.walkPhase * 2) * 0.04 * runFactor;
-
+      // Preserve exact raycast hitbox crouch alignment (bodyMesh & headMesh live inside upperBody)
+      upperBody.position.y = dropY;
       labelSprite.position.y = 2.34 + dropY;
+
+      const skin = entity.skyportSkin;
+      if (!skin) return;
+
+      // Subtle visual crouch drop on mounted Skyport root without modifying Skyport geometry
+      skin.model.position.y = entity.alive ? -0.18 * entity.crouchBlend : 0;
+
+      if (fireAnimTimer > 0) fireAnimTimer = Math.max(0, fireAnimTimer - dt);
+      if (hitAnimTimer > 0) hitAnimTimer = Math.max(0, hitAnimTimer - dt);
+
+      let nextAction: SkyportMotion;
+      if (!entity.alive) {
+        nextAction = 'Down';
+      } else if (hitAnimTimer > 0) {
+        nextAction = 'Hit';
+      } else if (fireAnimTimer > 0) {
+        nextAction = 'Fire';
+      } else if (entity.moveSpeed > 3.1 && !entity.crouching) {
+        nextAction = 'Run';
+      } else if (entity.moveSpeed > 0.25) {
+        nextAction = 'Walk';
+      } else {
+        nextAction = 'Idle';
+      }
+
+      if (nextAction !== currentAction) {
+        currentAction = nextAction;
+        actionTime = 0;
+      }
+
+      actionTime += dt;
+      const duration = motions[currentAction];
+      const playTime =
+        currentAction === 'Down' || currentAction === 'Hit' || currentAction === 'Fire'
+          ? Math.min(duration, actionTime)
+          : actionTime % duration;
+
+      skin.play(currentAction, playTime);
+
+      if (!entity.alive && downHideTimer > 0) {
+        downHideTimer = Math.max(0, downHideTimer - dt);
+        if (downHideTimer === 0) {
+          group.visible = false;
+        }
+      }
     },
     triggerHitFlash: () => {
-      entity.hitFlashTimer = 0.13;
-      coatMat.emissive.setHex(0xffe093);
-      coatMat.emissiveIntensity = 0.72;
-      hairMat.emissive.setHex(0xfff4c2);
-      hairMat.emissiveIntensity = 0.5;
+      entity.hitFlashTimer = HIT_FLASH_DURATION;
+      entity.skyportSkin?.flash(1);
+      if (entity.alive) {
+        hitAnimTimer = motions.Hit;
+        if (currentAction === 'Hit') {
+          actionTime = 0;
+        }
+      }
     },
     updateHitFlash: (dt: number) => {
       if (entity.hitFlashTimer > 0) {
         entity.hitFlashTimer = Math.max(0, entity.hitFlashTimer - dt);
-        if (entity.hitFlashTimer === 0) {
-          coatMat.emissive.setHex(0x000000);
-          coatMat.emissiveIntensity = 0;
-          hairMat.emissive.setHex(0x000000);
-          hairMat.emissiveIntensity = 0;
-        }
+        entity.skyportSkin?.flash(entity.hitFlashTimer / HIT_FLASH_DURATION);
       }
     },
+    triggerFireAnim: () => {
+      if (!entity.alive) return;
+      fireAnimTimer = motions.Fire;
+      if (currentAction === 'Fire') {
+        actionTime = 0;
+      }
+    },
+    triggerDownAnim: () => {
+      entity.alive = false;
+      entity.moveSpeed = 0;
+      fireAnimTimer = 0;
+      hitAnimTimer = 0;
+      bodyMesh.visible = false;
+      headMesh.visible = false;
+      labelSprite.visible = false;
+      group.visible = true;
+      currentAction = 'Down';
+      actionTime = 0;
+      downHideTimer = DOWN_HIDE_DELAY;
+      entity.skyportSkin?.play('Down', 0);
+    },
+    triggerRespawnAnim: () => {
+      downHideTimer = 0;
+      fireAnimTimer = 0;
+      hitAnimTimer = 0;
+      entity.hitFlashTimer = 0;
+      entity.moveSpeed = 0;
+      entity.skyportSkin?.flash(0);
+      currentAction = 'Idle';
+      actionTime = 0;
+      bodyMesh.visible = true;
+      headMesh.visible = true;
+      labelSprite.visible = true;
+      group.visible = true;
+      entity.skyportSkin?.play('Idle', 0);
+    },
+    setSkyportCrew: (crewId: SkyportCrewId) => {
+      if (entity.skyportId === crewId && entity.skyportSkin) return;
+      entity.skyportSkin?.release();
+      entity.skyportId = crewId;
+      entity.skyportSkin = mountSkyport(entity, crewId, {
+        keep: [labelSprite, shadowDisc],
+        shadows: true,
+      });
+      entity.skyportSkin.play(currentAction, 0);
+    },
     dispose: () => {
+      // Release Skyport model & restore original hitbox materials before disposing local resources
+      entity.skyportSkin?.release();
       scene.remove(group);
       labelTex.dispose();
       geos.forEach((g) => g.dispose());
       localMats.forEach((m) => m.dispose());
     },
   };
+
+  // Mount Skyport 07 character skin via official mountSkyport interface (keeps hitboxes, callsign & shadow disc)
+  entity.skyportSkin = mountSkyport(entity, initialCrewId, {
+    keep: [labelSprite, shadowDisc],
+    shadows: true,
+  });
+  entity.skyportSkin.play('Idle', actionTime % motions.Idle);
 
   return entity;
 }
