@@ -789,6 +789,139 @@ class TacticalAudioEngine {
       osc.stop(t + idx * 0.07 + 0.58);
     });
   }
+
+  public playFragExplosion(volume = 1.0) {
+    if (this.muted || !this.ctx) return;
+    if (!this.acquireVoice(0.75, true)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const vol = Math.max(0.15, Math.min(1.2, volume));
+
+    // Sub-bass shockwave boom
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(145, t);
+    sub.frequency.exponentialRampToValueAtTime(28, t + 0.48);
+    subGain.gain.setValueAtTime(0.42 * vol, t);
+    subGain.gain.exponentialRampToValueAtTime(0.004, t + 0.54);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(t);
+    sub.stop(t + 0.56);
+
+    // Filtered explosion blast roar + metallic shrapnel crackle
+    if (this.noiseBuffer) {
+      const blast = ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, t);
+      lp.frequency.exponentialRampToValueAtTime(140, t + 0.62);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.45 * vol, t);
+      ng.gain.exponentialRampToValueAtTime(0.004, t + 0.66);
+      blast.connect(lp);
+      lp.connect(ng);
+      ng.connect(ctx.destination);
+      blast.start(t, Math.random() * 0.2, 0.68);
+
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2800, t);
+      hp.Q.value = 1.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.22 * vol, t);
+      cg.gain.exponentialRampToValueAtTime(0.004, t + 0.22);
+      crack.connect(hp);
+      hp.connect(cg);
+      cg.connect(ctx.destination);
+      crack.start(t, Math.random() * 0.3, 0.24);
+    }
+  }
+
+  public playLaserCannon() {
+    if (this.muted || !this.ctx) return;
+    if (!this.acquireVoice(1.2, true)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    // Piercing plasma discharge sweep
+    const beam = ctx.createOscillator();
+    const beamGain = ctx.createGain();
+    beam.type = 'sawtooth';
+    beam.frequency.setValueAtTime(1680, t);
+    beam.frequency.exponentialRampToValueAtTime(92, t + 0.72);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200, t);
+    bp.frequency.exponentialRampToValueAtTime(220, t + 0.75);
+    bp.Q.value = 1.8;
+    beamGain.gain.setValueAtTime(0.32, t);
+    beamGain.gain.exponentialRampToValueAtTime(0.004, t + 0.85);
+    beam.connect(bp);
+    bp.connect(beamGain);
+    beamGain.connect(ctx.destination);
+    beam.start(t);
+    beam.stop(t + 0.88);
+
+    // Earth-shattering nuclear sub-bass punch
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(185, t);
+    sub.frequency.exponentialRampToValueAtTime(24, t + 0.82);
+    subGain.gain.setValueAtTime(0.48, t);
+    subGain.gain.exponentialRampToValueAtTime(0.004, t + 0.92);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(t);
+    sub.stop(t + 0.94);
+
+    // High-energy crackling plasma thunder
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(3400, t);
+      lp.frequency.exponentialRampToValueAtTime(190, t + 0.95);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.42, t);
+      ng.gain.exponentialRampToValueAtTime(0.004, t + 1.0);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(ctx.destination);
+      src.start(t, Math.random() * 0.2, 1.02);
+    }
+  }
+
+  public playNukeDropAlert() {
+    if (this.muted || !this.ctx) return;
+    if (!this.acquireVoice(0.95, true)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const tones = [
+      [587.33, 0.0, 0.18],
+      [880.0, 0.2, 0.18],
+      [587.33, 0.42, 0.18],
+      [1174.66, 0.62, 0.34],
+    ] as const;
+    for (const [freq, delay, dur] of tones) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + delay);
+      g.gain.setValueAtTime(0.18, t + delay);
+      g.gain.exponentialRampToValueAtTime(0.004, t + delay + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + dur + 0.02);
+    }
+  }
 }
 
 export const audioEngine = new TacticalAudioEngine();

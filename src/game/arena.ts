@@ -12,6 +12,13 @@ export interface AabbCollider {
   maxY: number;
   minZ: number;
   maxZ: number;
+  destructibleId?: string;
+}
+
+export interface DestructibleObstacleEntry {
+  id: string;
+  objects: THREE.Object3D[];
+  box: AabbCollider;
 }
 
 export interface RampSurface {
@@ -69,8 +76,10 @@ export interface PipePathCheck {
 }
 
 export interface ArenaBuildResult {
+  arenaRoot: THREE.Group;
   wallMeshes: THREE.Object3D[];
   colliders: AabbCollider[];
+  destructibleMap: Map<string, DestructibleObstacleEntry>;
   ramps: RampSurface[];
   jumpPads: JumpPad[];
   portals: PortalNode[];
@@ -96,6 +105,8 @@ export function buildArenaMap(
 ): ArenaBuildResult {
   const wallMeshes: THREE.Object3D[] = [];
   const colliders: AabbCollider[] = [];
+  const destructibleMap = new Map<string, DestructibleObstacleEntry>();
+  let destructibleSeq = 0;
   const ramps: RampSurface[] = [];
   const jumpPads: JumpPad[] = [];
   const portals: PortalNode[] = [];
@@ -148,16 +159,19 @@ export function buildArenaMap(
     w: number,
     h: number,
     d: number,
-    includeOnRadar = true
-  ) => {
-    colliders.push({
+    includeOnRadar = true,
+    destructibleId?: string
+  ): AabbCollider => {
+    const box: AabbCollider = {
       minX: x - w / 2,
       maxX: x + w / 2,
       minY: y,
       maxY: y + h,
       minZ: z - d / 2,
       maxZ: z + d / 2,
-    });
+      ...(destructibleId ? { destructibleId } : {}),
+    };
+    colliders.push(box);
     if (includeOnRadar && y < 1.5 && h >= 1.1) {
       radarWalls.push({
         minX: x - w / 2,
@@ -165,8 +179,10 @@ export function buildArenaMap(
         minZ: z - d / 2,
         maxZ: z + d / 2,
         isTall: h >= 2.8,
+        ...(destructibleId ? { destructibleId } : {}),
       });
     }
+    return box;
   };
 
   // Painterly Studio Ghibli Sky Dome (cumulus thunderheads + warm horizon glow)
@@ -245,13 +261,19 @@ export function buildArenaMap(
     withCap = true,
     onRadar = true
   ) => {
+    // Only interior walls (onRadar === true) are destructible; perimeter walls stay indestructible
+    const destId = onRadar ? `obs-${destructibleSeq++}` : undefined;
+    const ownedObjects: THREE.Object3D[] = [];
+
     const main = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), wallMat);
     main.position.set(x, y + h / 2, z);
     main.castShadow = true;
     main.receiveShadow = true;
     main.userData.surface = 'stone';
+    if (destId) main.userData.destructibleId = destId;
     arenaRoot.add(main);
     wallMeshes.push(main);
+    ownedObjects.push(main);
 
     const capPad = withCap ? 0.16 : 0;
     if (withCap) {
@@ -263,8 +285,10 @@ export function buildArenaMap(
       cap.castShadow = true;
       cap.receiveShadow = true;
       cap.userData.surface = 'stone';
+      if (destId) cap.userData.destructibleId = destId;
       arenaRoot.add(cap);
       wallMeshes.push(cap);
+      ownedObjects.push(cap);
     }
 
     // Windpost timber corner pilasters & shuttered upper-story village windows (strictly >= 2.6m height, zero collision!)
@@ -308,19 +332,34 @@ export function buildArenaMap(
 
           winGroup.add(glass, mv, mh, ls, rs, sill, leaves, flA, flB);
           arenaRoot.add(winGroup);
+          ownedObjects.push(winGroup);
         }
       }
     }
 
-    registerBox(x, y, z, w + capPad, h + (withCap ? 0.28 : 0), d + capPad, onRadar);
+    const box = registerBox(
+      x,
+      y,
+      z,
+      w + capPad,
+      h + (withCap ? 0.28 : 0),
+      d + capPad,
+      onRadar,
+      destId
+    );
+    if (destId) {
+      destructibleMap.set(destId, { id: destId, objects: ownedObjects, box });
+    }
   };
 
   const addCrate = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    const destId = `obs-${destructibleSeq++}`;
     const core = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.crateWood);
     core.position.set(x, y + h / 2, z);
     core.castShadow = true;
     core.receiveShadow = true;
     core.userData.surface = 'wood';
+    core.userData.destructibleId = destId;
     addInkEdges(core);
     arenaRoot.add(core);
     wallMeshes.push(core);
@@ -331,9 +370,11 @@ export function buildArenaMap(
       mats.crateTrim
     );
     topBand.position.set(x, y + h - bandH / 2 + 0.005, z);
+    topBand.userData.destructibleId = destId;
     arenaRoot.add(topBand);
 
-    registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true);
+    const box = registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true, destId);
+    destructibleMap.set(destId, { id: destId, objects: [core, topBand], box });
   };
 
   const addContainer = (
@@ -345,6 +386,8 @@ export function buildArenaMap(
     d: number,
     variant: 'blue' | 'rust' | 'olive'
   ) => {
+    const destId = `obs-${destructibleSeq++}`;
+    const ownedObjects: THREE.Object3D[] = [];
     const mat =
       variant === 'blue'
         ? mats.containerBlue
@@ -356,9 +399,11 @@ export function buildArenaMap(
     body.castShadow = true;
     body.receiveShadow = true;
     body.userData.surface = 'metal';
+    body.userData.destructibleId = destId;
     addInkEdges(body);
     arenaRoot.add(body);
     wallMeshes.push(body);
+    ownedObjects.push(body);
 
     const postGeo = trackGeo(new THREE.BoxGeometry(0.22, h + 0.04, 0.22));
     for (const [ox, oz] of [
@@ -369,13 +414,17 @@ export function buildArenaMap(
     ]) {
       const post = new THREE.Mesh(postGeo, mats.crateTrim);
       post.position.set(x + ox, y + h / 2, z + oz);
+      post.userData.destructibleId = destId;
       arenaRoot.add(post);
+      ownedObjects.push(post);
     }
 
-    registerBox(x, y, z, w + 0.18, h + 0.02, d + 0.18, true);
+    const box = registerBox(x, y, z, w + 0.18, h + 0.02, d + 0.18, true, destId);
+    destructibleMap.set(destId, { id: destId, objects: ownedObjects, box });
   };
 
   const addBarrier = (x: number, z: number, len: number, rotY = 0) => {
+    const destId = `obs-${destructibleSeq++}`;
     const w = rotY === 0 ? len : 0.92;
     const d = rotY === 0 ? 0.92 : len;
     const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.45, d)), mats.concreteBarrier);
@@ -383,6 +432,7 @@ export function buildArenaMap(
     base.castShadow = true;
     base.receiveShadow = true;
     base.userData.surface = 'stone';
+    base.userData.destructibleId = destId;
     addInkEdges(base);
     const upper = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(rotY === 0 ? len - 0.04 : 0.48, 0.8, rotY === 0 ? 0.48 : len - 0.04)),
@@ -392,10 +442,12 @@ export function buildArenaMap(
     upper.castShadow = true;
     upper.receiveShadow = true;
     upper.userData.surface = 'stone';
+    upper.userData.destructibleId = destId;
     addInkEdges(upper);
     arenaRoot.add(base, upper);
     wallMeshes.push(base, upper);
-    registerBox(x, 0, z, w, 1.25, d, true);
+    const box = registerBox(x, 0, z, w, 1.25, d, true, destId);
+    destructibleMap.set(destId, { id: destId, objects: [base, upper], box });
   };
 
   // Smooth walkable sloped viaduct ramp
@@ -1213,8 +1265,10 @@ export function buildArenaMap(
           };
 
   return {
+    arenaRoot,
     wallMeshes,
     colliders,
+    destructibleMap,
     ramps,
     jumpPads,
     portals,

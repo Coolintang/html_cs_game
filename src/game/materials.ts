@@ -68,6 +68,8 @@ export interface ArenaMaterials {
   flashCanMat: THREE.MeshStandardMaterial;
   molotovGlassMat: THREE.MeshStandardMaterial;
   molotovClothMat: THREE.MeshStandardMaterial;
+  fragCanMat: THREE.MeshStandardMaterial;
+  laserCoreMat: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -972,6 +974,22 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
       roughness: 0.6,
     })
   );
+  const fragCanMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4d36,
+      roughness: 0.56,
+      metalness: 0.42,
+    })
+  );
+  const laserCoreMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xff3b7a,
+      emissive: 0xff1e56,
+      emissiveIntensity: 1.65,
+      roughness: 0.2,
+      metalness: 0.25,
+    })
+  );
 
   return {
     toonGradient,
@@ -1036,6 +1054,8 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     flashCanMat,
     molotovGlassMat,
     molotovClothMat,
+    fragCanMat,
+    laserCoreMat,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

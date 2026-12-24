@@ -338,10 +338,12 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     ak47: new THREE.Group(),
     negev: new THREE.Group(),
     awp: new THREE.Group(),
+    laser_cannon: new THREE.Group(),
     knife: new THREE.Group(),
     grenade_smoke: new THREE.Group(),
     grenade_flash: new THREE.Group(),
     grenade_molotov: new THREE.Group(),
+    grenade_frag: new THREE.Group(),
   };
 
   // Exact muzzle positions inside each weapon's local coordinates (transformed to pivot space later!)
@@ -947,6 +949,123 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     addAviatorHands(g, [0.012, -0.028, 0.02], undefined, 'grenade');
     g.position.set(0.21, -0.215, -0.4);
     g.rotation.set(0.12, 0.12, -0.14);
+  }
+
+  // HE Frag Grenade (Sculpted Segmented Oval Shell + Striker Spoon + Brass Safety Pin)
+  {
+    const g = models.grenade_frag;
+    const shell = new THREE.Mesh(track(new THREE.SphereGeometry(0.046, 14, 12)), mats.fragCanMat);
+    shell.scale.set(0.95, 1.18, 0.95);
+    const bandMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.4, metalness: 0.2 })
+    );
+    const warnBand = new THREE.Mesh(track(new THREE.TorusGeometry(0.044, 0.0045, 6, 16)), bandMat);
+    warnBand.rotation.x = Math.PI / 2;
+    warnBand.position.y = 0.024;
+    for (const ry of [-0.024, 0, 0.01]) {
+      const rib = new THREE.Mesh(
+        track(new THREE.TorusGeometry(ry === 0 ? 0.045 : 0.041, 0.0034, 6, 14)),
+        mats.gunDarkSteel
+      );
+      rib.rotation.x = Math.PI / 2;
+      rib.position.y = ry;
+      g.add(rib);
+    }
+    const fuseNeck = new THREE.Mesh(track(new THREE.CylinderGeometry(0.016, 0.021, 0.032, 10)), mats.gunDarkSteel);
+    fuseNeck.position.y = 0.062;
+    const fuseCap = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.014, 0.022)), mats.gunMetal);
+    fuseCap.position.set(0.005, 0.08, 0);
+    const spoon = new THREE.Mesh(track(new THREE.BoxGeometry(0.012, 0.095, 0.015)), mats.gunOlive);
+    spoon.position.set(0.043, 0.022, 0);
+    spoon.rotation.z = -0.14;
+    const pinRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.015, 0.0032, 6, 14)), mats.gunGold);
+    pinRing.position.set(-0.024, 0.075, 0);
+
+    g.add(shell, warnBand, fuseNeck, fuseCap, spoon, pinRing);
+    addAviatorHands(g, [0.012, -0.026, 0.02], undefined, 'grenade');
+    g.position.set(0.21, -0.205, -0.39);
+    g.rotation.set(0.14, 0.14, -0.16);
+  }
+
+  // ==================== 12. Nuclear Orbital Laser Cannon (MK-Ω Superweapon) ====================
+  {
+    const g = models.laser_cannon;
+    // Heavy main dark-steel housing
+    const chassis = new THREE.Mesh(track(new THREE.BoxGeometry(0.086, 0.105, 0.46)), mats.gunDarkSteel);
+    chassis.position.set(0, 0.012, -0.16);
+    const topShroud = new THREE.Mesh(track(new THREE.BoxGeometry(0.068, 0.028, 0.42)), mats.gunMetal);
+    topShroud.position.set(0, 0.074, -0.17);
+    const rearStock = new THREE.Mesh(track(new THREE.BoxGeometry(0.064, 0.098, 0.2)), mats.gunMetal);
+    rearStock.position.set(0, -0.01, 0.15);
+
+    // Glowing nuclear plasma core drum (single-shot high-energy cell)
+    const coreDrum = new THREE.Mesh(track(new THREE.CylinderGeometry(0.036, 0.036, 0.16, 14)), mats.laserCoreMat);
+    coreDrum.rotation.x = Math.PI / 2;
+    coreDrum.position.set(0, 0.018, -0.19);
+    const coreCageA = new THREE.Mesh(track(new THREE.TorusGeometry(0.044, 0.006, 6, 16)), mats.gunGold);
+    coreCageA.position.set(0, 0.018, -0.13);
+    const coreCageB = new THREE.Mesh(track(new THREE.TorusGeometry(0.044, 0.006, 6, 16)), mats.gunGold);
+    coreCageB.position.set(0, 0.018, -0.25);
+
+    // Twin parallel accelerator rails + glowing plasma conduit
+    const railL = new THREE.Mesh(track(new THREE.BoxGeometry(0.02, 0.036, 0.44)), mats.gunMetal);
+    railL.position.set(-0.034, 0.024, -0.56);
+    const railR = new THREE.Mesh(track(new THREE.BoxGeometry(0.02, 0.036, 0.44)), mats.gunMetal);
+    railR.position.set(0.034, 0.024, -0.56);
+    const railBot = new THREE.Mesh(track(new THREE.BoxGeometry(0.056, 0.022, 0.36)), mats.gunDarkSteel);
+    railBot.position.set(0, -0.026, -0.52);
+    const plasmaConduit = new THREE.Mesh(track(new THREE.CylinderGeometry(0.012, 0.012, 0.42, 10)), mats.laserCoreMat);
+    plasmaConduit.rotation.x = Math.PI / 2;
+    plasmaConduit.position.set(0, 0.024, -0.55);
+
+    // Brass radiator heat-sink fins along accelerator
+    const finGeo = track(new THREE.BoxGeometry(0.098, 0.012, 0.018));
+    for (let i = 0; i < 5; i++) {
+      const fin = new THREE.Mesh(finGeo, mats.gunGold);
+      fin.position.set(0, 0.024, -0.4 - i * 0.078);
+      g.add(fin);
+    }
+
+    // Forward emitter muzzle ring
+    const emitterRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.04, 0.008, 8, 16)), mats.gunChrome);
+    emitterRing.position.set(0, 0.024, -0.785);
+    const emitterCore = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.028, 0.03, 12)), mats.laserCoreMat);
+    emitterCore.rotation.x = Math.PI / 2;
+    emitterCore.position.set(0, 0.024, -0.78);
+
+    // Top holographic rangefinder sight
+    const sightBase = new THREE.Mesh(track(new THREE.BoxGeometry(0.044, 0.032, 0.09)), mats.gunDarkSteel);
+    sightBase.position.set(0, 0.102, -0.14);
+    const sightGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.034, 0.022, 0.008)), mats.gunHolo);
+    sightGlass.position.set(0, 0.105, -0.185);
+
+    // Grip + trigger
+    const grip = new THREE.Mesh(track(new THREE.BoxGeometry(0.036, 0.12, 0.052)), mats.gunGrip);
+    grip.position.set(0, -0.088, 0.02);
+    grip.rotation.x = 0.24;
+    addTriggerAssembly(g, -0.04, -0.03);
+
+    g.add(
+      chassis,
+      topShroud,
+      rearStock,
+      coreDrum,
+      coreCageA,
+      coreCageB,
+      railL,
+      railR,
+      railBot,
+      plasmaConduit,
+      emitterRing,
+      emitterCore,
+      sightBase,
+      sightGlass,
+      grip
+    );
+    addAviatorHands(g, [0.004, -0.095, 0.02], [-0.015, -0.048, -0.42], 'rifle');
+    g.position.set(0.245, -0.235, -0.43);
+    g.rotation.set(0.02, 0.04, 0);
+    muzzleLocalPos.laser_cannon = new THREE.Vector3(0, 0.024, -0.82);
   }
 
   Object.values(models).forEach((m, idx) => {

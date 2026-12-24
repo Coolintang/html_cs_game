@@ -1,6 +1,6 @@
 // SKYPORT08
 import {field} from './SkyportMaps.mjs';
-import type { ExtractionZoneDef, LootCrateState, LootItem, LootTier, MapId } from './types';
+import type { ExtractionZoneDef, GrenadeType, LootCrateState, LootItem, LootTier, MapId } from './types';
 
 export interface MapExtractionBlueprint {
   crates: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>;
@@ -32,65 +32,135 @@ export function createInitialLootStates(mapId: MapId): LootCrateState[] {
 
 let lootItemSeq = 1;
 
-/** Roll stylized Miyazaki-themed loot items + tactical gear based on crate tier */
+const GRENADE_LABELS: Record<GrenadeType, string> = {
+  frag: '破片手雷',
+  smoke: '烟雾弹',
+  flash: '闪光弹',
+  molotov: '燃烧弹',
+};
+
+/**
+ * Roll practical tactical loot items based on crate tier:
+ * ONLY Score points (积分), Weapons (枪支), Throwables (投掷物), and Armor (护甲).
+ */
 export function rollLootReward(tier: LootTier): LootItem[] {
   const mkId = () => `lt-${Date.now()}-${lootItemSeq++}`;
   const items: LootItem[] = [];
 
   if (tier === 3) {
-    const relics = [
-      { name: '拉普达飞行石碎片', value: 1200 },
-      { name: '天空之城怀表', value: 980 },
-      { name: '风之谷琥珀核心', value: 900 },
-      { name: '翡翠古风罗盘', value: 850 },
-    ];
-    const r = relics[Math.floor(Math.random() * relics.length)];
-    items.push({ id: mkId(), name: r.name, value: r.value, tier: 3, kind: 'relic' });
+    // High-value tactical score cache
+    const scoreVal = 850 + Math.floor(Math.random() * 8) * 50;
+    items.push({
+      id: mkId(),
+      name: `高额战备积分 +${scoreVal}`,
+      value: scoreVal,
+      tier: 3,
+      kind: 'score',
+    });
 
+    // Top-tier weapon
     const topGuns = ['awp', 'ak47', 'negev', 'm4a1s'] as const;
     const gun = topGuns[Math.floor(Math.random() * topGuns.length)];
     items.push({
       id: mkId(),
-      name: gun === 'awp' ? 'AWP 狙击步枪' : gun === 'ak47' ? 'AK-47 步枪' : gun === 'negev' ? 'Negev 机枪' : 'M4A1-S 步枪',
-      value: 300,
+      name:
+        gun === 'awp'
+          ? 'AWP 狙击步枪'
+          : gun === 'ak47'
+            ? 'AK-47 突击步枪'
+            : gun === 'negev'
+              ? 'Negev 轻机枪'
+              : 'M4A1-S 消音步枪',
+      value: 350,
       tier: 3,
       kind: 'weapon',
       weaponKey: gun,
     });
-    items.push({ id: mkId(), name: '满级工坊护甲', value: 150, tier: 2, kind: 'armor' });
-  } else if (tier === 2) {
-    const relics = [
-      { name: '红铜航海六分仪', value: 520 },
-      { name: '银制风车徽章', value: 460 },
-      { name: '秘银怀旧望远镜', value: 420 },
-    ];
-    const r = relics[Math.floor(Math.random() * relics.length)];
-    items.push({ id: mkId(), name: r.name, value: r.value, tier: 2, kind: 'relic' });
 
+    // Full armor + helmet
+    items.push({
+      id: mkId(),
+      name: '满级重甲 + 防弹头盔',
+      value: 220,
+      tier: 3,
+      kind: 'armor',
+      armorAmount: 100,
+      grantsHelmet: true,
+    });
+
+    // Bonus offensive grenade
+    const gType: GrenadeType = Math.random() < 0.65 ? 'frag' : 'molotov';
+    items.push({
+      id: mkId(),
+      name: `${GRENADE_LABELS[gType]} ×1`,
+      value: 160,
+      tier: 2,
+      kind: 'grenade',
+      grenadeType: gType,
+    });
+  } else if (tier === 2) {
+    // Medium tactical score cache
+    const scoreVal = 400 + Math.floor(Math.random() * 6) * 35;
+    items.push({
+      id: mkId(),
+      name: `战区悬赏积分 +${scoreVal}`,
+      value: scoreVal,
+      tier: 2,
+      kind: 'score',
+    });
+
+    // Mid-tier weapon
     const midGuns = ['m4a1s', 'ak47', 'p90', 'deagle'] as const;
     const gun = midGuns[Math.floor(Math.random() * midGuns.length)];
     items.push({
       id: mkId(),
-      name: gun === 'p90' ? 'P90 冲锋枪' : gun === 'deagle' ? '沙鹰手枪' : gun === 'ak47' ? 'AK-47 步枪' : 'M4A1-S 步枪',
-      value: 200,
+      name:
+        gun === 'p90'
+          ? 'P90 冲锋枪'
+          : gun === 'deagle'
+            ? 'Desert Eagle 沙鹰'
+            : gun === 'ak47'
+              ? 'AK-47 突击步枪'
+              : 'M4A1-S 消音步枪',
+      value: 240,
       tier: 2,
       kind: 'weapon',
       weaponKey: gun,
     });
-    if (Math.random() > 0.35) {
-      items.push({ id: mkId(), name: '战术急救草药包', value: 100, tier: 1, kind: 'medkit' });
+
+    // Either armor or grenade
+    if (Math.random() < 0.55) {
+      items.push({
+        id: mkId(),
+        name: '战术防弹衣 (+75甲)',
+        value: 160,
+        tier: 2,
+        kind: 'armor',
+        armorAmount: 75,
+        grantsHelmet: true,
+      });
     } else {
-      items.push({ id: mkId(), name: '便携护甲片', value: 120, tier: 1, kind: 'armor' });
+      const pool: GrenadeType[] = ['frag', 'molotov', 'flash', 'smoke'];
+      const gType = pool[Math.floor(Math.random() * pool.length)];
+      items.push({
+        id: mkId(),
+        name: `${GRENADE_LABELS[gType]} ×1`,
+        value: 140,
+        tier: 2,
+        kind: 'grenade',
+        grenadeType: gType,
+      });
     }
   } else {
-    const relics = [
-      { name: '旧工坊黄铜齿轮', value: 240 },
-      { name: '风车村金币袋', value: 220 },
-      { name: '手绘航空地图', value: 190 },
-      { name: '琥珀玻璃瓶', value: 170 },
-    ];
-    const r = relics[Math.floor(Math.random() * relics.length)];
-    items.push({ id: mkId(), name: r.name, value: r.value, tier: 1, kind: 'relic' });
+    // Tier 1 score pouch
+    const scoreVal = 160 + Math.floor(Math.random() * 5) * 25;
+    items.push({
+      id: mkId(),
+      name: `补给积分卡 +${scoreVal}`,
+      value: scoreVal,
+      tier: 1,
+      kind: 'score',
+    });
 
     const roll = Math.random();
     if (roll < 0.42) {
@@ -99,15 +169,32 @@ export function rollLootReward(tier: LootTier): LootItem[] {
       items.push({
         id: mkId(),
         name: gun === 'mp9' ? 'MP9 冲锋枪' : gun === 'nova' ? 'Nova 霰弹枪' : 'Glock-18 手枪',
-        value: 120,
+        value: 140,
         tier: 1,
         kind: 'weapon',
         weaponKey: gun,
       });
     } else if (roll < 0.72) {
-      items.push({ id: mkId(), name: '战术急救草药包', value: 90, tier: 1, kind: 'medkit' });
+      items.push({
+        id: mkId(),
+        name: '轻型防弹插板 (+45甲)',
+        value: 110,
+        tier: 1,
+        kind: 'armor',
+        armorAmount: 45,
+        grantsHelmet: false,
+      });
     } else {
-      items.push({ id: mkId(), name: '烟雾/闪光补给', value: 100, tier: 1, kind: 'grenade' });
+      const pool: GrenadeType[] = ['frag', 'smoke', 'flash', 'molotov'];
+      const gType = pool[Math.floor(Math.random() * pool.length)];
+      items.push({
+        id: mkId(),
+        name: `${GRENADE_LABELS[gType]} ×1`,
+        value: 110,
+        tier: 1,
+        kind: 'grenade',
+        grenadeType: gType,
+      });
     }
   }
 

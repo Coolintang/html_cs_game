@@ -6,10 +6,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildArenaMap,
   type AabbCollider,
+  type DestructibleObstacleEntry,
   type JumpPad,
   type PortalNode,
   type RampSurface,
 } from './arena';
+import {
+  DEFAULT_KEYBINDINGS,
+  loadKeyBindings,
+  saveKeyBindings,
+  type KeyBindings,
+} from './keybindings';
 import { audioEngine } from './audio';
 import { createCombatEntity, type CombatEntity } from './entities';
 import { createArenaMaterials, type ArenaMaterials } from './materials';
@@ -45,6 +52,7 @@ import {
   type ScoreboardRow,
   type TeamChoice,
   type TeamId,
+  type TouchControlMode,
   type WeaponKey,
   type WeaponSlot,
 } from './types';
@@ -197,6 +205,7 @@ function createInitialAmmo(): Record<WeaponKey, number> {
     ak47: WEAPONS.ak47.magSize,
     negev: WEAPONS.negev.magSize,
     awp: WEAPONS.awp.magSize,
+    laser_cannon: 0,
     knife: 0,
   };
 }
@@ -213,8 +222,27 @@ function createInitialReserve(): Record<WeaponKey, number> {
     ak47: WEAPONS.ak47.maxReserve,
     negev: WEAPONS.negev.maxReserve,
     awp: WEAPONS.awp.maxReserve,
+    laser_cannon: 0,
     knife: 0,
   };
+}
+
+interface NukeDropInfo {
+  dropId: string;
+  x: number;
+  y: number;
+  z: number;
+  zoneName: string;
+  claimedBy: string | null;
+  claimedByName: string | null;
+}
+
+interface ActiveLaserBeam {
+  group: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+  auraMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
 }
 
 export class CSGameEngine {
@@ -235,9 +263,12 @@ export class CSGameEngine {
 
   private mats: ArenaMaterials | null = null;
   private arenaDispose: (() => void) | null = null;
+  private arenaRoot: THREE.Group | null = null;
   private weaponRig: ReturnType<typeof createWeaponRig> | null = null;
   private wallMeshes: THREE.Object3D[] = [];
   private colliders: AabbCollider[] = [];
+  private destructibleMap = new Map<string, DestructibleObstacleEntry>();
+  private destroyedObstacleIds = new Set<string>();
   private ramps: RampSurface[] = [];
   private jumpPads: JumpPad[] = [];
   private portals: PortalNode[] = [];
@@ -253,6 +284,7 @@ export class CSGameEngine {
   private entities = new Map<string, CombatEntity>();
   private hitboxes: THREE.Mesh[] = [];
   private tracers: TracerEffect[] = [];
+  private laserBeams: ActiveLaserBeam[] = [];
   private impacts: ImpactEffect[] = [];
   private shellCasings: ShellCasing[] = [];
   private activeGrenades: ActiveGrenade[] = [];
@@ -293,6 +325,43 @@ export class CSGameEngine {
   private extractTickSoundAccum = 0;
   private extractionSummary: ExtractionSummary | null = null;
   private dropBagSeq = 1;
+  private activeNukeDrop: NukeDropInfo | null = null;
+  private nukeDropGroup: THREE.Group | null = null;
+  private nukeDropAltitude = 0;
+  private nearbyNukeDrop = false;
+  private offlineNextNukeAt = 0;
+  private globalBroadcast: { text: string; tone: 'nuke' | 'claimed' } | null = null;
+  private globalBroadcastTimer = 0;
+
+  // Custom keybindings & sniper skill mechanics
+  private keyBindings: KeyBindings = loadKeyBindings();
+  private keybindModalOpen = false;
+  private sniperInstability = 0;
+  private scopeSwayX = 0;
+  private scopeSwayY = 0;
+  private aimTurnRate = 0;
+  private scopeSwayPhase = 0;
+
+  // Mobile & touchscreen adaptation state
+  private isTouchDevice =
+    typeof window !== 'undefined' &&
+    (navigator.maxTouchPoints > 0 ||
+      'ontouchstart' in window ||
+      (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches));
+  private touchMode: TouchControlMode = (() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('windpost_touch_mode') : null;
+      if (saved === 'auto' || saved === 'on' || saved === 'off') return saved;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'auto';
+  })();
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchSprint = false;
+  private touchJumpQueued = false;
+  private touchCrouched = false;
 
   private raycaster = new THREE.Raycaster();
   private tracerGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 5);
@@ -426,8 +495,8 @@ export class CSGameEngine {
     previousSlot: 3 as WeaponSlot,
     primaryWeapon: null as WeaponKey | null,
     secondaryWeapon: 'usps' as WeaponKey,
-    activeGrenade: 'smoke' as GrenadeType,
-    grenades: { smoke: 0, flash: 0, molotov: 0 } as Record<GrenadeType, number>,
+    activeGrenade: 'frag' as GrenadeType,
+    grenades: { smoke: 0, flash: 0, molotov: 0, frag: 0 } as Record<GrenadeType, number>,
     grenadeCharging: 'none' as 'none' | 'high' | 'low',
     ammo: createInitialAmmo(),
     reserve: createInitialReserve(),
@@ -728,8 +797,11 @@ export class CSGameEngine {
     this.arenaDispose?.();
 
     const arena = buildArenaMap(this.scene, this.mats, mapId);
+    this.arenaRoot = arena.arenaRoot;
     this.wallMeshes = arena.wallMeshes;
     this.colliders = arena.colliders;
+    this.destructibleMap = arena.destructibleMap;
+    this.destroyedObstacleIds.clear();
     this.ramps = arena.ramps;
     this.jumpPads = arena.jumpPads;
     this.portals = arena.portals;
@@ -784,6 +856,12 @@ export class CSGameEngine {
     this.extractionZones = [];
     this.stormMesh = null;
     this.nearbyCrate = null;
+    this.nearbyNukeDrop = false;
+    this.activeNukeDrop = null;
+    if (this.nukeDropGroup) {
+      this.scene?.remove(this.nukeDropGroup);
+      this.nukeDropGroup = null;
+    }
     this.extractProgress = 0;
     this.extractZoneName = null;
   }
@@ -966,18 +1044,44 @@ export class CSGameEngine {
     ) {
       return;
     }
+
+    // Priority 1: Claim contested Nuclear Laser Cannon Airdrop!
+    if (this.nearbyNukeDrop && this.activeNukeDrop && !this.activeNukeDrop.claimedBy) {
+      const drop = this.activeNukeDrop;
+      if (this.connected) {
+        this.sendWs({ type: 'claimNuke', dropId: drop.dropId });
+      } else {
+        drop.claimedBy = this.player.id || 'local';
+        drop.claimedByName = this.player.name;
+        this.removeNukeDropVisual();
+        this.grantLocalLaserCannon();
+        this.triggerGlobalBroadcast(
+          `☢ 【${this.player.name}】已夺得核能激光炮！全场警戒！`,
+          'claimed'
+        );
+        this.offlineNextNukeAt = performance.now() + 80000;
+      }
+      this.emitHud(true);
+      return;
+    }
+
     const crate = this.nearbyCrate;
     if (!crate || crate.state.opened) return;
 
     this.markCrateOpenedVisual(crate.state.id);
-    if (!crate.state.isDropBag) {
-      this.sendWs({ type: 'lootCrate', crateId: crate.state.id });
-    }
 
     const rolled = rollLootReward(crate.state.tier);
     const notes: string[] = [];
+    let scoreBonus = 0;
+
     for (const item of rolled) {
-      if (item.kind === 'weapon' && item.weaponKey) {
+      if (item.kind === 'score') {
+        scoreBonus += item.value;
+        this.player.score += item.value;
+        this.backpackItems = [item, ...this.backpackItems].slice(0, 14);
+        this.backpackValue += item.value;
+        notes.push(`积分 +${item.value}`);
+      } else if (item.kind === 'weapon' && item.weaponKey) {
         const wKey = item.weaponKey;
         const spec = WEAPONS[wKey];
         this.loadout.ammo[wKey] = spec.magSize;
@@ -989,28 +1093,269 @@ export class CSGameEngine {
           this.loadout.secondaryWeapon = wKey;
         }
         notes.push(`装备 ${item.name}`);
-      } else if (item.kind === 'medkit') {
-        this.player.hp = Math.min(100, this.player.hp + 45);
-        notes.push('生命 +45');
       } else if (item.kind === 'armor') {
-        this.player.armor = Math.min(100, this.player.armor + (crate.state.tier === 3 ? 100 : 50));
-        if (crate.state.tier >= 2) this.player.hasHelmet = true;
-        notes.push('护甲补充');
+        const gain = item.armorAmount ?? (crate.state.tier === 3 ? 100 : 50);
+        this.player.armor = Math.min(100, this.player.armor + gain);
+        if (item.grantsHelmet || crate.state.tier >= 2) this.player.hasHelmet = true;
+        notes.push(`护甲 +${gain}${item.grantsHelmet ? ' +头盔' : ''}`);
       } else if (item.kind === 'grenade') {
-        const gTypes: GrenadeType[] = ['smoke', 'flash', 'molotov'];
-        const pick = gTypes[Math.floor(Math.random() * gTypes.length)];
-        this.loadout.grenades[pick] = Math.min(GRENADES[pick].maxCarry, this.loadout.grenades[pick] + 1);
+        const pool: GrenadeType[] = ['frag', 'smoke', 'flash', 'molotov'];
+        const pick = item.grenadeType ?? pool[Math.floor(Math.random() * pool.length)];
+        this.loadout.grenades[pick] = Math.min(
+          GRENADES[pick].maxCarry,
+          this.loadout.grenades[pick] + 1
+        );
         notes.push(`+1 ${GRENADES[pick].name}`);
-      } else {
-        this.backpackItems = [item, ...this.backpackItems].slice(0, 14);
-        this.backpackValue += item.value;
-        notes.push(`${item.name} (+${item.value})`);
       }
+    }
+
+    if (!crate.state.isDropBag) {
+      this.sendWs({ type: 'lootCrate', crateId: crate.state.id, scoreBonus });
     }
 
     audioEngine.playLootPickup(crate.state.tier);
     this.showBuyMessage(`搜获：${notes.join(' · ')}`);
     this.emitHud(true);
+  }
+
+  private triggerGlobalBroadcast(text: string, tone: 'nuke' | 'claimed', durationMs = 7600) {
+    this.globalBroadcast = { text, tone };
+    window.clearTimeout(this.globalBroadcastTimer);
+    this.globalBroadcastTimer = window.setTimeout(() => {
+      this.globalBroadcast = null;
+      this.emitHud(true);
+    }, durationMs);
+    this.emitHud(true);
+  }
+
+  private removeNukeDropVisual() {
+    if (this.nukeDropGroup) {
+      this.scene?.remove(this.nukeDropGroup);
+      this.nukeDropGroup = null;
+    }
+    this.nearbyNukeDrop = false;
+  }
+
+  private spawnNukeDropVisual(drop: NukeDropInfo, announce = true) {
+    this.removeNukeDropVisual();
+    this.activeNukeDrop = { ...drop };
+    if (!this.scene || !this.mats || drop.claimedBy) return;
+
+    const group = new THREE.Group();
+    this.nukeDropAltitude = announce ? 24 : 0;
+    group.position.set(drop.x, drop.y + this.nukeDropAltitude, drop.z);
+
+    // Armored nuclear warhead supply pod (composite 6-part beacon crate)
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.78, 0.88),
+      this.mats.gunDarkSteel
+    );
+    body.position.y = 0.42;
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(1.24, 0.14, 0.94),
+      this.mats.gunGold
+    );
+    cap.position.y = 0.86;
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.96, 12),
+      this.mats.laserCoreMat
+    );
+    core.rotation.z = Math.PI / 2;
+    core.position.y = 0.48;
+
+    // Towering crimson-gold sky beacon pillar visible across the whole map
+    const skyBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a6d,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const skyBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 1.35, 48, 14, 1, true),
+      skyBeamMat
+    );
+    skyBeam.position.y = 24;
+    skyBeam.name = 'nukeSkyBeam';
+
+    // Pulsing ground contest ring
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.45, 1.95, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    ring.name = 'nukeRing';
+
+    const beaconLight = new THREE.PointLight(0xff2a6d, 9, 20);
+    beaconLight.position.y = 2.0;
+
+    group.add(body, cap, core, skyBeam, ring, beaconLight);
+    this.scene.add(group);
+    this.nukeDropGroup = group;
+
+    if (announce) {
+      audioEngine.playNukeDropAlert();
+      this.triggerGlobalBroadcast(
+        `☢ 全图空投播报：核能激光炮已投送至【${drop.zoneName}】· 仅1发可摧毁沿途掩体，速往抢夺！`,
+        'nuke',
+        8500
+      );
+    }
+  }
+
+  private grantLocalLaserCannon() {
+    this.loadout.ammo.laser_cannon = WEAPONS.laser_cannon.magSize;
+    this.loadout.reserve.laser_cannon = 0;
+    this.loadout.primaryWeapon = 'laser_cannon';
+    this.switchSlot(1);
+    audioEngine.playLootPickup(3);
+    this.showBuyMessage('☢ 已装备【核能轨道激光炮】· 1发贯穿击杀并摧毁沿途障碍物！');
+  }
+
+  private destroyObstacles(ids: string[]) {
+    if (!ids.length) return;
+    const destroyedBoxes: AabbCollider[] = [];
+    const removedSet = new Set<string>();
+
+    for (const id of ids) {
+      if (this.destroyedObstacleIds.has(id)) continue;
+      const entry = this.destructibleMap.get(id);
+      if (!entry) continue;
+      this.destroyedObstacleIds.add(id);
+      removedSet.add(id);
+      destroyedBoxes.push(entry.box);
+
+      for (const obj of entry.objects) {
+        obj.visible = false;
+        obj.removeFromParent();
+      }
+
+      // Dramatic shatter debris burst at destroyed obstacle center
+      const cx = (entry.box.minX + entry.box.maxX) * 0.5;
+      const cy = Math.max(0.8, (entry.box.minY + entry.box.maxY) * 0.5);
+      const cz = (entry.box.minZ + entry.box.maxZ) * 0.5;
+      const center = new THREE.Vector3(cx, cy, cz);
+      this.spawnRadialBurst(center, 0xff4d79, 2, 14, 3.6, 8.5);
+      this.spawnRadialBurst(center, 0xffc857, 2, 10, 2.8, 7.2);
+    }
+
+    if (removedSet.size === 0) return;
+
+    this.wallMeshes = this.wallMeshes.filter((m) => {
+      const did = m.userData?.destructibleId as string | undefined;
+      return !did || !removedSet.has(did);
+    });
+    this.colliders = this.colliders.filter(
+      (c) => !c.destructibleId || !removedSet.has(c.destructibleId)
+    );
+    this.radarWalls = this.radarWalls.filter(
+      (r) => !r.destructibleId || !removedSet.has(r.destructibleId)
+    );
+
+    // Also hide any InstancedMesh decorative trims (from SkyportMaps / batchDetails) sitting on the destroyed obstacle
+    if (this.arenaRoot && destroyedBoxes.length > 0) {
+      const tmpMat = new THREE.Matrix4();
+      const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+      const pos = new THREE.Vector3();
+      const lim = field(this.mapId);
+      this.arenaRoot.traverse((o) => {
+        if (!(o instanceof THREE.InstancedMesh)) return;
+        let dirty = false;
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, tmpMat);
+          pos.setFromMatrixPosition(tmpMat);
+          if (Math.abs(pos.x) > lim.limitX + 2 || Math.abs(pos.z) > lim.limitZ + 2) continue;
+          for (const box of destroyedBoxes) {
+            if (
+              pos.x >= box.minX - 0.55 &&
+              pos.x <= box.maxX + 0.55 &&
+              pos.z >= box.minZ - 0.55 &&
+              pos.z <= box.maxZ + 0.55 &&
+              pos.y >= box.minY - 0.1 &&
+              pos.y <= box.maxY + 1.35
+            ) {
+              o.setMatrixAt(i, zeroMat);
+              dirty = true;
+              break;
+            }
+          }
+        }
+        if (dirty) o.instanceMatrix.needsUpdate = true;
+      });
+    }
+
+    // Refresh bot ground navigation planner so bots immediately route through blasted gaps!
+    this.planner08 = groundPlanner(this.mapId, this.colliders, this.ramps);
+    this.emitHud(true);
+  }
+
+  private spawnLaserBeamEffect(from: THREE.Vector3, to: THREE.Vector3) {
+    const dir = _tmpVecA.subVectors(to, from);
+    const len = Math.max(1, dir.length());
+    const mid = from.clone().add(to).multiplyScalar(0.5);
+    const quat = new THREE.Quaternion().setFromUnitVectors(_upAxis, dir.clone().normalize());
+
+    const group = new THREE.Group();
+    group.position.copy(mid);
+    group.quaternion.copy(quat);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a6d,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, len, 8), coreMat);
+    const aura = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, len, 10), auraMat);
+    group.add(core, aura);
+    this.scene.add(group);
+
+    this.laserBeams.push({ group, coreMat, auraMat, life: 1.15, maxLife: 1.15 });
+
+    // Supernova flash light at impact point + origin
+    const light = new THREE.PointLight(0xff2a6d, 22, 34);
+    light.position.copy(to);
+    this.scene.add(light);
+    this.flashBursts.push({ light, life: 0.36 });
+    this.spawnRadialBurst(to, 0xff2a6d, 2, 16, 4.2, 9.5);
+  }
+
+  public setKeyBindings(next: KeyBindings) {
+    this.keyBindings = { ...DEFAULT_KEYBINDINGS, ...next };
+    saveKeyBindings(this.keyBindings);
+    this.keys = {};
+    this.emitHud(true);
+  }
+
+  public resetKeyBindings() {
+    this.keyBindings = { ...DEFAULT_KEYBINDINGS };
+    saveKeyBindings(this.keyBindings);
+    this.keys = {};
+    this.emitHud(true);
+  }
+
+  public setKeybindModalOpen(open: boolean) {
+    this.keybindModalOpen = open;
+    if (open) {
+      this.keys = {};
+      this.mouseDown = false;
+      this.weaponCtrl.clearInputs(false);
+    }
   }
 
   public restartExtractionRaid() {
@@ -1068,14 +1413,24 @@ export class CSGameEngine {
       const swScale08 = preset === 'auto' ? Math.min(1,800/vw,480/vh) : 1;
       this.renderer.setSize(Math.round(vw*swScale08),Math.round(vh*swScale08),false);
     } else if (preset === 'auto') {
-      // Auto quality: native aspect capped at 1920x1080 with lightweight 1024^2 shadows for smooth 60fps
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // Auto quality: mobile caps at 1280x720 + 512px shadows for cool 60fps; desktop caps at 1920x1080 + 1024px
+      const maxDpr = this.isTouchDevice ? 1.25 : 1.5;
+      const maxW = this.isTouchDevice ? 1280 : 1920;
+      const maxH = this.isTouchDevice ? 720 : 1080;
+      const minW = this.isTouchDevice ? 480 : 640;
+      const minH = this.isTouchDevice ? 300 : 360;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const rawW = Math.round(vw * dpr);
       const rawH = Math.round(vh * dpr);
-      const scale = Math.min(1, 1920 / Math.max(1, rawW), 1080 / Math.max(1, rawH));
+      const scale = Math.min(1, maxW / Math.max(1, rawW), maxH / Math.max(1, rawH));
       this.renderer.setPixelRatio(1);
-      this.renderer.setSize(Math.max(640, Math.round(rawW * scale)), Math.max(360, Math.round(rawH * scale)), false);
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.renderer.setSize(
+        Math.max(minW, Math.round(rawW * scale)),
+        Math.max(minH, Math.round(rawH * scale)),
+        false
+      );
+      const shadowRes = this.isTouchDevice ? 512 : 1024;
+      this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     } else if (preset === '4k') {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(3840, 2160, false);
@@ -1112,6 +1467,127 @@ export class CSGameEngine {
 
   public setMuted(muted: boolean) {
     audioEngine.setMuted(muted);
+  }
+
+  private isTouchControlsActive(): boolean {
+    return this.touchMode === 'on' || (this.touchMode === 'auto' && this.isTouchDevice);
+  }
+
+  private clearTouchInputs() {
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.touchJumpQueued = false;
+    this.touchCrouched = false;
+  }
+
+  public setTouchMode(mode: TouchControlMode) {
+    this.touchMode = mode;
+    try {
+      localStorage.setItem('windpost_touch_mode', mode);
+    } catch {
+      // Ignore storage errors
+    }
+    if (!this.isTouchControlsActive()) {
+      this.clearTouchInputs();
+    } else if (this.playMode === 'playing') {
+      this.dragLookFallback = false;
+      if (document.pointerLockElement === this.renderer?.domElement) {
+        document.exitPointerLock?.();
+      }
+    }
+    this.emitHud(true);
+  }
+
+  public setTouchMove(x: number, y: number, sprint = false) {
+    this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
+    this.touchSprint = sprint;
+  }
+
+  public addTouchLook(dx: number, dy: number) {
+    if (!this.player.alive || this.playMode !== 'playing' || this.buyMenuOpen || this.keybindModalOpen) {
+      return;
+    }
+    const zoomScale =
+      this.loadout.scopeLevel === 2 ? 0.24 : this.loadout.scopeLevel === 1 ? 0.46 : 1;
+    const sens = this.sensitivity * zoomScale * 1.65;
+    this.player.yaw -= dx * sens;
+    this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - dy * sens, -1.48, 1.48);
+    this.aimTurnRate = Math.min(4.5, this.aimTurnRate + Math.hypot(dx, dy) * sens * 14);
+  }
+
+  public setTouchFire(down: boolean) {
+    if (down) {
+      audioEngine.unlock();
+      if (!this.player.alive || !this.isControlActive() || this.footwork.blocked) return;
+      this.footwork.cancelRun();
+      if (this.loadout.activeSlot === 4) {
+        if (this.loadout.grenades[this.loadout.activeGrenade] > 0) {
+          this.loadout.grenadeCharging = 'high';
+          this.emitHud(true);
+        }
+        return;
+      }
+      this.mouseDown = true;
+      this.weaponCtrl.pressTrigger();
+      this.weaponCtrl.flushImmediateClick(this.buildWeaponCallbacks());
+    } else {
+      if (this.loadout.grenadeCharging === 'high') {
+        this.releaseGrenadeThrow();
+      }
+      this.mouseDown = false;
+      this.weaponCtrl.releaseTrigger();
+    }
+  }
+
+  public setTouchSecondary(down: boolean) {
+    if (down) {
+      audioEngine.unlock();
+      if (!this.player.alive || !this.isControlActive() || this.footwork.blocked) return;
+      this.footwork.cancelRun();
+      if (this.loadout.activeSlot === 4) {
+        if (this.loadout.grenades[this.loadout.activeGrenade] > 0) {
+          this.loadout.grenadeCharging = 'low';
+          this.emitHud(true);
+        }
+        return;
+      }
+      if (this.loadout.activeSlot === 3) {
+        this.executeKnifeHeavyStab();
+        return;
+      }
+      const activeKey = this.getActiveWeaponKey();
+      if (activeKey && WEAPONS[activeKey].canScope) {
+        this.cycleScope();
+      }
+    } else {
+      if (this.loadout.grenadeCharging === 'low') {
+        this.releaseGrenadeThrow();
+      }
+    }
+  }
+
+  public triggerTouchJump() {
+    if (!this.player.alive || !this.isControlActive()) return;
+    this.touchJumpQueued = true;
+  }
+
+  public toggleTouchCrouch() {
+    if (!this.player.alive || !this.isControlActive()) return;
+    this.touchCrouched = !this.touchCrouched;
+    this.toggleCrouched = this.touchCrouched;
+    this.emitHud(true);
+  }
+
+  public triggerTouchRoll() {
+    if (!this.player.alive || !this.isControlActive()) return;
+    this.footwork.tap();
+  }
+
+  public triggerTouchReload() {
+    if (!this.player.alive || !this.isControlActive() || this.footwork.blocked) return;
+    this.startReload();
   }
 
   private async lockBrowserShortcuts() {
@@ -1201,6 +1677,7 @@ export class CSGameEngine {
       this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
       this.stormRadius = field(this.mapId).storm;
       this.inStorm = false;
+      this.offlineNextNukeAt = performance.now() + 18000 + Math.random() * 12000;
       this.rebuildExtractionObjects();
       if (!this.userAdjustedBots) {
         const curBots = this.getBotCount();
@@ -1230,17 +1707,27 @@ export class CSGameEngine {
 
     this.playMode = 'playing';
     this.toggleCrouched = false;
+    this.clearTouchInputs();
     this.weaponCtrl.clearInputs(false);
     this.syncHeldViewModel();
     this.renderer?.domElement.focus({ preventScroll: true });
 
-    await this.lockBrowserShortcuts();
-    await this.requestPointerLockSafe();
+    if (this.isTouchControlsActive()) {
+      this.dragLookFallback = false;
+    } else {
+      await this.lockBrowserShortcuts();
+      await this.requestPointerLockSafe();
+    }
     this.emitHud(true);
   }
 
   public async requestPointerLockSafe() {
     if (!this.renderer) return;
+    if (this.isTouchControlsActive()) {
+      this.dragLookFallback = false;
+      this.emitHud(true);
+      return;
+    }
     const canvas = this.renderer.domElement;
     try {
       const req = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
@@ -1258,6 +1745,7 @@ export class CSGameEngine {
     this.playMode = 'lobby';
     this.buyMenuOpen = false;
     this.toggleCrouched = false;
+    this.clearTouchInputs();
     this.mouseDown = false;
     this.dragLooking = false;
     this.weaponCtrl.clearInputs(true);
@@ -1285,6 +1773,7 @@ export class CSGameEngine {
     this.buyMenuOpen = true;
     this.mouseDown = false;
     this.dragLooking = false;
+    this.clearTouchInputs();
     this.weaponCtrl.clearInputs(false);
     this.loadout.grenadeCharging = 'none';
     this.hideTrajectory();
@@ -1301,7 +1790,7 @@ export class CSGameEngine {
     this.buyMenuOpen = false;
     this.emitHud(true);
     this.renderer?.domElement.focus({ preventScroll: true });
-    if (this.playMode === 'playing' && !this.dragLookFallback) {
+    if (this.playMode === 'playing' && !this.dragLookFallback && !this.isTouchControlsActive()) {
       void this.requestPointerLockSafe();
     }
   }
@@ -1360,7 +1849,7 @@ export class CSGameEngine {
       return;
     }
 
-    if (itemId === 'smoke' || itemId === 'flash' || itemId === 'molotov') {
+    if (itemId === 'smoke' || itemId === 'flash' || itemId === 'molotov' || itemId === 'frag') {
       const cap = GRENADES[itemId].maxCarry;
       if (this.loadout.grenades[itemId] >= cap) {
         audioEngine.playBuy(false);
@@ -1398,7 +1887,7 @@ export class CSGameEngine {
       this.player.hasHelmet = true;
       return;
     }
-    if (itemId === 'smoke' || itemId === 'flash' || itemId === 'molotov') {
+    if (itemId === 'smoke' || itemId === 'flash' || itemId === 'molotov' || itemId === 'frag') {
       this.loadout.grenades[itemId] = Math.min(
         GRENADES[itemId].maxCarry,
         this.loadout.grenades[itemId] + 1
@@ -1430,12 +1919,13 @@ export class CSGameEngine {
     return (
       this.loadout.grenades.smoke +
       this.loadout.grenades.flash +
-      this.loadout.grenades.molotov
+      this.loadout.grenades.molotov +
+      this.loadout.grenades.frag
     );
   }
 
   private pickOwnedGrenade(preferred?: GrenadeType): GrenadeType | null {
-    const order: GrenadeType[] = ['smoke', 'flash', 'molotov'];
+    const order: GrenadeType[] = ['frag', 'smoke', 'flash', 'molotov'];
     if (preferred && this.loadout.grenades[preferred] > 0) return preferred;
     for (const g of order) {
       if (this.loadout.grenades[g] > 0) return g;
@@ -1480,10 +1970,10 @@ export class CSGameEngine {
         }
         this.loadout.activeGrenade = specificGrenade;
       } else if (this.loadout.activeSlot === 4) {
-        const order: GrenadeType[] = ['smoke', 'flash', 'molotov'];
+        const order: GrenadeType[] = ['smoke', 'flash', 'molotov', 'frag'];
         const curIdx = order.indexOf(this.loadout.activeGrenade);
-        for (let i = 1; i <= 3; i++) {
-          const cand = order[(curIdx + i) % 3];
+        for (let i = 1; i <= 4; i++) {
+          const cand = order[(curIdx + i) % 4];
           if (this.loadout.grenades[cand] > 0) {
             this.loadout.activeGrenade = cand;
             break;
@@ -1492,7 +1982,7 @@ export class CSGameEngine {
       } else {
         const owned = this.pickOwnedGrenade(this.loadout.activeGrenade);
         if (!owned) {
-          this.showBuyMessage('未持有投掷物，按 B 购买烟雾/闪光/燃烧弹');
+          this.showBuyMessage('未持有投掷物，按 B 购买手雷/烟雾/闪光/燃烧弹');
           return;
         }
         this.loadout.activeGrenade = owned;
@@ -1551,6 +2041,10 @@ export class CSGameEngine {
   private setScopeLevel(level: 0 | 1 | 2, playSound: boolean) {
     if (this.loadout.scopeLevel === level) return;
     this.loadout.scopeLevel = level;
+    // Brief quick-scope stabilization settle penalty when zooming in
+    if (level > 0) {
+      this.sniperInstability = Math.max(this.sniperInstability, 0.44);
+    }
     if (playSound) audioEngine.playScopeZoom(level);
     this.syncHeldViewModel();
     this.emitHud(true);
@@ -1739,6 +2233,19 @@ export class CSGameEngine {
         if (this.gameMode === 'extraction') {
           const opened = Array.isArray(msg.openedCrates) ? (msg.openedCrates as string[]) : [];
           this.rebuildExtractionObjects(opened);
+          if (Array.isArray(msg.destroyedObstacles) && msg.destroyedObstacles.length > 0) {
+            this.destroyObstacles(msg.destroyedObstacles as string[]);
+          }
+          if (msg.activeNukeDrop && typeof msg.activeNukeDrop === 'object') {
+            const drop = msg.activeNukeDrop as NukeDropInfo;
+            if (!drop.claimedBy) {
+              this.spawnNukeDropVisual(drop, false);
+            } else {
+              this.activeNukeDrop = drop;
+            }
+          }
+        } else if (Array.isArray(msg.destroyedObstacles) && msg.destroyedObstacles.length > 0) {
+          this.destroyObstacles(msg.destroyedObstacles as string[]);
         }
         if (msg.spawn && typeof msg.spawn === 'object') {
           const sp = msg.spawn as { x: number; y: number; z: number; yaw?: number };
@@ -1815,7 +2322,44 @@ export class CSGameEngine {
       } else if (msg.type === 'raidReset') {
         if (this.gameMode === 'extraction') {
           this.raidTimeLeft = typeof msg.raidTimeLeft === 'number' ? msg.raidTimeLeft : EXTRACTION_CONFIG.RAID_DURATION_SEC;
+          if (this.destroyedObstacleIds.size > 0) {
+            this.buildCurrentMap(this.mapId);
+          }
+          this.activeNukeDrop = null;
+          this.removeNukeDropVisual();
           this.rebuildExtractionObjects([]);
+        }
+      } else if (msg.type === 'nukeDrop') {
+        if (msg.drop && typeof msg.drop === 'object') {
+          this.spawnNukeDropVisual(msg.drop as NukeDropInfo, true);
+        }
+      } else if (msg.type === 'nukeClaimed') {
+        const dropId = typeof msg.dropId === 'string' ? msg.dropId : '';
+        const claimerId = typeof msg.claimerId === 'string' ? msg.claimerId : '';
+        const claimerName = String(msg.claimerName || '战士');
+        if (this.activeNukeDrop && (!dropId || this.activeNukeDrop.dropId === dropId)) {
+          this.activeNukeDrop.claimedBy = claimerId || claimerName;
+          this.activeNukeDrop.claimedByName = claimerName;
+        }
+        this.removeNukeDropVisual();
+        this.nearbyNukeDrop = false;
+        if (claimerId === this.player.id) {
+          this.grantLocalLaserCannon();
+        }
+        this.triggerGlobalBroadcast(
+          `☢ 全场警戒：【${claimerName}】已夺得核能轨道激光炮！可一发贯穿并摧毁沿途障碍物！`,
+          'claimed',
+          6800
+        );
+      } else if (msg.type === 'laserBeam') {
+        if (Array.isArray(msg.from) && Array.isArray(msg.to)) {
+          const from = new THREE.Vector3(Number(msg.from[0]), Number(msg.from[1]), Number(msg.from[2]));
+          const to = new THREE.Vector3(Number(msg.to[0]), Number(msg.to[1]), Number(msg.to[2]));
+          audioEngine.playLaserCannon();
+          this.spawnLaserBeamEffect(from, to);
+          if (Array.isArray(msg.destroyedIds) && msg.destroyedIds.length > 0) {
+            this.destroyObstacles(msg.destroyedIds as string[]);
+          }
         }
       } else if (msg.type === 'extracted') {
         if (typeof msg.score === 'number') this.player.score = msg.score;
@@ -1854,6 +2398,15 @@ export class CSGameEngine {
           if (Array.isArray(msg.openedCrates)) {
             for (const cid of msg.openedCrates as string[]) {
               this.markCrateOpenedVisual(cid);
+            }
+          }
+          if (msg.activeNukeDrop && typeof msg.activeNukeDrop === 'object') {
+            const snapDrop = msg.activeNukeDrop as NukeDropInfo;
+            if (!snapDrop.claimedBy && (!this.activeNukeDrop || this.activeNukeDrop.dropId !== snapDrop.dropId)) {
+              this.spawnNukeDropVisual(snapDrop, false);
+            } else if (snapDrop.claimedBy && this.nukeDropGroup) {
+              this.activeNukeDrop = snapDrop;
+              this.removeNukeDropVisual();
             }
           }
         }
@@ -2006,7 +2559,10 @@ export class CSGameEngine {
       } else if (msg.type === 'grenade') {
         if (Array.isArray(msg.origin) && Array.isArray(msg.vel)) {
           const gType =
-            msg.grenadeType === 'smoke' || msg.grenadeType === 'flash' || msg.grenadeType === 'molotov'
+            msg.grenadeType === 'smoke' ||
+            msg.grenadeType === 'flash' ||
+            msg.grenadeType === 'molotov' ||
+            msg.grenadeType === 'frag'
               ? msg.grenadeType
               : 'smoke';
           const origin = new THREE.Vector3(
@@ -2114,7 +2670,7 @@ export class CSGameEngine {
     this.loadout.primaryWeapon = null;
     this.loadout.secondaryWeapon = 'usps';
     this.loadout.activeSlot = 2;
-    this.loadout.grenades = { smoke: 0, flash: 0, molotov: 0 };
+    this.loadout.grenades = { smoke: 0, flash: 0, molotov: 0, frag: 0 };
     this.loadout.reloading = false;
     window.clearTimeout(this.loadout.reloadTimer);
 
@@ -2263,7 +2819,7 @@ export class CSGameEngine {
       this.playMode === 'playing' &&
       !this.buyMenuOpen &&
       !this.extractionSummary &&
-      (this.pointerLocked || this.dragLookFallback)
+      (this.pointerLocked || this.dragLookFallback || this.isTouchControlsActive())
     );
   }
 
@@ -2351,6 +2907,7 @@ export class CSGameEngine {
       return;
     }
 
+    const kb = this.keyBindings;
     const active = this.isControlActive();
     if (active && this.dragLookFallback) {
       if (this.keys['KeyQ']) this.player.yaw += 2.1 * dt;
@@ -2362,13 +2919,14 @@ export class CSGameEngine {
       if (this.crouchBinding === 'c-toggle') {
         wantCrouch = this.toggleCrouched;
       } else if (this.crouchBinding === 'c-hold') {
-        wantCrouch = Boolean(this.keys['KeyC']);
+        wantCrouch = Boolean(this.keys[kb.crouch]);
       } else {
         wantCrouch =
           Boolean(this.keys['ControlLeft']) ||
           Boolean(this.keys['ControlRight']) ||
-          Boolean(this.keys['KeyC']);
+          Boolean(this.keys[kb.crouch]);
       }
+      if (this.touchCrouched) wantCrouch = true;
     }
 
     // Prevent standing up if under a vent tunnel roof (ceiling clearance < 1.75m)
@@ -2384,12 +2942,15 @@ export class CSGameEngine {
     _moveDir.set(0, 0, 0);
 
     if (active) {
-      if (this.keys['KeyW']) _moveDir.add(_forward);
-      if (this.keys['KeyS']) _moveDir.sub(_forward);
-      if (this.keys['KeyD']) _moveDir.add(_right);
-      if (this.keys['KeyA']) _moveDir.sub(_right);
+      if (this.keys[kb.moveForward]) _moveDir.add(_forward);
+      if (this.keys[kb.moveBack]) _moveDir.sub(_forward);
+      if (this.keys[kb.moveRight]) _moveDir.add(_right);
+      if (this.keys[kb.moveLeft]) _moveDir.sub(_right);
+      if (_moveDir.lengthSq() > 0) _moveDir.normalize();
+      if (Math.abs(this.touchMoveY) > 0.04) _moveDir.addScaledVector(_forward, this.touchMoveY);
+      if (Math.abs(this.touchMoveX) > 0.04) _moveDir.addScaledVector(_right, this.touchMoveX);
     }
-    if (_moveDir.lengthSq() > 0) _moveDir.normalize();
+    if (_moveDir.lengthSq() > 1) _moveDir.normalize();
 
     // Smart Auto-Crouch Entry Assist: walking smoothly into a vent tunnel automatically ducks instead of snagging!
     if (!wantCrouch && this.player.onGround && _moveDir.lengthSq() > 0.01) {
@@ -2410,9 +2971,9 @@ export class CSGameEngine {
     const activeWeaponKey = this.getActiveWeaponKey();
     const activeSpec = activeWeaponKey ? WEAPONS[activeWeaponKey] : null;
     const isKnife = activeWeaponKey === 'knife';
-    const isHeavy = activeWeaponKey === 'awp' || activeWeaponKey === 'negev';
+    const isHeavy = activeWeaponKey === 'awp' || activeWeaponKey === 'negev' || activeWeaponKey === 'laser_cannon';
     const isSmg = activeWeaponKey === 'mp9' || activeWeaponKey === 'p90';
-    const isWalking = active && Boolean(this.keys['ShiftLeft']);
+    const isWalking = active && Boolean(this.keys[kb.walk]);
 
     let moveSpeed = wantCrouch
       ? 4.3
@@ -2427,17 +2988,39 @@ export class CSGameEngine {
               : 8.4;
     if (this.loadout.scopeLevel > 0) moveSpeed = Math.min(moveSpeed, 3.8);
 
-
     const fw = this.footwork;
-    moveSpeed=fw.step(dt,this.player,_moveDir,this.keys,active,moveSpeed,
-       this.loadout.scopeLevel>0 || this.weaponCtrl.isReloading() || this.loadout.grenadeCharging!=='none' || this.loadout.inspectTimer>0,
-       wantCrouch,isWalking,this.mouseDown || this.weaponCtrl.isTriggerHeld(),this.reducedMotion08)
-    const horizDamp=fw.accel;
+    const prevSprintKey = this.keys[kb.sprint];
+    const prevJumpKey = this.keys[kb.jump];
+    if (this.touchSprint) this.keys[kb.sprint] = true;
+    if (this.touchJumpQueued) this.keys[kb.jump] = true;
+    moveSpeed = fw.step(
+      dt,
+      this.player,
+      _moveDir,
+      this.keys,
+      active,
+      moveSpeed,
+      this.loadout.scopeLevel > 0 ||
+        this.weaponCtrl.isReloading() ||
+        this.loadout.grenadeCharging !== 'none' ||
+        this.loadout.inspectTimer > 0,
+      wantCrouch,
+      isWalking,
+      this.mouseDown || this.weaponCtrl.isTriggerHeld(),
+      this.reducedMotion08,
+      kb.sprint,
+      kb.jump
+    );
+    this.keys[kb.sprint] = prevSprintKey;
+    this.keys[kb.jump] = prevJumpKey;
+    const horizDamp = fw.accel;
     this.player.vel.x = THREE.MathUtils.damp(this.player.vel.x, _moveDir.x * moveSpeed, horizDamp, dt);
     this.player.vel.z = THREE.MathUtils.damp(this.player.vel.z, _moveDir.z * moveSpeed, horizDamp, dt);
 
     // Only allow jumping if overhead headroom is clear (prevents vent ceiling wedging!)
-    if (active && !fw.blocked && this.keys['Space'] && this.player.onGround) {
+    const wantJump = Boolean(this.keys[kb.jump]) || this.touchJumpQueued;
+    this.touchJumpQueued = false;
+    if (active && !fw.blocked && wantJump && this.player.onGround) {
       const hasHeadroom = !this.checkAabb(
         this.player.pos.x,
         this.player.pos.y + 0.28,
@@ -2447,7 +3030,10 @@ export class CSGameEngine {
       if (hasHeadroom) {
         this.player.vel.y = 7.8;
         this.player.onGround = false;
-        if (!standingBlockedHere) this.toggleCrouched = false;
+        if (!standingBlockedHere) {
+          this.toggleCrouched = false;
+          this.touchCrouched = false;
+        }
       }
     }
 
@@ -2647,9 +3233,30 @@ export class CSGameEngine {
     this.loadout.sprayIndex = this.weaponCtrl.getSprayIndex();
     this.loadout.equipOffset = THREE.MathUtils.damp(this.loadout.equipOffset, 0, 12, dt);
 
-    // Weapon walk sway, strafe banking & footsteps
+    // Weapon walk sway, strafe banking, sniper stability & footsteps
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
     const isMoving = horizSpeed > 1.2 && this.player.onGround;
+
+    // Realistic sniper stability & breathing sway model (moving/jumping/rolling/fast-turning destabilizes aim)
+    this.aimTurnRate = THREE.MathUtils.damp(this.aimTurnRate, 0, 14, dt);
+    const speedNorm = Math.min(1, horizSpeed / 5.0) * (wantCrouch ? 0.58 : 1.0);
+    const airPenalty = !this.player.onGround ? 1.0 : 0;
+    const landPenalty = Math.min(0.65, this.landingDip * 8.5);
+    const fwNet = fw.net ?? 0;
+    const maneuverPenalty = fw.blocked ? 0.95 : fwNet > 200 && fwNet <= 300 ? 0.45 : 0;
+    const turnPenalty = Math.min(0.55, this.aimTurnRate * 0.22);
+    const targetInstab = THREE.MathUtils.clamp(
+      speedNorm + airPenalty + landPenalty + maneuverPenalty + turnPenalty,
+      0,
+      1.35
+    );
+    const settleRate = targetInstab > this.sniperInstability ? 18 : wantCrouch ? 8.2 : 4.8;
+    this.sniperInstability = THREE.MathUtils.damp(this.sniperInstability, targetInstab, settleRate, dt);
+    this.scopeSwayPhase += dt * (1.85 + this.sniperInstability * 3.1);
+    const swayRadAmp = (wantCrouch ? 0.00055 : 0.0014) + this.sniperInstability * 0.0065;
+    this.scopeSwayX = Math.sin(this.scopeSwayPhase) * swayRadAmp;
+    this.scopeSwayY = Math.sin(this.scopeSwayPhase * 1.62 + 0.7) * swayRadAmp * 0.82;
+
     if (isMoving && !isWalking && !wantCrouch) {
       this.footstepAccum += dt * horizSpeed;
       if (this.footstepAccum > 2.85) {
@@ -2675,7 +3282,7 @@ export class CSGameEngine {
 
     const strafeInput =
       active && this.loadout.scopeLevel === 0
-        ? (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0)
+        ? (this.keys[kb.moveRight] ? 1 : 0) - (this.keys[kb.moveLeft] ? 1 : 0)
         : 0;
     const targetRoll = -strafeInput * (isMoving ? 0.017 : 0.005);
     this.cameraRoll = THREE.MathUtils.damp(this.cameraRoll, targetRoll, 11, dt);
@@ -2686,13 +3293,19 @@ export class CSGameEngine {
       this.player.pos.z
     );
     const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
+    const sniperScopedSway = activeSpec?.kind === 'sniper' && this.loadout.scopeLevel > 0 ? 1 : 0;
     this.camera.rotation.y =
-      this.player.yaw + this.recoilYaw * 0.45 + this.visualPunchYaw * scopePunchScale + knifeCam.yaw;
+      this.player.yaw +
+      this.recoilYaw * 0.45 +
+      this.visualPunchYaw * scopePunchScale +
+      knifeCam.yaw +
+      this.scopeSwayX * sniperScopedSway;
     this.camera.rotation.x = THREE.MathUtils.clamp(
       this.player.pitch +
         this.recoilPitch * 0.48 +
         this.visualPunchPitch * scopePunchScale +
-        knifeCam.pitch,
+        knifeCam.pitch +
+        this.scopeSwayY * sniperScopedSway,
       -1.48,
       1.48
     );
@@ -2835,6 +3448,76 @@ export class CSGameEngine {
       }
     } else {
       this.stormTickAccum = 0;
+    }
+
+    // Offline random Nuclear Laser Cannon airdrop scheduler (online rooms receive server broadcast)
+    if (
+      !this.connected &&
+      this.offlineNextNukeAt > 0 &&
+      performance.now() >= this.offlineNextNukeAt &&
+      (!this.activeNukeDrop || this.activeNukeDrop.claimedBy) &&
+      this.raidTimeLeft > 20
+    ) {
+      const f = field(this.mapId);
+      const candidates: Array<{ x: number; y: number; z: number; zoneName: string }> = [
+        { x: f.sites[0][0], y: 0, z: f.sites[0][1], zoneName: 'A 点争夺广场' },
+        { x: f.sites[1][0], y: 0, z: f.sites[1][1], zoneName: 'B 点争夺广场' },
+        { x: 0, y: 0, z: 0, zoneName: '中路核心区' },
+      ];
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      const safe = this.findSafePosition(pick.x, pick.y, pick.z, 0.8);
+      this.spawnNukeDropVisual(
+        {
+          dropId: `nuke-local-${Date.now()}`,
+          x: safe.x,
+          y: safe.y,
+          z: safe.z,
+          zoneName: pick.zoneName,
+          claimedBy: null,
+          claimedByName: null,
+        },
+        true
+      );
+      this.offlineNextNukeAt = performance.now() + 95_000;
+    }
+
+    // Animate active Nuclear Laser Cannon airdrop pod & proximity pickup check
+    this.nearbyNukeDrop = false;
+    if (this.activeNukeDrop && !this.activeNukeDrop.claimedBy && this.nukeDropGroup) {
+      if (this.nukeDropAltitude > 0) {
+        const prevAlt = this.nukeDropAltitude;
+        this.nukeDropAltitude = Math.max(0, this.nukeDropAltitude - dt * 11.5);
+        this.nukeDropGroup.position.y = this.activeNukeDrop.y + this.nukeDropAltitude;
+        if (prevAlt > 0 && this.nukeDropAltitude === 0) {
+          this.spawnRadialBurst(
+            new THREE.Vector3(this.activeNukeDrop.x, this.activeNukeDrop.y + 0.3, this.activeNukeDrop.z),
+            0xff2a6d,
+            2,
+            14,
+            3.5,
+            6.8
+          );
+        }
+      }
+      const ring = this.nukeDropGroup.getObjectByName('nukeRing');
+      if (ring) {
+        ring.rotation.z += dt * 1.4;
+        const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.14;
+        ring.scale.set(pulse, pulse, 1);
+      }
+      const beam = this.nukeDropGroup.getObjectByName('nukeSkyBeam');
+      if (beam) beam.rotation.y += dt * 0.8;
+
+      if (this.nukeDropAltitude <= 0.35) {
+        const dNuke = Math.hypot(
+          this.player.pos.x - this.activeNukeDrop.x,
+          (this.player.pos.y - this.activeNukeDrop.y) * 0.9,
+          this.player.pos.z - this.activeNukeDrop.z
+        );
+        if (dNuke < 3.4) {
+          this.nearbyNukeDrop = true;
+        }
+      }
     }
 
     // Find nearest unopened loot crate within interact radius
@@ -3145,7 +3828,9 @@ export class CSGameEngine {
         ? this.mats?.smokeCanMat
         : type === 'flash'
           ? this.mats?.flashCanMat
-          : this.mats?.molotovGlassMat;
+          : type === 'frag'
+            ? this.mats?.fragCanMat
+            : this.mats?.molotovGlassMat;
     const mesh = new THREE.Mesh(this.grenadeGeo, mat || this.sparkMat);
     mesh.position.copy(origin);
     mesh.castShadow = !this.isSoftwareGl;
@@ -3285,6 +3970,102 @@ export class CSGameEngine {
         throwerName: g.throwerName,
         light,
       });
+    } else if (g.type === 'frag') {
+      audioEngine.playFragExplosion(Math.min(1, distVol * 1.45));
+      const blastOrigin = g.pos.clone().add(new THREE.Vector3(0, 0.35, 0));
+      this.spawnRadialBurst(blastOrigin, 0xff7b29, 3, 18, 4.4, 9.8);
+      this.spawnRadialBurst(blastOrigin, 0xffe066, 2, 12, 3.2, 7.6);
+      this.spawnRadialBurst(blastOrigin, 0x3b3532, 1, 10, 3.6, 5.2);
+
+      const blastLight = new THREE.PointLight(0xff6b24, 20, 26);
+      blastLight.position.copy(blastOrigin).add(new THREE.Vector3(0, 0.6, 0));
+      this.scene.add(blastLight);
+      this.flashBursts.push({ light: blastLight, life: 0.24 });
+
+      const blastRadius = 9.8;
+      // Check local player radial blast damage with wall LOS occlusion
+      if (this.playMode === 'playing' && this.player.alive && distToMe < blastRadius) {
+        const chestPos = _tmpVecA.set(this.player.pos.x, this.player.pos.y + 1.05, this.player.pos.z);
+        const toTarget = _tmpVecB.subVectors(chestPos, blastOrigin);
+        const d = toTarget.length();
+        let occluded = false;
+        if (d > 0.4) {
+          toTarget.normalize();
+          this.raycaster.set(blastOrigin, toTarget);
+          this.raycaster.far = d - 0.15;
+          occluded = this.raycaster.intersectObjects(this.wallMeshes, false).length > 0;
+        }
+        const falloff = Math.max(0, 1 - d / blastRadius);
+        const dmg = Math.round((18 + 90 * falloff * falloff) * (occluded ? 0.32 : 1));
+        if (dmg > 0) {
+          this.visualPunchPitch = Math.min(0.09, this.visualPunchPitch + 0.05 * falloff);
+          this.applyLocalDamage(dmg, g.throwerName, 'BOT', '破片手雷', false);
+        }
+      }
+
+      // Check AI bots and remote players
+      this.entities.forEach((ent) => {
+        if (!ent.alive) return;
+        if (this.isFriendlyEntity(ent) && g.isLocalThrower) return;
+        const chest = _tmpVecA.set(ent.pos.x, ent.pos.y + 1.0, ent.pos.z);
+        const toTarget = _tmpVecB.subVectors(chest, blastOrigin);
+        const d = toTarget.length();
+        if (d >= blastRadius) return;
+        let occluded = false;
+        if (d > 0.4) {
+          toTarget.normalize();
+          this.raycaster.set(blastOrigin, toTarget);
+          this.raycaster.far = d - 0.15;
+          occluded = this.raycaster.intersectObjects(this.wallMeshes, false).length > 0;
+        }
+        const falloff = Math.max(0, 1 - d / blastRadius);
+        const dmg = Math.round((18 + 92 * falloff * falloff) * (occluded ? 0.35 : 1));
+        if (dmg <= 0) return;
+
+        if (ent.isBot) {
+          ent.triggerHitFlash();
+          const wouldKill = ent.hp <= dmg;
+          this.worldPopups.push({
+            id: this.popupSeq++,
+            pos: new THREE.Vector3(ent.pos.x, ent.pos.y + 1.85, ent.pos.z),
+            amount: dmg,
+            isHead: false,
+            isKill: wouldKill,
+            life: 0.7,
+            maxLife: 0.7,
+          });
+          if (this.worldPopups.length > 10) this.worldPopups.shift();
+          this.applyDamageToBot(ent, dmg, false, '破片手雷', 'player');
+          if (g.isLocalThrower) {
+            audioEngine.playHit(false, 0, wouldKill);
+            this.hitmarker = wouldKill ? 'kill' : 'body';
+            window.clearTimeout(this.hitmarkerTimer);
+            this.hitmarkerTimer = window.setTimeout(() => {
+              this.hitmarker = 'none';
+              this.emitHud(true);
+            }, 160);
+          }
+        } else if (g.isLocalThrower) {
+          const perTargetShotId = `frag-${Date.now()}-${ent.id}`;
+          this.pendingShots.set(perTargetShotId, {
+            targetId: ent.id,
+            hitPos: chest.clone(),
+            isHead: false,
+            sentAt: performance.now(),
+          });
+          this.sendWs({
+            type: 'hit',
+            shotId: perTargetShotId,
+            targetId: ent.id,
+            targetLifeId: ent.lifeId,
+            bodyDmg: dmg,
+            headDmg: 0,
+            dmg,
+            isHead: false,
+            weaponKey: 'frag',
+          });
+        }
+      });
     }
   }
 
@@ -3318,6 +4099,22 @@ export class CSGameEngine {
     if (!weaponKey) return 0.004;
     const spec = WEAPONS[weaponKey];
     if (spec.kind === 'knife') return 0;
+    if (spec.kind === 'super') return 0.0002;
+
+    // Realistic high-skill sniper accuracy model:
+    // - Unscoped hipfire has severe cone bloom (no laser no-scopes)
+    // - Scoped shots require stopping / counter-strafing to settle instability
+    if (spec.kind === 'sniper') {
+      const instab = this.sniperInstability;
+      const air = !this.player.onGround ? 0.075 : 0;
+      if (this.loadout.scopeLevel === 0) {
+        return 0.095 + instab * 0.095 + air;
+      }
+      if (instab < 0.08 && this.player.onGround) {
+        return 0.00035;
+      }
+      return 0.0006 + Math.pow(Math.max(0, instab - 0.06), 1.25) * 0.072 + air;
+    }
 
     const isNegevLaser = weaponKey === 'negev' && sprayIdx >= 10;
     const baseLegacy =
@@ -3378,10 +4175,171 @@ export class CSGameEngine {
     };
   }
 
+  private executeLaserCannonShot(logicTimeMs: number) {
+    const spec = WEAPONS.laser_cannon;
+    if (this.loadout.ammo.laser_cannon <= 0) return;
+    this.loadout.ammo.laser_cannon = 0;
+    this.loadout.lastShotAt = logicTimeMs;
+    this.loadout.inspectTimer = 0;
+
+    audioEngine.playLaserCannon();
+    if (this.weaponRig) {
+      this.weaponRig.pivot.position.z = 0.22;
+      this.weaponRig.pivot.rotation.x = 0.28;
+      this.weaponRig.triggerMuzzleFlash(false);
+    }
+    this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilPitch);
+    this.visualPunchPitch = Math.min(0.11, this.visualPunchPitch + 0.085);
+    this.fovImpulse = 8.5;
+
+    _eyeOrigin.set(
+      this.player.pos.x,
+      this.player.pos.y + this.player.eyeHeight,
+      this.player.pos.z
+    );
+    _aimEuler.set(this.player.pitch, this.player.yaw, 0, 'YXZ');
+    _aimDir.set(0, 0, -1).applyEuler(_aimEuler).normalize();
+
+    this.camera.position.copy(_eyeOrigin);
+    this.camera.rotation.y = this.player.yaw;
+    this.camera.rotation.x = this.player.pitch;
+    this.camera.updateMatrixWorld();
+    this.scene.updateMatrixWorld();
+    const visualMuzzle = this.getVisualMuzzleWorldPos(new THREE.Vector3());
+
+    // Piercing ray: collect EVERY destructible interior obstacle along the beam path; stop only at outer perimeter walls
+    this.raycaster.set(_eyeOrigin, _aimDir);
+    this.raycaster.far = spec.range;
+    const wallHits = this.raycaster.intersectObjects(this.wallMeshes, false);
+
+    const destroyedIdSet = new Set<string>();
+    let beamLength = Math.min(spec.range, 165);
+    for (let i = 0; i < wallHits.length; i++) {
+      const h = wallHits[i];
+      const did = h.object.userData?.destructibleId as string | undefined;
+      if (did) {
+        destroyedIdSet.add(did);
+      } else {
+        // Indestructible perimeter wall or terrain stops the beam
+        beamLength = Math.min(beamLength, h.distance);
+        break;
+      }
+    }
+
+    const beamEnd = _eyeOrigin.clone().addScaledVector(_aimDir, beamLength);
+    const destroyedIds = Array.from(destroyedIdSet);
+    if (destroyedIds.length > 0) {
+      this.destroyObstacles(destroyedIds);
+    }
+
+    // Piercing high-energy corridor (radius 1.65m) vaporizes all enemies along the laser line
+    const segVec = beamEnd.clone().sub(_eyeOrigin);
+    const segLenSq = Math.max(0.01, segVec.lengthSq());
+    const shotId = `${this.player.id || 'local'}-laser-${this.shotSeq++}`;
+    let anyKill = false;
+    let anyHit = false;
+
+    this.entities.forEach((ent) => {
+      if (!ent.alive || this.isFriendlyEntity(ent)) return;
+      const chest = new THREE.Vector3(ent.pos.x, ent.pos.y + 1.05, ent.pos.z);
+      const t = THREE.MathUtils.clamp(chest.clone().sub(_eyeOrigin).dot(segVec) / segLenSq, 0, 1);
+      const closest = _eyeOrigin.clone().addScaledVector(segVec, t);
+      const distToBeam = closest.distanceTo(chest);
+      if (distToBeam > 1.65) return;
+
+      const head = new THREE.Vector3(ent.pos.x, ent.pos.y + (ent.crouching ? 1.15 : 1.62), ent.pos.z);
+      const isHead = closest.distanceTo(head) < 0.58;
+      const dmg = isHead ? spec.headshotDamage : spec.damage;
+      anyHit = true;
+      ent.triggerHitFlash();
+
+      if (ent.isBot) {
+        anyKill = true;
+        this.worldPopups.push({
+          id: this.popupSeq++,
+          pos: new THREE.Vector3(ent.pos.x, ent.pos.y + 2.1, ent.pos.z),
+          amount: dmg,
+          isHead,
+          isKill: true,
+          life: 0.85,
+          maxLife: 0.85,
+        });
+        if (this.worldPopups.length > 10) this.worldPopups.shift();
+        this.applyDamageToBot(ent, dmg, isHead, spec.shortName, 'player');
+      } else {
+        const perTargetShotId = `${shotId}:${ent.id}`;
+        this.pendingShots.set(perTargetShotId, {
+          targetId: ent.id,
+          hitPos: chest.clone(),
+          isHead,
+          sentAt: performance.now(),
+        });
+        this.sendWs({
+          type: 'hit',
+          shotId: perTargetShotId,
+          targetId: ent.id,
+          targetLifeId: ent.lifeId,
+          bodyDmg: isHead ? 0 : dmg,
+          headDmg: isHead ? dmg : 0,
+          dmg,
+          isHead,
+          weaponKey: 'laser_cannon',
+        });
+      }
+    });
+
+    if (anyHit) {
+      audioEngine.playHit(true, 0, anyKill);
+      this.hitmarker = anyKill ? 'kill' : 'head';
+      window.clearTimeout(this.hitmarkerTimer);
+      this.hitmarkerTimer = window.setTimeout(() => {
+        this.hitmarker = 'none';
+        this.emitHud(true);
+      }, 220);
+    }
+
+    this.spawnLaserBeamEffect(visualMuzzle, beamEnd);
+    this.sendWs({
+      type: 'laserBeam',
+      from: visualMuzzle.toArray(),
+      to: beamEnd.toArray(),
+      destroyedIds,
+    });
+
+    if (destroyedIds.length > 0) {
+      this.triggerGlobalBroadcast(
+        `☢ 核能激光炮已轰击！沿途 ${destroyedIds.length} 处掩体已被彻底摧毁！`,
+        'nuke',
+        5000
+      );
+    } else {
+      this.showBuyMessage('☢ 核能激光炮单发已耗尽，自动切回副武器');
+    }
+
+    // Single-shot superweapon: discard empty launcher after firing recoil settles
+    window.setTimeout(() => {
+      if (this.disposed) return;
+      if (this.loadout.primaryWeapon === 'laser_cannon' && this.loadout.ammo.laser_cannon <= 0) {
+        this.loadout.primaryWeapon = null;
+        if (this.loadout.activeSlot === 1) {
+          this.switchSlot(2);
+        } else {
+          this.emitHud(true);
+        }
+      }
+    }, 550);
+
+    this.emitHud(true);
+  }
+
   private executeShot(weaponKey: WeaponKey, shotIdx: number, logicTimeMs: number) {
     const spec = WEAPONS[weaponKey];
     if (spec.kind === 'knife') {
       this.executeKnifeLightSlash(logicTimeMs);
+      return;
+    }
+    if (weaponKey === 'laser_cannon') {
+      this.executeLaserCannonShot(logicTimeMs);
       return;
     }
 
@@ -3422,10 +4380,11 @@ export class CSGameEngine {
       [patternPitchRad, patternYawRad] = ndcOffsetToRadians(upNdc, sideNdc);
     }
 
-    // Use ALREADY-ACCUMULATED recoil for this shot (first shot fires cleanly at clicked aim!)
-    const baseYaw = this.player.yaw + this.recoilYaw * 0.45 + patternYawRad;
+    // Use ALREADY-ACCUMULATED recoil (plus sniper optical sway when scoped) for this shot
+    const sniperSwayScale = spec.kind === 'sniper' && this.loadout.scopeLevel > 0 ? 1 : 0;
+    const baseYaw = this.player.yaw + this.recoilYaw * 0.45 + patternYawRad + this.scopeSwayX * sniperSwayScale;
     const basePitch = THREE.MathUtils.clamp(
-      this.player.pitch + this.recoilPitch * 0.48 + patternPitchRad,
+      this.player.pitch + this.recoilPitch * 0.48 + patternPitchRad + this.scopeSwayY * sniperSwayScale,
       -1.48,
       1.48
     );
@@ -4626,6 +5585,15 @@ export class CSGameEngine {
     this.fireZones = [];
     this.flashBursts.forEach((fb) => this.scene?.remove(fb.light));
     this.flashBursts = [];
+    this.laserBeams.forEach((lb) => {
+      this.scene?.remove(lb.group);
+      lb.group.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+      lb.coreMat.dispose();
+      lb.auraMat.dispose();
+    });
+    this.laserBeams = [];
   }
 
   private updateEffects(dt: number) {
@@ -4832,6 +5800,24 @@ export class CSGameEngine {
       }
     }
 
+    for (let i = this.laserBeams.length - 1; i >= 0; i--) {
+      const lb = this.laserBeams[i];
+      lb.life -= dt;
+      const frac = Math.max(0, lb.life / lb.maxLife);
+      lb.coreMat.opacity = frac * frac;
+      lb.auraMat.opacity = frac * 0.58;
+      lb.group.scale.set(0.35 + frac * 1.1, 1, 0.35 + frac * 1.1);
+      if (lb.life <= 0) {
+        this.scene.remove(lb.group);
+        lb.group.traverse((o) => {
+          if (o instanceof THREE.Mesh) o.geometry.dispose();
+        });
+        lb.coreMat.dispose();
+        lb.auraMat.dispose();
+        this.laserBeams.splice(i, 1);
+      }
+    }
+
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 4.5);
     if (this.flashBlind > 0) this.flashBlind = Math.max(0, this.flashBlind - dt * 0.34);
     if (this.portalFlash > 0) this.portalFlash = Math.max(0, this.portalFlash - dt * 2.8);
@@ -4893,6 +5879,14 @@ export class CSGameEngine {
           });
         }
       });
+      if (this.activeNukeDrop && !this.activeNukeDrop.claimedBy) {
+        blips.push({
+          id: this.activeNukeDrop.dropId,
+          x: this.activeNukeDrop.x,
+          z: this.activeNukeDrop.z,
+          kind: 'nuke',
+        });
+      }
     }
     this.portals.forEach((p) => {
       blips.push({ id: p.id, x: p.x, z: p.z, kind: 'portal' });
@@ -4963,7 +5957,9 @@ export class CSGameEngine {
 
     const resLabel =
       this.quality === 'auto'
-        ? '自动流畅 (≤1080p)'
+        ? this.isTouchDevice
+          ? '自动流畅 (≤720p 移动)'
+          : '自动流畅 (≤1080p)'
         : this.quality === '4k'
           ? '4K UHD (3840×2160)'
           : this.quality === '1080p'
@@ -5040,11 +6036,24 @@ export class CSGameEngine {
       backpackItems: this.backpackItems,
       backpackValue: this.backpackValue,
       stashTotal: this.stashTotal,
-      nearbyLootLabel: this.nearbyCrate?.state.label ?? null,
-      nearbyLootTier: this.nearbyCrate?.state.tier ?? null,
+      nearbyLootLabel: this.nearbyNukeDrop
+        ? '☢ 核能激光炮空投箱 (1发穿障)'
+        : (this.nearbyCrate?.state.label ?? null),
+      nearbyLootTier: this.nearbyNukeDrop ? 3 : (this.nearbyCrate?.state.tier ?? null),
       extractProgress: this.extractProgress,
       extractZoneName: this.extractZoneName,
       extractionSummary: this.extractionSummary,
+      keyBindings: { ...this.keyBindings },
+      sniperInstability: this.sniperInstability,
+      scopeSwayX: this.scopeSwayX,
+      scopeSwayY: this.scopeSwayY,
+      globalBroadcast: this.globalBroadcast,
+      nukeDropStatus: this.activeNukeDrop
+        ? { zoneName: this.activeNukeDrop.zoneName, claimedBy: this.activeNukeDrop.claimedBy }
+        : null,
+      isTouchDevice: this.isTouchDevice,
+      touchMode: this.touchMode,
+      touchControlsActive: this.isTouchControlsActive(),
     });
   }
 
@@ -5147,6 +6156,7 @@ export class CSGameEngine {
     } else if (
       this.playMode === 'playing' &&
       !this.dragLookFallback &&
+      !this.isTouchControlsActive() &&
       !this.buyMenuOpen &&
       !this.extractionSummary
     ) {
@@ -5164,16 +6174,19 @@ export class CSGameEngine {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
-    if (!this.player.alive || this.playMode !== 'playing' || this.buyMenuOpen) return;
+    if (!this.player.alive || this.playMode !== 'playing' || this.buyMenuOpen || this.keybindModalOpen) return;
+    if (this.isTouchControlsActive()) return;
     if (!this.pointerLocked && !(this.dragLookFallback && this.dragLooking)) return;
     const zoomScale =
       this.loadout.scopeLevel === 2 ? 0.22 : this.loadout.scopeLevel === 1 ? 0.42 : 1;
     const sens = this.sensitivity * zoomScale;
     this.player.yaw -= e.movementX * sens;
     this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - e.movementY * sens, -1.48, 1.48);
+    this.aimTurnRate = Math.min(4.5, this.aimTurnRate + Math.hypot(e.movementX, e.movementY) * sens * 14);
   };
 
   private handleMouseDown = (e: MouseEvent) => {
+    if (this.isTouchControlsActive()) return;
     if (this.footwork.blocked) return;
     this.footwork.cancelRun();
     if (this.playMode !== 'playing' || this.buyMenuOpen) return;
@@ -5228,6 +6241,7 @@ export class CSGameEngine {
   };
 
   private handleMouseUp = (e: MouseEvent) => {
+    if (this.isTouchControlsActive()) return;
     if (this.loadout.grenadeCharging !== 'none' && (e.button === 0 || e.button === 2)) {
       this.releaseGrenadeThrow();
     }
@@ -5280,6 +6294,7 @@ export class CSGameEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.keybindModalOpen) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
@@ -5300,6 +6315,8 @@ export class CSGameEngine {
     this.keys[e.code] = true;
     if (this.playMode !== 'playing') return;
 
+    const kb = this.keyBindings;
+
     if (
       this.isFirefox &&
       this.crouchBinding !== 'ctrl-hold' &&
@@ -5314,7 +6331,7 @@ export class CSGameEngine {
       }
     }
 
-    if (e.code === 'KeyB' && !e.repeat) {
+    if (e.code === kb.buyMenu && !e.repeat) {
       e.preventDefault();
       this.toggleBuyMenu();
       return;
@@ -5337,26 +6354,27 @@ export class CSGameEngine {
       return;
     }
 
-    if (e.code === 'KeyC' && !e.repeat && this.crouchBinding === 'c-toggle') {
+    if (e.code === kb.crouch && !e.repeat && this.crouchBinding === 'c-toggle') {
       this.toggleCrouched = !this.toggleCrouched;
       this.emitHud(true);
     }
-    if (e.code === 'KeyE' && !e.repeat && this.gameMode === 'extraction') {
+    if (e.code === kb.interact && !e.repeat && this.gameMode === 'extraction') {
       this.interactLoot();
     }
-    if (e.code === 'KeyZ' && !e.repeat && this.isControlActive()) this.footwork.tap();
-    if(this.footwork.blocked) return;
-    if (e.code === 'KeyR') this.startReload();
-    if (e.code === 'KeyF' && !e.repeat) this.inspectWeapon();
-    if (e.code === 'KeyQ' && !e.repeat && !this.dragLookFallback) this.quickSwitch();
-    if (e.code === 'KeyV' && !e.repeat) this.cycleScope();
-    if (e.code === 'Digit1') this.switchSlot(1);
-    if (e.code === 'Digit2') this.switchSlot(2);
-    if (e.code === 'Digit3') this.switchSlot(3);
-    if (e.code === 'Digit4') this.switchSlot(4);
-    if (e.code === 'Digit5') this.switchSlot(4, 'smoke');
-    if (e.code === 'Digit6') this.switchSlot(4, 'flash');
-    if (e.code === 'Digit7') this.switchSlot(4, 'molotov');
+    if (e.code === kb.roll && !e.repeat && this.isControlActive()) this.footwork.tap();
+    if (this.footwork.blocked) return;
+    if (e.code === kb.reload) this.startReload();
+    if (e.code === kb.inspect && !e.repeat) this.inspectWeapon();
+    if (e.code === kb.quickSwitch && !e.repeat && !this.dragLookFallback) this.quickSwitch();
+    if (e.code === kb.scopeToggle && !e.repeat) this.cycleScope();
+    if (e.code === kb.slotPrimary) this.switchSlot(1);
+    if (e.code === kb.slotSecondary) this.switchSlot(2);
+    if (e.code === kb.slotKnife) this.switchSlot(3);
+    if (e.code === kb.slotGrenade) this.switchSlot(4);
+    if (e.code === kb.grenadeSmoke) this.switchSlot(4, 'smoke');
+    if (e.code === kb.grenadeFlash) this.switchSlot(4, 'flash');
+    if (e.code === kb.grenadeMolotov) this.switchSlot(4, 'molotov');
+    if (e.code === kb.grenadeFrag) this.switchSlot(4, 'frag');
     if (e.code === 'Escape' && this.dragLookFallback) {
       this.returnToLobby();
     }
@@ -5375,6 +6393,7 @@ export class CSGameEngine {
 
   private handleWindowBlur = () => {
     this.keys = {};
+    this.clearTouchInputs();
     this.mouseDown = false;
     this.dragLooking = false;
     this.weaponCtrl.clearInputs(false);
@@ -5435,9 +6454,11 @@ export class CSGameEngine {
     window.clearTimeout(this.hitmarkerTimer);
     window.clearTimeout(this.buyMessageTimer);
     window.clearTimeout(this.streakBannerTimer);
+    window.clearTimeout(this.globalBroadcastTimer);
     window.clearTimeout(this.reconnectTimer);
     window.clearInterval(this.pingInterval);
     window.clearInterval(this.syncInterval);
+    this.removeNukeDropVisual();
 
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     window.removeEventListener('mousemove', this.handleMouseMove);

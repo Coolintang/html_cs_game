@@ -1,8 +1,11 @@
 // SKYPORT08
 import {field} from './SkyportMaps.mjs';
+import type { KeyBindings } from './keybindings';
 export type QualityPreset = 'auto' | '4k' | '1080p' | 'native';
 
 export type CrouchBinding = 'c-toggle' | 'c-hold' | 'ctrl-hold';
+
+export type TouchControlMode = 'auto' | 'on' | 'off';
 
 export type MapId = 'dust2' | 'warehouse' | 'mirage';
 
@@ -19,8 +22,11 @@ export interface LootItem {
   name: string;
   value: number;
   tier: LootTier;
-  kind: 'relic' | 'weapon' | 'medkit' | 'armor' | 'grenade';
+  kind: 'score' | 'weapon' | 'armor' | 'grenade' | 'superweapon';
   weaponKey?: WeaponKey;
+  grenadeType?: GrenadeType;
+  armorAmount?: number;
+  grantsHelmet?: boolean;
 }
 
 export interface LootCrateState {
@@ -96,13 +102,14 @@ export type WeaponKey =
   | 'ak47'
   | 'negev'
   | 'awp'
+  | 'laser_cannon'
   | 'knife';
 
 export type WeaponSlot = 1 | 2 | 3 | 4;
 
-export type WeaponKind = 'rifle' | 'smg' | 'shotgun' | 'lmg' | 'pistol' | 'sniper' | 'knife';
+export type WeaponKind = 'rifle' | 'smg' | 'shotgun' | 'lmg' | 'pistol' | 'sniper' | 'super' | 'knife';
 
-export type GrenadeType = 'smoke' | 'flash' | 'molotov';
+export type GrenadeType = 'smoke' | 'flash' | 'molotov' | 'frag';
 
 export interface WeaponSpec {
   key: WeaponKey;
@@ -425,7 +432,7 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     slot: 1,
     name: 'AWP',
     shortName: 'AWP 狙击',
-    subtitle: '开镜激光弹道 · 重后坐瞬杀',
+    subtitle: '无盲射准星 · 急停开镜稳射',
     kind: 'sniper',
     cost: 1000,
     damage: 115,
@@ -433,17 +440,42 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     fireRateMs: 1350,
     magSize: 5,
     maxReserve: 25,
-    baseSpread: 0.048,
+    baseSpread: 0.088,
     scopedSpread: 0.0004,
     recoilPitch: 0.095,
     recoilYaw: 0.016,
     recoilResetRate: 5.5,
-    moveInaccuracyScale: 1.65,
+    moveInaccuracyScale: 2.35,
     tracerColor: 0xfff8dc,
     auto: false,
     canScope: true,
     range: 240,
     reloadMs: 1950,
+  },
+  laser_cannon: {
+    key: 'laser_cannon',
+    slot: 1,
+    name: '核能轨道激光炮',
+    shortName: '核能激光炮',
+    subtitle: '空投核武 · 仅1发贯穿摧毁沿途掩体',
+    kind: 'super',
+    cost: 0,
+    damage: 360,
+    headshotDamage: 500,
+    fireRateMs: 1500,
+    magSize: 1,
+    maxReserve: 0,
+    baseSpread: 0.0004,
+    scopedSpread: 0.0004,
+    recoilPitch: 0.145,
+    recoilYaw: 0.014,
+    recoilResetRate: 4.5,
+    moveInaccuracyScale: 0.18,
+    tracerColor: 0xff2a6d,
+    auto: false,
+    canScope: false,
+    range: 260,
+    reloadMs: 0,
   },
   knife: {
     key: 'knife',
@@ -515,6 +547,15 @@ export const GRENADES: Record<GrenadeType, GrenadeSpec> = {
     maxCarry: 2,
     fuseSec: 2.2,
   },
+  frag: {
+    type: 'frag',
+    name: '破片手雷',
+    shortName: '破片手雷',
+    subtitle: '高爆范围破片杀伤（1.75秒引信）',
+    cost: 200,
+    maxCarry: 2,
+    fuseSec: 1.75,
+  },
 };
 
 export type BuyItemId =
@@ -530,7 +571,8 @@ export type BuyItemId =
   | 'armor'
   | 'smoke'
   | 'flash'
-  | 'molotov';
+  | 'molotov'
+  | 'frag';
 
 export interface BuyCatalogItem {
   id: BuyItemId;
@@ -550,11 +592,12 @@ export const BUY_CATALOG: BuyCatalogItem[] = [
   { id: 'm4a1s', category: 'rifles', name: 'M4A1-S 消音步枪', subtitle: '极低后坐力 · 精准消音连射', cost: 600, hotkey: '6' },
   { id: 'ak47', category: 'rifles', name: 'AK-47 突击步枪', subtitle: '经典高伤害 · 一枪爆头', cost: 700, hotkey: '7' },
   { id: 'negev', category: 'rifles', name: 'Negev 轻机枪', subtitle: '100发重火力弹链持续扫射', cost: 850, hotkey: '8' },
-  { id: 'awp', category: 'rifles', name: 'AWP 狙击步枪', subtitle: '右键双倍开镜 · 命中即秒杀', cost: 1000, hotkey: '9' },
+  { id: 'awp', category: 'rifles', name: 'AWP 狙击步枪', subtitle: '无盲射准星 · 急停开镜瞬杀', cost: 1000, hotkey: '9' },
   { id: 'armor', category: 'gear', name: '全套防弹衣 + 头盔', subtitle: '补满 100 护甲并装备头盔减伤', cost: 250, hotkey: '0' },
   { id: 'smoke', category: 'grenades', name: '烟雾弹 Smoke', subtitle: '浓烟封锁视野与 AI 索敌', cost: 150 },
   { id: 'flash', category: 'grenades', name: '闪光弹 Flashbang', subtitle: '爆闪致盲视野内敌人与 AI', cost: 150 },
   { id: 'molotov', category: 'grenades', name: '燃烧弹 Molotov', subtitle: '落地爆燃形成持续伤害火海', cost: 200 },
+  { id: 'frag', category: 'grenades', name: '破片手雷 Frag', subtitle: '高爆范围破片杀伤，清点破防', cost: 200 },
 ];
 
 export const ECONOMY = {
@@ -609,7 +652,7 @@ export interface RadarBlip {
   id: string;
   x: number;
   z: number;
-  kind: 'enemy' | 'ally' | 'smoke' | 'fire' | 'portal' | 'jumppad' | 'loot' | 'extract';
+  kind: 'enemy' | 'ally' | 'smoke' | 'fire' | 'portal' | 'jumppad' | 'loot' | 'extract' | 'nuke';
   tier?: LootTier;
 }
 
@@ -619,6 +662,7 @@ export interface RadarBox {
   minZ: number;
   maxZ: number;
   isTall?: boolean;
+  destructibleId?: string;
 }
 
 export interface DamagePopup {
@@ -692,6 +736,12 @@ export interface HudSnapshot {
   isFirefox: boolean;
   crouchBinding: CrouchBinding;
   crouching: boolean;
+  keyBindings: KeyBindings;
+  sniperInstability: number;
+  scopeSwayX: number;
+  scopeSwayY: number;
+  globalBroadcast: { text: string; tone: 'nuke' | 'claimed' } | null;
+  nukeDropStatus: { zoneName: string; claimedBy: string | null } | null;
   // Extraction ("搜/打/撤") state
   raidTimeLeft: number;
   stormRadius: number;
@@ -704,4 +754,7 @@ export interface HudSnapshot {
   extractProgress: number; // 0..1
   extractZoneName: string | null;
   extractionSummary: ExtractionSummary | null;
+  isTouchDevice: boolean;
+  touchMode: TouchControlMode;
+  touchControlsActive: boolean;
 }

@@ -21,10 +21,14 @@ import {
   type HudSnapshot,
   type WeaponSlot,
 } from '../game/types';
+import { formatKeyCode } from '../game/keybindings';
 
 interface GameHudProps {
   hud: HudSnapshot;
   showScoreboard: boolean;
+  fullMapOpen: boolean;
+  onToggleFullMap: (next?: boolean) => void;
+  onCloseScoreboard: () => void;
   onSelectSlot: (slot: WeaponSlot, grenade?: GrenadeType) => void;
   onToggleBuyMenu: () => void;
   onCycleScope: () => void;
@@ -32,9 +36,18 @@ interface GameHudProps {
   onRestartExtraction: () => void;
   onRequestPointerLock: () => void;
   onReturnToLobby: () => void;
+  onOpenKeybinds: () => void;
 }
 
-function TacticalRadar({ hud }: { hud: HudSnapshot }) {
+function TacticalRadar({
+  hud,
+  externalOpen,
+  onToggleExternal,
+}: {
+  hud: HudSnapshot;
+  externalOpen: boolean;
+  onToggleExternal: (next?: boolean) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const displaySize = 156;
   const dpr = 2;
@@ -295,6 +308,20 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('EX', cl.x, cl.y + 1);
+      } else if (b.kind === 'nuke') {
+        const cl = clampInCircle(pt.x, pt.y, 24);
+        ctx.fillStyle = 'rgba(255, 42, 109, 0.42)';
+        ctx.strokeStyle = '#ffcf6b';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, 13.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff7dd';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('☢', cl.x, cl.y + 1);
       } else {
         const cl = clampInCircle(pt.x, pt.y, 16);
         ctx.fillStyle = b.kind === 'ally' ? '#5bc0eb' : '#ff5f42';
@@ -371,43 +398,93 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
   ]);
 
 
-  const [open08,set08]=useState(false)
-  const full08=useRef<HTMLCanvasElement | null>(null)
-  useEffect(()=>{
-    const close=()=>set08(false)
-    const press=(e:KeyboardEvent)=>{
-      if(e.code!=='KeyM'||e.ctrlKey||e.metaKey||e.altKey)return
-      if(e.type==='keyup')close()
-      else if(!e.repeat&&!/input|textarea|select/i.test((e.target as HTMLElement)?.tagName||''))set08(true)
+  const [keyOpen08, setKey08] = useState(false);
+  const open08 = keyOpen08 || externalOpen;
+  const full08 = useRef<HTMLCanvasElement | null>(null);
+  const fullMapKey = hud.keyBindings.fullMap;
+  useEffect(() => {
+    const close = () => setKey08(false);
+    const press = (e: KeyboardEvent) => {
+      if (e.code !== fullMapKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.type === 'keyup') close();
+      else if (!e.repeat && !/input|textarea|select/i.test((e.target as HTMLElement)?.tagName || ''))
+        setKey08(true);
+    };
+    window.addEventListener('keydown', press);
+    window.addEventListener('keyup', press);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('keydown', press);
+      window.removeEventListener('keyup', press);
+      window.removeEventListener('blur', close);
+    };
+  }, [fullMapKey]);
+  useEffect(() => {
+    const g = full08.current?.getContext('2d');
+    if (!g || !bakedChart || !open08) return;
+    g.drawImage(bakedChart, 0, 0);
+    g.save();
+    g.translate(chartHalf, chartHalf);
+    for (const b of hud.radarBlips) {
+      if (b.kind === 'nuke') {
+        g.fillStyle = 'rgba(255, 42, 109, 0.48)';
+        g.strokeStyle = '#ffcf6b';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(b.x * worldToPx, b.z * worldToPx, 15, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        g.fillStyle = '#fff7dd';
+        g.font = 'bold 16px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('☢', b.x * worldToPx, b.z * worldToPx + 1);
+        continue;
+      }
+      if (b.kind !== 'ally' && b.kind !== 'extract') continue;
+      g.fillStyle = b.kind === 'ally' ? '#97efff' : '#68efaf';
+      g.beginPath();
+      g.arc(b.x * worldToPx, b.z * worldToPx, b.kind === 'ally' ? 4 : 10, 0, Math.PI * 2);
+      g.fill();
     }
-    window.addEventListener('keydown',press)
-    window.addEventListener('keyup',press)
-    window.addEventListener('blur',close)
-    return ()=>{window.removeEventListener('keydown',press);window.removeEventListener('keyup',press);window.removeEventListener('blur',close)}
-  },[])
-  useEffect(()=>{
-    const g=full08.current?.getContext('2d')
-    if(!g||!bakedChart||!open08)return
-    g.drawImage(bakedChart,0,0)
-    g.save()
-    g.translate(chartHalf,chartHalf)
-    for(const b of hud.radarBlips){
-      if(b.kind!=='ally'&&b.kind!=='extract')continue
-      g.fillStyle=b.kind==='ally'?'#97efff':'#68efaf'
-      g.beginPath();g.arc(b.x*worldToPx,b.z*worldToPx,b.kind==='ally'?4:10,0,Math.PI*2);g.fill()
+    if (hud.gameMode === 'extraction') {
+      g.strokeStyle = '#a497fa';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, hud.stormRadius * worldToPx, 0, Math.PI * 2);
+      g.stroke();
     }
-    if(hud.gameMode==='extraction'){
-      g.strokeStyle='#a497fa';g.lineWidth=2;g.beginPath();g.arc(0,0,hud.stormRadius*worldToPx,0,Math.PI*2);g.stroke()
-    }
-    g.translate(hud.playerX*worldToPx,hud.playerZ*worldToPx)
-    g.rotate(-hud.playerYaw);g.fillStyle='#fff4a0';g.strokeStyle='#123136';g.lineWidth=2
-    g.beginPath();g.moveTo(0,-12);g.lineTo(8,8);g.lineTo(0,5);g.lineTo(-8,8);g.closePath();g.fill();g.stroke();g.restore()
-  },[bakedChart,open08,hud.playerX,hud.playerZ,hud.playerYaw,hud.radarBlips,hud.stormRadius,hud.gameMode])
-  const zoneName = callout(hud.mapId,hud.playerX,hud.playerZ);
+    g.translate(hud.playerX * worldToPx, hud.playerZ * worldToPx);
+    g.rotate(-hud.playerYaw);
+    g.fillStyle = '#fff4a0';
+    g.strokeStyle = '#123136';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(0, -12);
+    g.lineTo(8, 8);
+    g.lineTo(0, 5);
+    g.lineTo(-8, 8);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
+  }, [bakedChart, open08, hud.playerX, hud.playerZ, hud.playerYaw, hud.radarBlips, hud.stormRadius, hud.gameMode]);
+  const zoneName = callout(hud.mapId, hud.playerX, hud.playerZ);
+
+  const isTouch = hud.touchControlsActive;
 
   return (
     <div className="pointer-events-none flex flex-col items-center">
-      <div className="relative h-[156px] w-[156px] rounded-full border-[2.5px] border-[#ffcf6b]/75 bg-[#092534] p-[2px] shadow-[0_10px_28px_rgba(6,24,34,0.55)]">
+      <div
+        onClick={() => {
+          if (isTouch) onToggleExternal();
+        }}
+        className={`relative rounded-full border-[2.5px] border-[#ffcf6b]/75 bg-[#092534] p-[2px] shadow-[0_10px_28px_rgba(6,24,34,0.55)] ${
+          isTouch
+            ? 'pointer-events-auto h-[90px] w-[90px] sm:h-[108px] sm:w-[108px] cursor-pointer active:scale-95 transition-transform'
+            : 'h-[156px] w-[156px]'
+        }`}
+      >
         <div className="h-full w-full overflow-hidden rounded-full border border-[#fff6d7]/45">
           <canvas
             ref={canvasRef}
@@ -419,14 +496,51 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
       </div>
 
       {/* Windpost dynamic area callout centered cleanly beneath the brass radar bezel */}
-      <div className="mt-1.5 rounded-[8px] border border-[#ffcf6b]/45 bg-[#092534]/88 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-[#fff7dd] shadow">
-        {MAPS[hud.mapId].name} · {zoneName} · M
-        {open08 && <div style={{position:'fixed',top:'48%',left:'50%',transform:'translate(-50%,-50%)',background:'#112e34f7',padding:14,border:'1px solid #ffdb87',borderRadius:12,zIndex:65,fontSize:13,textAlign:'center'}}>
-          <div style={{display:'flex',justifyContent:'space-between',paddingBottom:6}}><b>{MAPS[hud.mapId].name}</b><span>北 ↑</span></div>
-          <canvas ref={full08} width={chartSize} height={chartSize} style={{width:'min(60vh,84vw)',display:'block'}}/>
-          <div style={{marginTop:6}}>{layout08.tag}</div>
-          <div style={{fontWeight:400,marginTop:3}}>黄箭头 · 自己　蓝点 · 队友　{layout08.vents.length?'V · 风道':'虚线 · 高架　↑ · 跳板'}</div>
-        </div>}
+      <div
+        className={`mt-1 rounded-[8px] border border-[#ffcf6b]/45 bg-[#092534]/88 font-semibold tracking-wide text-[#fff7dd] shadow ${
+          isTouch ? 'px-2 py-0.5 text-[10px]' : 'mt-1.5 px-3 py-0.5 text-[11px]'
+        }`}
+      >
+        {isTouch ? zoneName : `${MAPS[hud.mapId].name} · ${zoneName} · ${formatKeyCode(fullMapKey)}`}
+        {open08 && (
+          <div
+            className="pointer-events-auto"
+            style={{
+              position: 'fixed',
+              top: '48%',
+              left: '50%',
+              transform: 'translate(-50%,-50%)',
+              background: '#112e34f7',
+              padding: 14,
+              border: '1px solid #ffdb87',
+              borderRadius: 12,
+              zIndex: 65,
+              fontSize: 13,
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 6, gap: 12 }}>
+              <b>{MAPS[hud.mapId].name}</b>
+              <div className="flex items-center gap-2">
+                <span>北 ↑</span>
+                {externalOpen && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleExternal(false)}
+                    className="rounded-[6px] border border-[#ffcf6b]/60 bg-[#ffcf6b]/20 px-2 py-0.5 text-xs font-bold text-[#ffe093] cursor-pointer"
+                  >
+                    关闭
+                  </button>
+                )}
+              </div>
+            </div>
+            <canvas ref={full08} width={chartSize} height={chartSize} style={{ width: 'min(60vh,82vw)', display: 'block' }} />
+            <div style={{ marginTop: 6 }}>{layout08.tag}</div>
+            <div style={{ fontWeight: 400, marginTop: 3 }}>
+              黄箭头 · 自己　蓝点 · 队友　☢ · 核能激光炮空投　{layout08.vents.length ? 'V · 风道' : '虚线 · 高架　↑ · 跳板'}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -435,6 +549,9 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
 export function GameHud({
   hud,
   showScoreboard,
+  fullMapOpen,
+  onToggleFullMap,
+  onCloseScoreboard,
   onSelectSlot,
   onToggleBuyMenu,
   onCycleScope,
@@ -442,19 +559,33 @@ export function GameHud({
   onRestartExtraction,
   onRequestPointerLock,
   onReturnToLobby,
+  onOpenKeybinds,
 }: GameHudProps) {
+  const isTouch = hud.touchControlsActive;
   const activeWeapon = hud.activeWeaponKey ? WEAPONS[hud.activeWeaponKey] : null;
+  const kb = hud.keyBindings;
+  const isSniper = activeWeapon?.kind === 'sniper';
+  const isSuper = activeWeapon?.kind === 'super';
   const spread = Math.max(4, Math.min(34, hud.crosshairSpreadPx));
   const isLowHp = hud.hp <= 30;
   const isLowAmmo =
     activeWeapon !== null &&
     activeWeapon.kind !== 'knife' &&
     hud.ammo <= Math.ceil(activeWeapon.magSize * 0.25);
-  const totalGrenades = hud.grenades.smoke + hud.grenades.flash + hud.grenades.molotov;
+  const totalGrenades =
+    hud.grenades.smoke + hud.grenades.flash + hud.grenades.molotov + hud.grenades.frag;
   const isScoped = hud.scopeLevel > 0 && hud.alive;
   const raidMins = Math.floor(Math.max(0, hud.raidTimeLeft) / 60);
   const raidSecs = Math.floor(Math.max(0, hud.raidTimeLeft) % 60);
   const raidClock = `${String(raidMins).padStart(2, '0')}:${String(raidSecs).padStart(2, '0')}`;
+
+  const instab = Math.max(0, Math.min(1.25, hud.sniperInstability));
+  const scopeStable = instab < 0.08;
+  const scopeUnsteady = instab >= 0.35;
+  const scopeSwayPxX = Math.max(-24, Math.min(24, hud.scopeSwayX * 1500));
+  const scopeSwayPxY = Math.max(-24, Math.min(24, -hud.scopeSwayY * 1500));
+  const reticleSpreadPx = Math.round(instab * 22);
+  const stabilityPct = Math.round(Math.max(0, Math.min(100, (1 - instab / 1.1) * 100)));
 
   const hpPct = Math.max(0, Math.min(100, hud.hp));
   const ammoPct =
@@ -473,7 +604,7 @@ export function GameHud({
 
   return (
     <>
-      {/* Windpost Brass-Rimmed Optical Dual-Zoom Sniper Scope */}
+      {/* Windpost Brass-Rimmed Optical Dual-Zoom Sniper Scope with Sway & Stability Readout */}
       {isScoped && (
         <div className="pointer-events-none fixed inset-0 z-15 flex items-center justify-center" aria-hidden="true">
           <div
@@ -483,10 +614,43 @@ export function GameHud({
                 'radial-gradient(circle at center, transparent 0%, transparent 37.5%, rgba(6, 22, 30, 0.96) 40.5%, rgba(6, 22, 30, 0.99) 100%)',
             }}
           />
-          <div className="absolute left-0 right-0 top-1/2 h-px -translate-y-1/2 bg-[#06161e]/90" />
-          <div className="absolute bottom-0 top-0 left-1/2 w-px -translate-x-1/2 bg-[#06161e]/90" />
+          {/* Swaying reticle layer */}
+          <div
+            className="absolute inset-0"
+            style={{
+              transform: `translate(${scopeSwayPxX.toFixed(1)}px, ${scopeSwayPxY.toFixed(1)}px)`,
+              opacity: scopeUnsteady ? 0.65 : 0.96,
+            }}
+          >
+            <div
+              className="absolute left-0 right-0 top-1/2 -translate-y-1/2 bg-[#06161e]/90"
+              style={{ height: `${scopeUnsteady ? 2.5 : 1}px` }}
+            />
+            <div
+              className="absolute bottom-0 top-0 left-1/2 -translate-x-1/2 bg-[#06161e]/90"
+              style={{ width: `${scopeUnsteady ? 2.5 : 1}px` }}
+            />
+          </div>
           <div className="relative h-[74vmin] w-[74vmin] rounded-full border-[3px] border-[#b78a4c] shadow-[0_0_0_9999px_rgba(6,22,30,0.96)]">
-            <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff5238]" />
+            {/* Dynamic dispersion ring inside optic when moving/unsettled */}
+            {reticleSpreadPx > 2 && (
+              <div
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border"
+                style={{
+                  width: `${10 + reticleSpreadPx * 2}px`,
+                  height: `${10 + reticleSpreadPx * 2}px`,
+                  borderColor: scopeUnsteady ? 'rgba(255, 104, 70, 0.72)' : 'rgba(255, 207, 107, 0.58)',
+                  transform: `translate(calc(-50% + ${scopeSwayPxX.toFixed(1)}px), calc(-50% + ${scopeSwayPxY.toFixed(1)}px))`,
+                }}
+              />
+            )}
+            <div
+              className="absolute left-1/2 top-1/2 h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor: scopeStable ? '#83ebc1' : scopeUnsteady ? '#ff5238' : '#ffcf6b',
+                transform: `translate(calc(-50% + ${scopeSwayPxX.toFixed(1)}px), calc(-50% + ${scopeSwayPxY.toFixed(1)}px))`,
+              }}
+            />
             {[-12, -8, -4, 4, 8, 12].map((off) => (
               <span
                 key={`h-${off}`}
@@ -501,8 +665,30 @@ export function GameHud({
                 style={{ top: `calc(50% + ${off}vmin)` }}
               />
             ))}
-            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 font-mono-num text-xs font-semibold text-[#ffcf6b]">
-              OPTIC {hud.scopeLevel === 2 ? '5.0×' : '2.5×'}
+            <div className="absolute bottom-7 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
+              <div className="flex items-center gap-2 font-mono-num text-xs font-semibold">
+                <span className="text-[#ffcf6b]">OPTIC {hud.scopeLevel === 2 ? '5.0×' : '2.5×'}</span>
+                <span
+                  className={
+                    scopeStable
+                      ? 'text-[#83ebc1]'
+                      : scopeUnsteady
+                        ? 'text-[#ff6846]'
+                        : 'text-[#ffcf6b]'
+                  }
+                >
+                  {scopeStable ? '稳定 · 精准' : scopeUnsteady ? '移动失准 · 请急停' : '收镜稳准中'}
+                </span>
+              </div>
+              <div className="h-1 w-28 overflow-hidden rounded-full bg-[#06161e]/80">
+                <div
+                  className="h-full rounded-full transition-[width] duration-75"
+                  style={{
+                    width: `${stabilityPct}%`,
+                    backgroundColor: scopeStable ? '#83ebc1' : scopeUnsteady ? '#ff6846' : '#ffcf6b',
+                  }}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -560,8 +746,8 @@ export function GameHud({
         />
       )}
 
-      {/* Windpost Crisp Outlined Crosshair + Circular Gold Reload Progress Ring */}
-      {hud.alive && !isScoped && !hud.buyMenuOpen && (
+      {/* Windpost Crisp Outlined Crosshair + Circular Gold Reload Progress Ring (hidden unscoped on sniper rifles!) */}
+      {hud.alive && !isScoped && !hud.buyMenuOpen && (!isSniper || hud.reloading) && (
         <div
           className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
           aria-hidden="true"
@@ -594,23 +780,39 @@ export function GameHud({
               />
             </svg>
           )}
-          <div className="h-[3px] w-[3px] rounded-full bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]" />
-          <div
-            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
-            style={{ bottom: `${spread}px` }}
-          />
-          <div
-            className="absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
-            style={{ top: `${spread}px` }}
-          />
-          <div
-            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
-            style={{ right: `${spread}px` }}
-          />
-          <div
-            className="absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 bg-[#fffdf2] shadow-[0_0_0_1px_rgba(17,35,44,0.72)]"
-            style={{ left: `${spread}px` }}
-          />
+          {!isSniper && (
+            <>
+              <div
+                className={`h-[3px] w-[3px] rounded-full shadow-[0_0_0_1px_rgba(17,35,44,0.72)] ${
+                  isSuper ? 'bg-[#ff4d79]' : 'bg-[#fffdf2]'
+                }`}
+              />
+              <div
+                className={`absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 shadow-[0_0_0_1px_rgba(17,35,44,0.72)] ${
+                  isSuper ? 'bg-[#ff4d79]' : 'bg-[#fffdf2]'
+                }`}
+                style={{ bottom: `${spread}px` }}
+              />
+              <div
+                className={`absolute left-1/2 h-[10px] w-[2px] -translate-x-1/2 shadow-[0_0_0_1px_rgba(17,35,44,0.72)] ${
+                  isSuper ? 'bg-[#ff4d79]' : 'bg-[#fffdf2]'
+                }`}
+                style={{ top: `${spread}px` }}
+              />
+              <div
+                className={`absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 shadow-[0_0_0_1px_rgba(17,35,44,0.72)] ${
+                  isSuper ? 'bg-[#ff4d79]' : 'bg-[#fffdf2]'
+                }`}
+                style={{ right: `${spread}px` }}
+              />
+              <div
+                className={`absolute top-1/2 h-[2px] w-[10px] -translate-y-1/2 shadow-[0_0_0_1px_rgba(17,35,44,0.72)] ${
+                  isSuper ? 'bg-[#ff4d79]' : 'bg-[#fffdf2]'
+                }`}
+                style={{ left: `${spread}px` }}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -693,41 +895,46 @@ export function GameHud({
 
       {/* Top-Center: TDM Live Team Scoreboard */}
       {hud.gameMode === 'tdm' && (
-        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 shadow-lg">
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 shadow-lg ${
+            isTouch ? 'top-2.5 scale-[0.84] sm:scale-95 origin-top' : 'top-4'
+          }`}
+          style={isTouch ? { top: 'max(0.55rem, env(safe-area-inset-top))' } : undefined}
+        >
           <div
-            className={`flex items-center gap-2.5 px-4 py-1.5 ${
+            className={`flex items-center gap-2 px-3 py-1 sm:gap-2.5 sm:px-4 sm:py-1.5 ${
               hud.playerTeam === 'CT' ? 'bg-[#5bc0eb]/18 border-b-2 border-b-[#5bc0eb]' : ''
             }`}
           >
             <div className="text-right">
               <div className="text-[11px] font-bold tracking-wider text-[#78d2f2]">CT 蓝翼</div>
-              {hud.playerTeam === 'CT' && (
+              {hud.playerTeam === 'CT' && !isTouch && (
                 <div className="text-[10px] text-[#d6f2fc]">己方阵营</div>
               )}
             </div>
-            <span className="font-mono-num text-2xl font-bold leading-none text-[#fff7dd]">
+            <span className="font-mono-num text-xl sm:text-2xl font-bold leading-none text-[#fff7dd]">
               {hud.ctScore}
             </span>
           </div>
 
-          <div className="border-x border-[#fff6d7]/18 px-3 py-1.5 text-center">
-            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">团队竞技</div>
+          <div className="border-x border-[#fff6d7]/18 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">团队</div>
             <div className="font-mono-num text-[11px] font-semibold text-[#ffcf6b]">
-              目标 {ECONOMY.TDM_WIN_TARGET}
+              {ECONOMY.TDM_WIN_TARGET}
             </div>
           </div>
 
           <div
-            className={`flex items-center gap-2.5 px-4 py-1.5 ${
+            className={`flex items-center gap-2 px-3 py-1 sm:gap-2.5 sm:px-4 sm:py-1.5 ${
               hud.playerTeam === 'T' ? 'bg-[#ffcf6b]/18 border-b-2 border-b-[#ffcf6b]' : ''
             }`}
           >
-            <span className="font-mono-num text-2xl font-bold leading-none text-[#fff7dd]">
+            <span className="font-mono-num text-xl sm:text-2xl font-bold leading-none text-[#fff7dd]">
               {hud.tScore}
             </span>
             <div className="text-left">
               <div className="text-[11px] font-bold tracking-wider text-[#ffcf6b]">T 赤铜</div>
-              {hud.playerTeam === 'T' && (
+              {hud.playerTeam === 'T' && !isTouch && (
                 <div className="text-[10px] text-[#ffefc8]">己方阵营</div>
               )}
             </div>
@@ -737,11 +944,16 @@ export function GameHud({
 
       {/* Top-Center: Extraction ("搜/打/撤") Raid Status Bar */}
       {hud.gameMode === 'extraction' && (
-        <div className="pointer-events-none fixed left-1/2 top-4 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#83ebc1]/45 bg-[#092534]/88 shadow-lg">
-          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
-            <div className="text-[10px] font-semibold tracking-wider text-[#83ebc1]">搜打撤倒计时</div>
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#83ebc1]/45 bg-[#092534]/88 shadow-lg ${
+            isTouch ? 'top-2.5 scale-[0.8] sm:scale-95 origin-top' : 'top-4'
+          }`}
+          style={isTouch ? { top: 'max(0.55rem, env(safe-area-inset-top))' } : undefined}
+        >
+          <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#83ebc1]">倒计时</div>
             <div
-              className={`font-mono-num text-lg font-bold leading-tight ${
+              className={`font-mono-num text-base sm:text-lg font-bold leading-tight ${
                 hud.raidTimeLeft <= 30 ? 'text-[#ff6846]' : 'text-[#fff7dd]'
               }`}
             >
@@ -749,12 +961,12 @@ export function GameHud({
             </div>
           </div>
 
-          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+          <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
             <div className="text-[10px] font-semibold tracking-wider text-[#c5d0ff]">
-              {hud.inStorm ? '风暴警告' : '安全区半径'}
+              {hud.inStorm ? '风暴' : '安全区'}
             </div>
             <div
-              className={`font-mono-num text-lg font-bold leading-tight ${
+              className={`font-mono-num text-base sm:text-lg font-bold leading-tight ${
                 hud.inStorm ? 'text-[#ff8566]' : 'text-[#fff7dd]'
               }`}
             >
@@ -762,27 +974,53 @@ export function GameHud({
             </div>
           </div>
 
-          <div className="px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+          <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
             <div className="text-[10px] font-semibold tracking-wider text-[#ffcf6b]">
-              背包 ({hud.backpackItems.length} 件)
+              背包({hud.backpackItems.length})
             </div>
-            <div className="font-mono-num text-lg font-bold leading-tight text-[#ffe093]">
+            <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#ffe093]">
               {hud.backpackValue}
             </div>
           </div>
 
-          <div className="px-3.5 py-1.5 text-center">
-            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">仓库资产</div>
-            <div className="font-mono-num text-lg font-bold leading-tight text-[#83ebc1]">
+          <div className="px-2.5 sm:px-3.5 py-1.5 text-center">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">仓库</div>
+            <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#83ebc1]">
               {hud.stashTotal}
             </div>
           </div>
         </div>
       )}
 
+      {/* Global Nuclear Laser Cannon Airdrop Broadcast Banner */}
+      {hud.globalBroadcast && !hud.extractionSummary && (
+        <div
+          className={`pointer-events-none fixed left-1/2 top-20 z-30 -translate-x-1/2 rounded-[10px] border-2 px-5 py-2 text-center shadow-2xl ${
+            hud.globalBroadcast.tone === 'nuke'
+              ? 'border-[#ffcf6b] bg-[#4a0e24]/95 text-[#fff4d2]'
+              : 'border-[#ff6846] bg-[#3d141b]/95 text-[#ffe1d6]'
+          }`}
+        >
+          <div className="font-serif-display text-sm font-black tracking-wide whitespace-nowrap">
+            {hud.globalBroadcast.text}
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Active Airdrop Contest Status Strip (Extraction) */}
+      {hud.gameMode === 'extraction' &&
+        hud.nukeDropStatus &&
+        !hud.nukeDropStatus.claimedBy &&
+        !hud.globalBroadcast &&
+        !hud.extractionSummary && (
+          <div className="pointer-events-none fixed left-1/2 top-20 z-25 -translate-x-1/2 rounded-[8px] border border-[#ff4d79]/80 bg-[#3a0d1f]/90 px-4 py-1 text-xs font-bold text-[#ffe5b4] shadow-lg whitespace-nowrap">
+            ☢ 核能激光炮空投争夺点：【{hud.nukeDropStatus.zoneName}】· 查看雷达 ☢ 标记前往抢夺
+          </div>
+        )}
+
       {/* Extraction Storm Zone Alert */}
       {hud.gameMode === 'extraction' && hud.inStorm && hud.alive && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed left-1/2 top-20 z-25 -translate-x-1/2 rounded-[8px] border border-[#a5b4fc]/60 bg-[#1a2244]/90 px-4 py-1 text-xs font-semibold text-[#e0e7ff]">
+        <div className="pointer-events-none fixed left-1/2 top-32 z-25 -translate-x-1/2 rounded-[8px] border border-[#a5b4fc]/60 bg-[#1a2244]/90 px-4 py-1 text-xs font-semibold text-[#e0e7ff]">
           处于风暴毒圈外 · 生命持续流失 · 请向地图中心安全区移动
         </div>
       )}
@@ -822,9 +1060,29 @@ export function GameHud({
       )}
 
       {/* Top-Left: Circular Windpost Radar + Quiet Match Metadata */}
-      <div className="pointer-events-none fixed left-5 top-4 z-20 flex flex-col items-start gap-2">
-        <TacticalRadar hud={hud} />
-        <div className="flex items-center gap-2 rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/80 px-3 py-1 text-[11px] text-[#d8e6dc]">
+      <div
+        className={`pointer-events-none fixed z-20 flex flex-col items-start ${
+          isTouch ? 'left-3 top-2.5 gap-1' : 'left-5 top-4 gap-2'
+        }`}
+        style={
+          isTouch
+            ? {
+                top: 'max(0.55rem, env(safe-area-inset-top))',
+                left: 'max(0.6rem, env(safe-area-inset-left))',
+              }
+            : undefined
+        }
+      >
+        <TacticalRadar
+          hud={hud}
+          externalOpen={fullMapOpen}
+          onToggleExternal={onToggleFullMap}
+        />
+        <div
+          className={`flex items-center rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/80 text-[#d8e6dc] ${
+            isTouch ? 'gap-1.5 px-2 py-0.5 text-[10px]' : 'gap-2 px-3 py-1 text-[11px]'
+          }`}
+        >
           <span className="font-mono-num text-[#ffcf6b] font-semibold">{hud.fps} FPS</span>
           <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
           <span
@@ -840,27 +1098,45 @@ export function GameHud({
           >
             {hud.gameMode === 'extraction' ? '搜打撤' : hud.gameMode === 'ffa' ? '混战' : hud.playerTeam}
           </span>
-          <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
-          <span className="font-mono-num">
-            {hud.connected ? `${hud.pingMs} ms` : '离线练习'}
-          </span>
-          <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
-          <span className="font-mono-num">{hud.roomPlayerCount} 玩家</span>
-          {hud.botCount > 0 && (
+          {!isTouch && (
             <>
               <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
-              <span className="font-mono-num">{hud.botCount} 守卫</span>
+              <span className="font-mono-num">
+                {hud.connected ? `${hud.pingMs} ms` : '离线练习'}
+              </span>
+              <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
+              <span className="font-mono-num">{hud.roomPlayerCount} 玩家</span>
+              {hud.botCount > 0 && (
+                <>
+                  <span className="text-[#fff6d7]/35" aria-hidden="true">·</span>
+                  <span className="font-mono-num">{hud.botCount} 守卫</span>
+                </>
+              )}
             </>
           )}
         </div>
       </div>
 
-      {/* Top-Right: Kill Feed */}
-      <div className="pointer-events-none fixed right-5 top-4 z-20 flex flex-col items-end gap-1.5">
-        {hud.killFeed.map((entry) => (
+      {/* Top-Right: Kill Feed (shifted cleanly below mobile utility buttons when touchControlsActive) */}
+      <div
+        className={`pointer-events-none fixed z-20 flex flex-col items-end gap-1 ${
+          isTouch ? 'right-3 top-16' : 'right-5 top-4 gap-1.5'
+        }`}
+        style={
+          isTouch
+            ? {
+                top: 'calc(max(0.6rem, env(safe-area-inset-top)) + 3.15rem)',
+                right: 'max(0.6rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+      >
+        {hud.killFeed.slice(isTouch ? -3 : 0).map((entry) => (
           <div
             key={entry.id}
-            className="flex items-center gap-2 rounded-[8px] border border-[#fff6d7]/32 bg-[#092534]/85 px-3 py-1.5 text-xs shadow"
+            className={`flex items-center gap-1.5 rounded-[8px] border border-[#fff6d7]/32 bg-[#092534]/85 shadow ${
+              isTouch ? 'px-2 py-1 text-[10px]' : 'gap-2 px-3 py-1.5 text-xs'
+            }`}
           >
             <span
               className={
@@ -922,7 +1198,11 @@ export function GameHud({
           <button
             type="button"
             onClick={onInteractLoot}
-            className={`pointer-events-auto fixed bottom-32 left-1/2 z-25 -translate-x-1/2 rounded-[9px] border px-4 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap bg-[#092534]/92 transition-colors shadow-lg ${
+            className={`pointer-events-auto fixed left-1/2 z-30 -translate-x-1/2 rounded-[10px] border font-semibold cursor-pointer whitespace-nowrap bg-[#092534]/94 transition-colors shadow-lg ${
+              isTouch
+                ? 'bottom-[322px] sm:bottom-[106px] min-h-[44px] px-5 py-2 text-sm'
+                : 'bottom-32 px-4 py-1.5 text-xs'
+            } ${
               hud.nearbyLootTier === 3
                 ? 'border-[#ffcf6b] text-[#ffe093] hover:bg-[#173d50]'
                 : hud.nearbyLootTier === 2
@@ -930,23 +1210,179 @@ export function GameHud({
                   : 'border-[#83ebc1] text-[#c9fae5] hover:bg-[#173d50]'
             }`}
           >
-            [E] 搜索 {hud.nearbyLootLabel}
+            {isTouch ? '' : `[${formatKeyCode(kb.interact)}] `}
+            {hud.nearbyLootLabel.startsWith('☢') ? '点击夺取' : '点击搜索'} {hud.nearbyLootLabel}
           </button>
         )}
 
       {/* Center-Bottom: Grenade throw hint or buy toast */}
       {!hud.buyMenuOpen && !hud.extractionSummary && (hud.buyMessage || hud.activeSlot === 4) && hud.alive && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 rounded-[8px] border border-[#fff6d7]/35 bg-[#092534]/88 px-4 py-1.5 text-xs text-[#fff7dd] whitespace-nowrap shadow">
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 rounded-[8px] border border-[#fff6d7]/35 bg-[#092534]/88 px-3.5 py-1 text-xs text-[#fff7dd] whitespace-nowrap shadow ${
+            isTouch ? 'bottom-[316px] sm:bottom-[104px]' : 'bottom-24'
+          }`}
+        >
           {hud.buyMessage
             ? hud.buyMessage
-            : hud.grenadeCharging === 'high'
-              ? `松开左键高抛 ${GRENADES[hud.activeGrenade].name}（抛物线已锁定）`
-              : hud.grenadeCharging === 'low'
-                ? `松开右键低抛 ${GRENADES[hud.activeGrenade].name}（近距抛物线）`
-                : `按住左键高抛 / 按住右键低抛 · ${GRENADES[hud.activeGrenade].name}`}
+            : isTouch
+              ? hud.grenadeCharging === 'high'
+                ? `松开高抛 ${GRENADES[hud.activeGrenade].name}`
+                : hud.grenadeCharging === 'low'
+                  ? `松开低抛 ${GRENADES[hud.activeGrenade].name}`
+                  : `按住右侧高抛 / 低抛 · ${GRENADES[hud.activeGrenade].name}`
+              : hud.grenadeCharging === 'high'
+                ? `松开左键高抛 ${GRENADES[hud.activeGrenade].name}（抛物线已锁定）`
+                : hud.grenadeCharging === 'low'
+                  ? `松开右键低抛 ${GRENADES[hud.activeGrenade].name}（近距抛物线）`
+                  : `按住左键高抛 / 按住右键低抛 · ${GRENADES[hud.activeGrenade].name}`}
         </div>
       )}
 
+      {/* Mobile Touch Mode: Compact Non-Overlapping Center Vitals + Weapon Switcher Dock */}
+      {isTouch ? (
+        <div
+          className="pointer-events-none fixed bottom-[224px] sm:bottom-2.5 left-1/2 z-26 flex w-[min(92vw,356px)] sm:w-auto -translate-x-1/2 flex-col items-center gap-1.5"
+          style={{
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          {/* Compact Grenade Belt when player holds grenades */}
+          {totalGrenades > 0 && hud.activeSlot === 4 && (
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-[9px] border border-[#fff6d7]/30 bg-[#092534]/88 px-2 py-1 text-[11px] shadow">
+              {(
+                [
+                  { type: 'smoke', label: '烟', color: 'text-[#83ebc1]' },
+                  { type: 'flash', label: '闪', color: 'text-[#78d2f2]' },
+                  { type: 'molotov', label: '火', color: 'text-[#ff8566]' },
+                  { type: 'frag', label: '雷', color: 'text-[#ff4f38]' },
+                ] as const
+              ).map(({ type, label, color }) => {
+                const count = hud.grenades[type];
+                const selected = hud.activeGrenade === type;
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    disabled={count === 0}
+                    onClick={() => onSelectSlot(4, type)}
+                    className={`min-h-[34px] rounded-[7px] px-2.5 font-mono-num text-xs font-bold transition-colors ${
+                      selected
+                        ? 'bg-[#ffcf6b] text-[#173036]'
+                        : count > 0
+                          ? `${color} bg-[#113140]/80`
+                          : 'text-[#5b787d] opacity-50'
+                    }`}
+                  >
+                    {label}×{count}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Vitals + Active Ammo Compact Row */}
+          <div className="pointer-events-none flex w-full sm:w-auto items-center justify-between gap-3 rounded-[10px] border border-[#fff6d7]/36 bg-[#092534]/86 px-3 py-1.5 shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1">
+                <Heart className={`h-3.5 w-3.5 ${isLowHp ? 'text-[#ff6846]' : 'text-[#83ebc1]'}`} />
+                <span className={`font-mono-num text-base font-bold ${isLowHp ? 'text-[#ff6846]' : 'text-[#fff7dd]'}`}>
+                  {hud.hp}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <Shield className="h-3.5 w-3.5 text-[#78d2f2]" />
+                <span className="font-mono-num text-sm font-semibold text-[#e4f4fa]">{hud.armor}</span>
+              </div>
+              <span className={`font-mono-num text-xs font-bold ${hud.score <= 0 ? 'text-[#ff6846]' : 'text-[#ffcf6b]'}`}>
+                {hud.score}分
+              </span>
+            </div>
+
+            <div className="h-4 w-px bg-[#fff6d7]/20" />
+
+            <div className="flex items-baseline gap-1.5">
+              <span className={`text-xs font-bold truncate max-w-[92px] ${isSuper ? 'text-[#ff789a]' : 'text-[#ffcf6b]'}`}>
+                {hud.activeSlot === 4
+                  ? GRENADES[hud.activeGrenade].shortName
+                  : hud.reloading
+                    ? '换弹中'
+                    : (activeWeapon?.shortName ?? '')}
+              </span>
+              <span
+                className={`font-mono-num text-base font-bold leading-none ${
+                  isSuper ? 'text-[#ffcf6b]' : isLowAmmo ? 'text-[#ff6846]' : 'text-[#fff7dd]'
+                }`}
+              >
+                {hud.activeSlot === 4
+                  ? hud.grenades[hud.activeGrenade]
+                  : activeWeapon?.kind === 'knife'
+                    ? '∞'
+                    : hud.ammo}
+              </span>
+              {hud.activeSlot !== 4 && activeWeapon && activeWeapon.kind !== 'knife' && (
+                <span className="font-mono-num text-[11px] text-[#b9d4cb]">/{hud.reserve}</span>
+              )}
+            </div>
+          </div>
+
+          {/* 4-Slot Touch Weapon Bar (>= 40px height tap targets) */}
+          <div className="pointer-events-auto grid w-full sm:w-auto grid-cols-4 gap-1 rounded-[10px] border border-[#fff6d7]/32 bg-[#092534]/88 p-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => onSelectSlot(1)}
+              disabled={!hud.primaryWeapon}
+              className={`min-h-[38px] rounded-[7px] px-2 text-[11px] font-bold transition-colors truncate ${
+                hud.activeSlot === 1
+                  ? hud.primaryWeapon === 'laser_cannon'
+                    ? 'bg-[#ff3b6b] text-[#fff7dd]'
+                    : 'bg-[#ffcf6b] text-[#173036]'
+                  : hud.primaryWeapon
+                    ? 'text-[#dcebe2] bg-[#113140]/70'
+                    : 'text-[#628085] opacity-55'
+              }`}
+            >
+              {hud.primaryWeapon ? WEAPONS[hud.primaryWeapon].shortName : '无主枪'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectSlot(2)}
+              className={`min-h-[38px] rounded-[7px] px-2 text-[11px] font-bold transition-colors truncate ${
+                hud.activeSlot === 2
+                  ? 'bg-[#ffcf6b] text-[#173036]'
+                  : 'text-[#dcebe2] bg-[#113140]/70'
+              }`}
+            >
+              {WEAPONS[hud.secondaryWeapon].shortName}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectSlot(3)}
+              className={`min-h-[38px] rounded-[7px] px-2 text-[11px] font-bold transition-colors ${
+                hud.activeSlot === 3
+                  ? 'bg-[#ffcf6b] text-[#173036]'
+                  : 'text-[#dcebe2] bg-[#113140]/70'
+              }`}
+            >
+              刺刀
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectSlot(4)}
+              disabled={totalGrenades === 0}
+              className={`min-h-[38px] rounded-[7px] px-2 text-[11px] font-bold transition-colors ${
+                hud.activeSlot === 4
+                  ? 'bg-[#ffcf6b] text-[#173036]'
+                  : totalGrenades > 0
+                    ? 'text-[#dcebe2] bg-[#113140]/70'
+                    : 'text-[#628085] opacity-55'
+              }`}
+            >
+              投掷({totalGrenades})
+            </button>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Bottom-Left: Windpost Compact Rounded Vitals Card with Mint-Jade HP Bar */}
       <div className="pointer-events-none fixed bottom-6 left-6 z-20 min-w-[272px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
         <div className="flex items-end justify-between gap-4">
@@ -1013,7 +1449,7 @@ export function GameHud({
             }`}
           >
             <ShoppingBagIcon className="h-3.5 w-3.5" />
-            [B] 商店
+            [{formatKeyCode(kb.buyMenu)}] 商店
           </button>
 
           {/* 4-Slot Weapon Bar */}
@@ -1024,13 +1460,16 @@ export function GameHud({
               disabled={!hud.primaryWeapon}
               className={`rounded-[6px] px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 hud.activeSlot === 1
-                  ? 'bg-[#ffcf6b] text-[#173036] cursor-pointer'
+                  ? hud.primaryWeapon === 'laser_cannon'
+                    ? 'bg-[#ff3b6b] text-[#fff7dd] cursor-pointer'
+                    : 'bg-[#ffcf6b] text-[#173036] cursor-pointer'
                   : hud.primaryWeapon
                     ? 'text-[#dcebe2] hover:text-[#fff7dd] cursor-pointer'
                     : 'text-[#628085] cursor-not-allowed'
               }`}
             >
-              1. {hud.primaryWeapon ? WEAPONS[hud.primaryWeapon].shortName : '无主枪'}
+              {formatKeyCode(kb.slotPrimary)}.{' '}
+              {hud.primaryWeapon ? WEAPONS[hud.primaryWeapon].shortName : '无主枪'}
             </button>
             <button
               type="button"
@@ -1041,7 +1480,7 @@ export function GameHud({
                   : 'text-[#dcebe2] hover:text-[#fff7dd]'
               }`}
             >
-              2. {WEAPONS[hud.secondaryWeapon].shortName}
+              {formatKeyCode(kb.slotSecondary)}. {WEAPONS[hud.secondaryWeapon].shortName}
             </button>
             <button
               type="button"
@@ -1052,7 +1491,7 @@ export function GameHud({
                   : 'text-[#dcebe2] hover:text-[#fff7dd]'
               }`}
             >
-              3. 刺刀
+              {formatKeyCode(kb.slotKnife)}. 刺刀
             </button>
             <button
               type="button"
@@ -1066,19 +1505,44 @@ export function GameHud({
                     : 'text-[#628085] cursor-not-allowed'
               }`}
             >
-              4. 投掷 ({totalGrenades})
+              {formatKeyCode(kb.slotGrenade)}. 投掷 ({totalGrenades})
             </button>
           </div>
         </div>
 
-        {/* Grenade Belt mini readout */}
+        {/* Grenade Belt mini readout (4 types including Frag) */}
         {totalGrenades > 0 && (
           <div className="pointer-events-auto flex items-center gap-2.5 rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/82 px-3 py-1 text-xs">
             {(
               [
-                { type: 'smoke', key: '5', label: '烟', color: 'text-[#83ebc1]', Icon: CloudIcon },
-                { type: 'flash', key: '6', label: '闪', color: 'text-[#78d2f2]', Icon: ZapIcon },
-                { type: 'molotov', key: '7', label: '火', color: 'text-[#ff8566]', Icon: FlameIcon },
+                {
+                  type: 'smoke',
+                  key: formatKeyCode(kb.grenadeSmoke),
+                  label: '烟',
+                  color: 'text-[#83ebc1]',
+                  Icon: CloudIcon,
+                },
+                {
+                  type: 'flash',
+                  key: formatKeyCode(kb.grenadeFlash),
+                  label: '闪',
+                  color: 'text-[#78d2f2]',
+                  Icon: ZapIcon,
+                },
+                {
+                  type: 'molotov',
+                  key: formatKeyCode(kb.grenadeMolotov),
+                  label: '火',
+                  color: 'text-[#ff8566]',
+                  Icon: FlameIcon,
+                },
+                {
+                  type: 'frag',
+                  key: formatKeyCode(kb.grenadeFrag),
+                  label: '雷',
+                  color: 'text-[#ff4f38]',
+                  Icon: FlameIcon,
+                },
               ] as const
             ).map(({ type, key, label, color, Icon }) => {
               const count = hud.grenades[type];
@@ -1105,8 +1569,14 @@ export function GameHud({
           </div>
         )}
 
-        {/* Active Weapon / Grenade Readout Card with Gold Ammo Progress Bar */}
-        <div className="pointer-events-none min-w-[248px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
+        {/* Active Weapon / Grenade Readout Card with Gold (or Crimson Laser) Ammo Progress Bar */}
+        <div
+          className={`pointer-events-none min-w-[248px] rounded-[10px] border px-4 py-3 shadow-lg ${
+            isSuper
+              ? 'border-[#ff4d79]/85 bg-[#360d1f]/90'
+              : 'border-[#fff6d7]/40 bg-[#092534]/85'
+          }`}
+        >
           <div className="flex items-baseline justify-between gap-4">
             {hud.activeSlot === 4 ? (
               <>
@@ -1123,21 +1593,31 @@ export function GameHud({
             ) : activeWeapon ? (
               <>
                 <div className="text-left">
-                  <div className="font-serif-display text-sm font-bold text-[#ffcf6b]">
+                  <div
+                    className={`font-serif-display text-sm font-bold ${
+                      isSuper ? 'text-[#ff789a]' : 'text-[#ffcf6b]'
+                    }`}
+                  >
                     {hud.reloading ? '换弹装填中...' : activeWeapon.name}
                   </div>
                   <div className="text-[11px] text-[#b9d4cb]">
                     {activeWeapon.kind === 'knife'
-                      ? '左键轻斩 · 右键重刺(背刺秒杀) · F 旋刀'
-                      : activeWeapon.canScope
-                        ? '右键双倍开镜 · F 检视'
-                        : activeWeapon.subtitle}
+                      ? `左键轻斩 · 右键重刺(背刺秒杀) · ${formatKeyCode(kb.inspect)} 旋刀`
+                      : activeWeapon.kind === 'super'
+                        ? '核武器 · 1发贯穿击杀并摧毁沿途障碍物'
+                        : activeWeapon.canScope
+                          ? `右键双倍开镜(无盲射准星·需急停) · ${formatKeyCode(kb.inspect)} 检视`
+                          : activeWeapon.subtitle}
                   </div>
                 </div>
                 <div className="flex items-baseline gap-1.5">
                   <span
                     className={`font-mono-num text-3xl font-bold leading-none ${
-                      isLowAmmo ? 'text-[#ff6846]' : 'text-[#fff7dd]'
+                      isSuper
+                        ? 'text-[#ffcf6b]'
+                        : isLowAmmo
+                          ? 'text-[#ff6846]'
+                          : 'text-[#fff7dd]'
                     }`}
                   >
                     {activeWeapon.kind === 'knife' ? '∞' : hud.ammo}
@@ -1156,26 +1636,41 @@ export function GameHud({
               className="h-full rounded-full transition-[width] duration-75"
               style={{
                 width: `${ammoPct}%`,
-                backgroundColor: isLowAmmo && !hud.reloading ? '#ff6846' : '#ffcf6b',
+                backgroundColor: isSuper
+                  ? '#ff4d79'
+                  : isLowAmmo && !hud.reloading
+                    ? '#ff6846'
+                    : '#ffcf6b',
               }}
             />
           </div>
         </div>
       </div>
+      </>
+      )}
 
-      {/* Discreet bottom-center helper when running in drag-look fallback */}
-      {hud.dragLookFallback && !hud.buyMenuOpen && (
+      {/* Discreet bottom-center helper when running in drag-look fallback (desktop only) */}
+      {hud.dragLookFallback && !isTouch && !hud.buyMenuOpen && (
         <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-[10px] border border-[#fff6d7]/38 bg-[#092534]/90 px-4 py-2 text-xs text-[#e2efe7] shadow-lg">
-          <span className="whitespace-nowrap">左键射击 · 拖拽或 Q/E 转向 · B 商店</span>
+          <span className="whitespace-nowrap">
+            左键射击 · 拖拽转向 · {formatKeyCode(kb.buyMenu)} 商店
+          </span>
           {activeWeapon?.canScope && (
             <button
               type="button"
               onClick={onCycleScope}
               className="rounded-[6px] bg-[#2b7da8] px-2.5 py-1.5 text-xs font-semibold text-[#fff7dd] hover:bg-[#3894c4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              开镜 (V)
+              开镜 ({formatKeyCode(kb.scopeToggle)})
             </button>
           )}
+          <button
+            type="button"
+            onClick={onOpenKeybinds}
+            className="rounded-[6px] border border-[#ffcf6b]/45 bg-[#143747] px-2.5 py-1.5 text-xs font-semibold text-[#ffe093] hover:bg-[#1c485c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            改键
+          </button>
           <button
             type="button"
             onClick={onRequestPointerLock}
@@ -1290,11 +1785,15 @@ export function GameHud({
         </div>
       )}
 
-      {/* Hold-TAB Scoreboard */}
+      {/* Hold-TAB / Mobile Tap Scoreboard */}
       {showScoreboard && !hud.buyMenuOpen && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed left-1/2 top-1/2 z-30 w-[min(680px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-[#ffdfa9]/45 bg-[#092534]/94 p-6 shadow-2xl">
-          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-[#fff6d7]/18 pb-3">
-            <h3 className="font-serif-display text-lg font-black text-[#fff7dd]">
+        <div
+          className={`fixed left-1/2 top-1/2 z-40 w-[min(680px,94vw)] max-h-[82dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-[#ffdfa9]/45 bg-[#092534]/96 p-4 sm:p-6 shadow-2xl ${
+            isTouch ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#fff6d7]/18 pb-3">
+            <h3 className="font-serif-display text-base sm:text-lg font-black text-[#fff7dd]">
               {hud.gameMode === 'extraction'
                 ? '搜打撤行动榜'
                 : hud.gameMode === 'tdm'
@@ -1311,10 +1810,20 @@ export function GameHud({
                 </span>
               )}
               <span className="text-[#b9d4cb]">{hud.scoreboard.length} 名参战单位</span>
+              {isTouch && (
+                <button
+                  type="button"
+                  onClick={onCloseScoreboard}
+                  className="rounded-[7px] border border-[#ffcf6b]/60 bg-[#ffcf6b]/20 px-2.5 py-1 text-xs font-bold text-[#ffe093] cursor-pointer"
+                >
+                  关闭
+                </button>
+              )}
             </div>
           </div>
 
-          <table className="w-full border-collapse text-left text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[440px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-[#fff6d7]/16 text-xs text-[#b9d4cb]">
                 <th className="py-2 font-medium">玩家名称</th>
@@ -1372,6 +1881,7 @@ export function GameHud({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </>

@@ -20,7 +20,9 @@ import {
   type MapId,
   type QualityPreset,
   type TeamChoice,
+  type TouchControlMode,
 } from '../game/types';
+import { formatKeyCode } from '../game/keybindings';
 
 interface LobbyOverlayProps {
   hud: HudSnapshot;
@@ -40,10 +42,12 @@ interface LobbyOverlayProps {
   onChangeQuality: (q: QualityPreset) => void;
   onChangeSensitivity: (s: number) => void;
   onChangeCrouchBinding: (mode: CrouchBinding) => void;
+  onChangeTouchMode: (mode: TouchControlMode) => void;
   onToggleMute: () => void;
   onDeploy: () => void;
   onAddBot: () => void;
   onClearBots: () => void;
+  onOpenKeybinds: () => void;
 }
 
 const MAP_LIST: MapId[] = ['dust2', 'warehouse', 'mirage'];
@@ -82,13 +86,16 @@ export function LobbyOverlay({
   onChangeQuality,
   onChangeSensitivity,
   onChangeCrouchBinding,
+  onChangeTouchMode,
   onToggleMute,
   onDeploy,
   onAddBot,
   onClearBots,
+  onOpenKeybinds,
 }: LobbyOverlayProps) {
   const [showControls, setShowControls] = useState(false);
   const currentMap = MAPS[mapId];
+  const kb = hud.keyBindings;
 
   const teamLabel =
     gameMode === 'extraction'
@@ -110,7 +117,7 @@ export function LobbyOverlay({
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-between p-4 md:p-8 pointer-events-none overflow-y-auto">
+    <div className="fixed inset-0 z-30 flex items-start md:items-center justify-between p-3 sm:p-4 md:p-8 safe-top safe-bottom pointer-events-none overflow-y-auto overscroll-contain">
       {/* Windpost directional coastal-teal scrim keeping sunlit windmill & valley bright on the right */}
       <div
         className="pointer-events-none fixed inset-0 -z-10"
@@ -142,13 +149,19 @@ export function LobbyOverlay({
       </div>
 
       {/* Top-Right Windpost Circular Utility Controls */}
-      <div className="pointer-events-auto fixed right-5 top-5 z-40 flex items-center gap-2.5">
+      <div
+        className="pointer-events-auto fixed right-3 top-3 sm:right-5 sm:top-5 z-40 flex items-center gap-2 sm:gap-2.5"
+        style={{
+          top: 'max(0.75rem, env(safe-area-inset-top))',
+          right: 'max(0.75rem, env(safe-area-inset-right))',
+        }}
+      >
         <button
           type="button"
           onClick={onToggleMute}
           aria-label={muted ? '开启音效' : '静音'}
           title={muted ? '开启音效' : '静音'}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
+          className="flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/86 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
         >
           {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
         </button>
@@ -157,10 +170,10 @@ export function LobbyOverlay({
           onClick={() => setShowControls((v) => !v)}
           aria-label="按键与灵敏度设置"
           title="按键与灵敏度设置"
-          className={`flex h-10 w-10 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+          className={`flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-full border transition-colors cursor-pointer ${
             showControls
               ? 'border-[#ffcf6b] bg-[#ffcf6b]/20 text-[#ffcf6b]'
-              : 'border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50]'
+              : 'border-[#ffdfa9]/45 bg-[#112e3d]/86 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50]'
           }`}
         >
           <SlidersHorizontal className="h-4 w-4" />
@@ -170,14 +183,14 @@ export function LobbyOverlay({
           onClick={handleToggleFullscreen}
           aria-label="切换全屏"
           title="切换全屏"
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/82 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
+          className="flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/86 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
         >
           <MaximizeIcon className="h-4 w-4" />
         </button>
       </div>
 
       {/* Left-Anchored Windpost Editorial Deployment Column */}
-      <div className="pointer-events-auto my-auto w-full max-w-[504px] py-2">
+      <div className="pointer-events-auto my-auto w-full max-w-[504px] pt-12 pb-6 sm:py-2">
         {/* Windpost Winged Crest + Brand Lockup */}
         <div className="mb-3.5">
           <div className="flex items-center gap-2 text-xs tracking-[0.22em] text-[#ffcf6b]">
@@ -261,8 +274,8 @@ export function LobbyOverlay({
             </div>
           )}
 
-          {/* Callsign & Room */}
-          <div className="grid grid-cols-2 gap-2.5">
+          {/* Callsign & Room (16px font on mobile prevents iOS Safari input auto-zoom) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="callsign-input" className="block text-xs font-medium text-[#d8e6dc] mb-1">
                 玩家代号
@@ -274,7 +287,7 @@ export function LobbyOverlay({
                 value={playerName}
                 onChange={(e) => onChangeName(e.target.value)}
                 placeholder="输入代号"
-                className="w-full rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-sm text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
+                className="w-full min-h-[42px] sm:min-h-0 rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-base sm:text-sm text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
               />
             </div>
 
@@ -289,7 +302,7 @@ export function LobbyOverlay({
                 value={roomId}
                 onChange={(e) => onChangeRoom(e.target.value)}
                 placeholder="dust2-public"
-                className="w-full rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-sm font-mono text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
+                className="w-full min-h-[42px] sm:min-h-0 rounded-[8px] border border-[#ffdfa9]/35 bg-[#0e2d3b]/90 px-3 py-1.5 text-base sm:text-sm font-mono text-[#fff7dd] placeholder-[#89a9b0] focus:border-[#ffcf6b] focus:outline-none"
               />
             </div>
           </div>
@@ -397,7 +410,7 @@ export function LobbyOverlay({
               </div>
             ) : gameMode === 'extraction' ? (
               <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[#83ebc1]/40 bg-[#0c353a]/80 px-3 py-2 text-xs text-[#dcf7eb]">
-                <span>按 E 搜秘宝盒与掉落 · 躲避缩圈 · 翠绿光柱守候 5 秒撤离</span>
+                <span>开箱获积分/枪械/护甲/手雷 · 争夺随机核能激光炮空投 · 翠绿光柱撤离</span>
                 <span className="font-mono-num font-bold text-[#83ebc1] whitespace-nowrap shrink-0">
                   仓库 {hud.stashTotal}
                 </span>
@@ -447,10 +460,10 @@ export function LobbyOverlay({
           {/* Quality Preset */}
           <div>
             <span className="block text-xs font-medium text-[#d8e6dc] mb-1">画面清晰度</span>
-            <div className="grid grid-cols-4 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {(
                 [
-                  { id: 'auto', label: '自动推荐', sub: '≤1080p 流畅' },
+                  { id: 'auto', label: '自动推荐', sub: hud.isTouchDevice ? '≤720p 流畅' : '≤1080p 流畅' },
                   { id: '4k', label: '4K 超清', sub: '3840×2160' },
                   { id: '1080p', label: '1080p', sub: '1920×1080' },
                   { id: 'native', label: '原生流畅', sub: '自适应 DPR' },
@@ -462,7 +475,7 @@ export function LobbyOverlay({
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeQuality(opt.id)}
-                    className={`rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                    className={`min-h-[42px] sm:min-h-0 rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#ffcf6b] text-[#173036] font-bold'
                         : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
@@ -486,13 +499,13 @@ export function LobbyOverlay({
           <button
             type="button"
             onClick={onDeploy}
-            className="flex w-full items-center justify-center gap-2 rounded-[10px] border-b-[3px] border-[#b87d36] px-5 py-2.5 text-sm font-extrabold text-[#1b3438] shadow-lg transition-transform active:translate-y-[1px] cursor-pointer whitespace-nowrap"
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] border-b-[3px] border-[#b87d36] px-4 py-2.5 text-sm font-extrabold text-[#1b3438] shadow-lg transition-transform active:translate-y-[1px] cursor-pointer"
             style={{
               background: 'linear-gradient(180deg, #ffe093 0%, #ffc255 100%)',
             }}
           >
-            <Play className="h-4 w-4 fill-current" />
-            出发部署「{currentMap.name}」· {teamLabel}
+            <Play className="h-4 w-4 fill-current shrink-0" />
+            <span className="truncate">出发部署「{currentMap.name}」· {teamLabel}</span>
           </button>
 
           {/* Secondary Actions */}
@@ -530,42 +543,26 @@ export function LobbyOverlay({
 
           {showControls && (
             <div className="space-y-3 border-t border-[#ffdfa9]/25 pt-3 text-xs text-[#dcebe2]">
-              <div className="flex items-center justify-between gap-3">
-                <label htmlFor="sens-slider" className="text-[#c5dcd4] whitespace-nowrap">
-                  鼠标灵敏度
-                </label>
-                <input
-                  id="sens-slider"
-                  type="range"
-                  min={0.0008}
-                  max={0.005}
-                  step={0.0002}
-                  value={sensitivity}
-                  onChange={(e) => onChangeSensitivity(Number(e.target.value))}
-                  className="w-40 accent-[#ffcf6b] cursor-pointer"
-                />
-                <span className="font-mono-num w-10 text-right text-[#fff7dd]">
-                  {(sensitivity * 1000).toFixed(1)}
-                </span>
-              </div>
-
+              {/* Control Mode Switcher (Auto / Mobile Touch / Desktop KB+Mouse) */}
               <div>
-                <span className="block text-[#c5dcd4] mb-1.5">下蹲键位（防止 Ctrl+W 误关页签）</span>
+                <span className="block text-[#c5dcd4] mb-1.5">
+                  操控模式（当前：{hud.touchControlsActive ? '手机触控' : '电脑键鼠'}）
+                </span>
                 <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-[#ffdfa9]/28 bg-[#071e2a]/85 p-1">
                   {(
                     [
-                      { id: 'c-toggle', label: 'C 切换 (推荐)' },
-                      { id: 'c-hold', label: 'C 按住下蹲' },
-                      { id: 'ctrl-hold', label: 'Ctrl / C 按住' },
+                      { id: 'auto', label: '自动识别' },
+                      { id: 'on', label: '手机触控' },
+                      { id: 'off', label: '电脑键鼠' },
                     ] as const
                   ).map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => onChangeCrouchBinding(opt.id)}
-                      className={`rounded-[6px] px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        hud.crouchBinding === opt.id
-                          ? 'bg-[#ffcf6b] text-[#173036]'
+                      onClick={() => onChangeTouchMode(opt.id)}
+                      className={`min-h-[36px] rounded-[6px] px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        hud.touchMode === opt.id
+                          ? 'bg-[#83ebc1] text-[#102d36]'
                           : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
                       }`}
                     >
@@ -575,20 +572,89 @@ export function LobbyOverlay({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[#b9d4cb]">
-                <div>B — 军备商店 (1-9/0 速购)</div>
-                <div>E — 搜索秘宝盒与掉落包</div>
-                <div>右键 — AWP 双倍开镜</div>
-                <div>4 / 5 / 6 / 7 — 烟 / 闪 / 火</div>
-                <div>W + X 冲刺 · Z 前滚 · 松键急停</div>
-                <div>
-                  {hud.crouchBinding === 'c-toggle'
-                    ? 'C 切换下蹲 · Shift 静步'
-                    : hud.crouchBinding === 'c-hold'
-                      ? 'C 按住下蹲 · Shift 静步'
-                      : 'Ctrl / C 下蹲 · Shift 静步'}
-                </div>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="sens-slider" className="text-[#c5dcd4] whitespace-nowrap">
+                  {hud.touchControlsActive ? '触控转向灵敏度' : '鼠标灵敏度'}
+                </label>
+                <input
+                  id="sens-slider"
+                  type="range"
+                  min={0.0008}
+                  max={0.005}
+                  step={0.0002}
+                  value={sensitivity}
+                  onChange={(e) => onChangeSensitivity(Number(e.target.value))}
+                  className="w-36 sm:w-40 accent-[#ffcf6b] cursor-pointer"
+                />
+                <span className="font-mono-num w-10 text-right text-[#fff7dd]">
+                  {(sensitivity * 1000).toFixed(1)}
+                </span>
               </div>
+
+              {hud.touchControlsActive ? (
+                <div className="rounded-[8px] border border-[#83ebc1]/35 bg-[#0c353a]/80 px-3 py-2 text-[11px] leading-relaxed text-[#dcf7eb]">
+                  左摇杆移动（推至顶端自动冲刺）· 右半屏滑动瞄准 · 按住开火键可边开枪边拖屏压枪 · 支持四向翻滚、开镜、投掷高低抛与点击雷达展开全图。
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <span className="block text-[#c5dcd4] mb-1.5">下蹲键位（防止 Ctrl+W 误关页签）</span>
+                    <div className="grid grid-cols-3 gap-1 rounded-[8px] border border-[#ffdfa9]/28 bg-[#071e2a]/85 p-1">
+                      {(
+                        [
+                          { id: 'c-toggle', label: 'C 切换 (推荐)' },
+                          { id: 'c-hold', label: 'C 按住下蹲' },
+                          { id: 'ctrl-hold', label: 'Ctrl / C 按住' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeCrouchBinding(opt.id)}
+                          className={`rounded-[6px] px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            hud.crouchBinding === opt.id
+                              ? 'bg-[#ffcf6b] text-[#173036]'
+                              : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#ffcf6b]/35 bg-[#123342]/80 px-3 py-2">
+                    <span className="text-[#e2f0e8]">自定义移动 / 四向翻滚 / 手雷 / 交互等全部键位</span>
+                    <button
+                      type="button"
+                      onClick={onOpenKeybinds}
+                      className="rounded-[7px] border border-[#ffcf6b]/70 bg-[#ffcf6b]/20 px-3 py-1 text-xs font-bold text-[#ffe093] hover:bg-[#ffcf6b]/35 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      打开按键设置
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[#b9d4cb]">
+                    <div>{formatKeyCode(kb.buyMenu)} — 军备商店 (1-9/0 速购)</div>
+                    <div>{formatKeyCode(kb.interact)} — 开箱 / 抢核能激光炮</div>
+                    <div>右键 — AWP 双倍开镜(需急停)</div>
+                    <div>
+                      {formatKeyCode(kb.grenadeSmoke)}/{formatKeyCode(kb.grenadeFlash)}/
+                      {formatKeyCode(kb.grenadeMolotov)}/{formatKeyCode(kb.grenadeFrag)} — 烟/闪/火/雷
+                    </div>
+                    <div>
+                      方向键 + {formatKeyCode(kb.roll)} 四向翻滚 · {formatKeyCode(kb.sprint)} 冲刺
+                    </div>
+                    <div>
+                      {hud.crouchBinding === 'c-toggle'
+                        ? `${formatKeyCode(kb.crouch)} 切换下蹲 · ${formatKeyCode(kb.walk)} 静步`
+                        : hud.crouchBinding === 'c-hold'
+                          ? `${formatKeyCode(kb.crouch)} 按住下蹲 · ${formatKeyCode(kb.walk)} 静步`
+                          : `Ctrl / ${formatKeyCode(kb.crouch)} 下蹲 · ${formatKeyCode(kb.walk)} 静步`}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

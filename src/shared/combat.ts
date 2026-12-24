@@ -112,10 +112,23 @@ export function resolveArmorDamage(params: {
   let totalArmorAbsorbed = 0;
   let appliedHp = 0;
 
+  if (weaponKey === 'laser_cannon') {
+    const applied = Math.max(1, rawTotal);
+    const brokenArmor = Math.min(curArmor, 100);
+    return {
+      appliedHp: applied,
+      armorAbsorbed: brokenArmor,
+      armorAfter: Math.max(0, curArmor - brokenArmor),
+      hasHelmetAfter: false,
+      rawTotal,
+    };
+  }
+
   // 1. Headshot portion
   if (headRaw > 0) {
     const helmetBlocks =
       weaponKey !== 'molotov' &&
+      weaponKey !== 'frag' &&
       weaponKey !== 'awp' &&
       weaponKey !== 'ak47' &&
       weaponKey !== 'deagle' &&
@@ -135,7 +148,8 @@ export function resolveArmorDamage(params: {
   // 2. Body portion
   if (bodyRaw > 0) {
     if (weaponKey !== 'molotov' && curArmor > 0) {
-      const wantedAbsorb = Math.round(bodyRaw * 0.24);
+      const ratio = weaponKey === 'frag' ? 0.18 : 0.24;
+      const wantedAbsorb = Math.round(bodyRaw * ratio);
       const absorbed = Math.min(curArmor, wantedAbsorb);
       curArmor -= absorbed;
       totalArmorAbsorbed += absorbed;

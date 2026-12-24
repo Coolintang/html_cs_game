@@ -51,6 +51,16 @@ interface ServerPlayer {
   weaponKey: string;
 }
 
+interface NukeDropState {
+  dropId: string;
+  x: number;
+  y: number;
+  z: number;
+  zoneName: string;
+  claimedBy: string | null;
+  claimedByName: string | null;
+}
+
 interface RoomState {
   mapId: MapId;
   gameMode: GameMode;
@@ -61,6 +71,9 @@ interface RoomState {
   tScore: number;
   teamWinner: TeamId | null;
   openedCrates: Set<string>;
+  destroyedObstacles: Set<string>;
+  activeNukeDrop: NukeDropState | null;
+  nextNukeDropAt: number;
   processedShots: Map<string, number>;
   raidStartedAt: number;
   players: Map<string, ServerPlayer>;
@@ -84,6 +97,7 @@ const ITEM_COSTS: Record<string, number> = {
   smoke: 150,
   flash: 150,
   molotov: 200,
+  frag: 200,
 };
 
 const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string }> = {
@@ -97,9 +111,31 @@ const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string
   ak47: { body: 40, head: 120, label: 'AK-47' },
   negev: { body: 34, head: 92, label: 'Negev' },
   awp: { body: 125, head: 280, label: 'AWP' },
+  laser_cannon: { body: 360, head: 500, label: '核能激光炮' },
   knife: { body: 155, head: 185, label: 'M9 Bayonet' },
   molotov: { body: 22, head: 22, label: '燃烧弹' },
+  frag: { body: 112, head: 112, label: '破片手雷' },
 };
+
+let nukeDropSeq = 1;
+const NUKE_ZONE_NAMES = ['中央交火区', 'A区补给枢纽', 'B区高地要塞', '西翼风道口', '东翼广场', '核心抢夺点'];
+
+function createRandomNukeDrop(mapId: MapId): NukeDropState {
+  const m = field(mapId);
+  const candidates: Array<[number, number]> = [...(m.sites ?? []), ...(m.goals ?? [])];
+  const idx = Math.floor(Math.random() * Math.max(1, candidates.length));
+  const [x, z] = candidates[idx] ?? [0, 0];
+  const zoneName = NUKE_ZONE_NAMES[idx % NUKE_ZONE_NAMES.length];
+  return {
+    dropId: `nuke-${Date.now()}-${nukeDropSeq++}`,
+    x,
+    y: 0,
+    z,
+    zoneName,
+    claimedBy: null,
+    claimedByName: null,
+  };
+}
 
 const rooms = new Map<string, RoomState>();
 let nextPlayerSeq = 1;
@@ -140,6 +176,9 @@ function getOrCreateRoom(
       tScore: 0,
       teamWinner: null,
       openedCrates: new Set<string>(),
+      destroyedObstacles: new Set<string>(),
+      activeNukeDrop: null,
+      nextNukeDropAt: Date.now() + 18000 + Math.floor(Math.random() * 14000),
       processedShots: new Map<string, number>(),
       raidStartedAt: Date.now(),
       players: new Map<string, ServerPlayer>(),
@@ -480,6 +519,8 @@ async function startServer() {
             tScore: room.tScore,
             teamWinner: room.teamWinner,
             openedCrates: Array.from(room.openedCrates),
+            destroyedObstacles: Array.from(room.destroyedObstacles),
+            activeNukeDrop: room.activeNukeDrop,
             raidTimeLeft,
             spawn: { x: player.x, y: player.y, z: player.z, yaw: player.yaw },
             stats: getLobbyStats(),
@@ -499,7 +540,7 @@ async function startServer() {
         player.yaw = clampNum(msg.yaw, -100, 100, player.yaw);
         player.pitch = clampNum(msg.pitch, -1.6, 1.6, 0);
         player.crouching = Boolean(msg.crouching);
-        player.tactical = Math.round(clampNum(msg.m,0,300,0));
+        player.tactical = Math.round(clampNum(msg.m, 0, 600, 0));
         if (typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPON_MAX_DMG) {
           player.weaponKey = msg.weaponKey;
         }
@@ -573,12 +614,64 @@ async function startServer() {
         const crateId = sanitizeText(msg.crateId, '', 48);
         if (!crateId || room.openedCrates.has(crateId)) return;
         room.openedCrates.add(crateId);
+        const bonusScore = clampNum(msg.scoreBonus, 0, 1500, 0);
+        if (bonusScore > 0) {
+          player.score = clampNum(player.score + Math.round(bonusScore), -5000, 999999, player.score);
+        }
         broadcastRoom(player.roomId, {
           type: 'crateOpened',
           crateId,
           openerId: player.id,
           openerName: player.name,
         });
+      } else if (msg.type === 'claimNuke') {
+        const room = rooms.get(player.roomId);
+        if (!room || room.gameMode !== 'extraction' || !player.alive) return;
+        const dropId = sanitizeText(msg.dropId, '', 48);
+        if (!room.activeNukeDrop || room.activeNukeDrop.claimedBy || room.activeNukeDrop.dropId !== dropId) {
+          return;
+        }
+        room.activeNukeDrop.claimedBy = player.id;
+        room.activeNukeDrop.claimedByName = player.name;
+        room.nextNukeDropAt = Date.now() + 75000 + Math.floor(Math.random() * 25000);
+        broadcastRoom(player.roomId, {
+          type: 'nukeClaimed',
+          dropId,
+          claimerId: player.id,
+          claimerName: player.name,
+          zoneName: room.activeNukeDrop.zoneName,
+        });
+      } else if (msg.type === 'laserBeam') {
+        const room = rooms.get(player.roomId);
+        if (!room || !player.alive) return;
+        if (!Array.isArray(msg.from) || !Array.isArray(msg.to)) return;
+        const rawIds: unknown[] = Array.isArray(msg.destroyedIds) ? msg.destroyedIds : [];
+        const destroyedIds: string[] = [];
+        for (const item of rawIds) {
+          if (typeof item === 'string' && /^obs-\d{1,4}$/.test(item) && destroyedIds.length < 24) {
+            room.destroyedObstacles.add(item);
+            destroyedIds.push(item);
+          }
+        }
+        broadcastRoom(
+          player.roomId,
+          {
+            type: 'laserBeam',
+            shooterId: player.id,
+            from: [
+              clampNum(msg.from[0], -bounds08.limitX - 2, bounds08.limitX + 2),
+              clampNum(msg.from[1], -5, 28),
+              clampNum(msg.from[2], -bounds08.limitZ - 2, bounds08.limitZ + 2),
+            ],
+            to: [
+              clampNum(msg.to[0], -280, 280),
+              clampNum(msg.to[1], -20, 90),
+              clampNum(msg.to[2], -280, 280),
+            ],
+            destroyedIds,
+          },
+          player.id
+        );
       } else if (msg.type === 'extractSuccess') {
         const room = rooms.get(player.roomId);
         if (!room || room.gameMode !== 'extraction' || !player.alive) return;
@@ -600,7 +693,10 @@ async function startServer() {
         const elapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
         if (room.players.size <= 1 || elapsed >= EXTRACTION_RAID_SEC - 5) {
           room.openedCrates.clear();
+          room.destroyedObstacles.clear();
+          room.activeNukeDrop = null;
           room.raidStartedAt = Date.now();
+          room.nextNukeDropAt = Date.now() + 18000 + Math.floor(Math.random() * 14000);
           broadcastRoom(player.roomId, {
             type: 'raidReset',
             raidTimeLeft: EXTRACTION_RAID_SEC,
@@ -633,7 +729,10 @@ async function startServer() {
       } else if (msg.type === 'grenade') {
         if (!player.alive) return;
         const gType =
-          msg.grenadeType === 'smoke' || msg.grenadeType === 'flash' || msg.grenadeType === 'molotov'
+          msg.grenadeType === 'smoke' ||
+          msg.grenadeType === 'flash' ||
+          msg.grenadeType === 'molotov' ||
+          msg.grenadeType === 'frag'
             ? msg.grenadeType
             : 'smoke';
         if (!Array.isArray(msg.origin) || !Array.isArray(msg.vel)) return;
@@ -682,7 +781,7 @@ async function startServer() {
           rejectReceipt('target_dead');
           return;
         }
-        if (target.id === player.id && msg.weaponKey !== 'molotov') {
+        if (target.id === player.id && msg.weaponKey !== 'molotov' && msg.weaponKey !== 'frag') {
           rejectReceipt('self_hit');
           return;
         }
@@ -722,9 +821,10 @@ async function startServer() {
         // Support split bodyDmg / headDmg (fixes Nova mixed-pellet inflation!) with legacy dmg fallback
         let bodyDmg = 0;
         let headDmg = 0;
+        const noHead = wKey === 'molotov' || wKey === 'frag';
         if (typeof msg.bodyDmg === 'number' || typeof msg.headDmg === 'number') {
           bodyDmg = clampNum(msg.bodyDmg ?? 0, 0, spec.body, 0);
-          headDmg = wKey === 'molotov' ? 0 : clampNum(msg.headDmg ?? 0, 0, spec.head, 0);
+          headDmg = noHead ? 0 : clampNum(msg.headDmg ?? 0, 0, spec.head, 0);
           // Clamp total combined damage for multi-pellet weapons (Nova max 8 pellets)
           if (bodyDmg + headDmg > spec.head) {
             const scale = spec.head / Math.max(1, bodyDmg + headDmg);
@@ -732,7 +832,7 @@ async function startServer() {
             headDmg = Math.round(headDmg * scale);
           }
         } else {
-          const isHeadLegacy = Boolean(msg.isHead) && wKey !== 'molotov';
+          const isHeadLegacy = Boolean(msg.isHead) && !noHead;
           const rawLegacy = clampNum(msg.dmg, 1, isHeadLegacy ? spec.head : spec.body, 25);
           if (isHeadLegacy) headDmg = rawLegacy;
           else bodyDmg = rawLegacy;
@@ -900,7 +1000,24 @@ async function startServer() {
         const elapsed = Math.floor((serverTime - room.raidStartedAt) / 1000);
         if (elapsed >= EXTRACTION_RAID_SEC) {
           room.openedCrates.clear();
+          room.destroyedObstacles.clear();
+          room.activeNukeDrop = null;
           room.raidStartedAt = serverTime;
+          room.nextNukeDropAt = serverTime + 18000 + Math.floor(Math.random() * 14000);
+        } else if (
+          serverTime >= room.nextNukeDropAt &&
+          (!room.activeNukeDrop || room.activeNukeDrop.claimedBy) &&
+          EXTRACTION_RAID_SEC - elapsed > 20
+        ) {
+          room.activeNukeDrop = createRandomNukeDrop(room.mapId);
+          room.nextNukeDropAt = serverTime + 95000;
+          const dropPayload = JSON.stringify({
+            type: 'nukeDrop',
+            drop: room.activeNukeDrop,
+          });
+          room.players.forEach((p) => {
+            if (p.ws.readyState === WebSocket.OPEN) p.ws.send(dropPayload);
+          });
         }
       }
       const raidTimeLeft =
@@ -919,6 +1036,7 @@ async function startServer() {
         teamWinner: room.teamWinner,
         raidTimeLeft,
         openedCrates: room.gameMode === 'extraction' ? Array.from(room.openedCrates) : undefined,
+        activeNukeDrop: room.gameMode === 'extraction' ? room.activeNukeDrop : undefined,
         players,
       });
       room.players.forEach((p) => {
