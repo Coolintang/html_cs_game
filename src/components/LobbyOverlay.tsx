@@ -1,3 +1,5 @@
+// SKYPORT08
+
 import { useState } from 'react';
 import {
   BotIcon as Bot,
@@ -578,7 +580,7 @@ export function LobbyOverlay({
                 <div>E — 搜索秘宝盒与掉落包</div>
                 <div>右键 — AWP 双倍开镜</div>
                 <div>4 / 5 / 6 / 7 — 烟 / 闪 / 火</div>
-                <div>下蹲 — 穿行宽畅地下风道</div>
+                <div>W + X 冲刺 · Z 前滚 · 松键急停</div>
                 <div>
                   {hud.crouchBinding === 'c-toggle'
                     ? 'C 切换下蹲 · Shift 静步'
@@ -606,7 +608,7 @@ export function LobbyOverlay({
         >
           <span style={{ fontFamily: 'Georgia, serif' }}>{currentMap.englishName}</span>
           <span aria-hidden="true">·</span>
-          <span>{MAP_WEATHER[mapId]}</span>
+          <span>{MAP_WEATHER[mapId]}</span></div><div className="mt-2 text-xs text-[#fff4c8]">{currentMap.tagline}
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+// SKYPORT08
+import {field} from './SkyportMaps.mjs';
 import * as THREE from 'three';
 import type { MapId } from './types';
 
@@ -235,7 +237,9 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
   const g = c.getContext('2d')!;
   const rand = seededRandom(mapId === 'dust2' ? 79121 : mapId === 'mirage' ? 44201 : 88317);
 
-  // Map world coordinates [-44..44] -> [0..1024]
+  // Canvas 使用标准化坐标，按真实地图反算路线。
+  const layout08=field(mapId);
+  const routes08: number[][] = layout08.roads.concat(layout08.sites.map(([x,z]:number[])=>[x,z,10,10])).map(([x,z,w,d]:number[])=>[x*44/layout08.halfX,z*44/layout08.halfZ,w*44/layout08.halfX,d*44/layout08.halfZ]);
   g.save();
   g.scale(N / 88, N / 88);
   g.translate(44, 44);
@@ -261,13 +265,7 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
         g.strokeRect(x, z, 4, 4);
       }
     }
-    // Warm sunlit pier promenade roads
-    for (const [x, z, w, d] of [
-      [0, 0, 9.5, 82],
-      [0, 0, 82, 8.5],
-      [-26, 0, 7.5, 62],
-      [26, 0, 7.5, 62],
-    ]) {
+    for (const [x,z,w,d] of routes08){
       g.fillStyle = '#d9c89f';
       g.fillRect(x - w / 2, z - d / 2, w, d);
       g.strokeStyle = '#9aa89e';
@@ -311,13 +309,7 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
       g.lineTo(44, z);
       g.stroke();
     }
-    // Sunlit central courtyard & avenue runners
-    for (const [x, z, w, d] of [
-      [0, 0, 10, 82],
-      [0, 0, 82, 8.5],
-      [-26, -22, 16, 16],
-      [26, 22, 16, 16],
-    ]) {
+    for (const [x,z,w,d] of routes08){
       g.fillStyle = '#f5dbb0';
       g.fillRect(x - w / 2, z - d / 2, w, d);
       g.strokeStyle = '#c47b4a88';
@@ -349,16 +341,7 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
     }
 
     // Windpost warm ochre village avenues, mid plaza, and A/B courtyards
-    const roads: Array<[number, number, number, number]> = [
-      [0, 0, 10.5, 82], // Main North-South Village High Street
-      [0, 0, 80, 9.0], // Central East-West Cross Road
-      [-26, 0, 8.2, 66], // West Long / Site A lane
-      [26, 0, 8.2, 66], // East Long / Site B lane
-      [0, 32, 66, 10.5], // CT South Camp Plaza
-      [0, -32, 66, 10.5], // T North Windmill Plaza
-      [-28, -24, 15, 14], // Site A Courtyard
-      [28, 24, 15, 14], // Site B Courtyard
-    ];
+    const roads = routes08;
     for (const [x, z, w, d] of roads) {
       g.fillStyle = '#eed29c';
       g.fillRect(x - w / 2, z - d / 2, w, d);

@@ -1,3 +1,5 @@
+// SKYPORT08
+import {field,drawField,batchDetails} from './SkyportMaps.mjs';
 import * as THREE from 'three';
 import { createAnimeSkyTexture, type ArenaMaterials } from './materials';
 import type { MapId, RadarBox, TeamId } from './types';
@@ -271,7 +273,7 @@ export function buildArenaMap(
       const span = isLongX ? w : d;
       const winY = Math.min(h - 1.15, Math.max(2.95, h * 0.62));
       const count = span >= 40 ? 6 : span >= 10 ? 2 : 1;
-      const faces = Math.abs(x) > 40 || Math.abs(z) > 40
+      const faces = !onRadar
         ? [isLongX ? (z < 0 ? 1 : -1) : x < 0 ? 1 : -1]
         : [-1, 1];
 
@@ -783,7 +785,7 @@ export function buildArenaMap(
   outerGround.receiveShadow = true;
   arenaRoot.add(outerGround);
 
-  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(88, 88)), innerGroundMat);
+  const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2*field(mapId).halfX, 2*field(mapId).halfZ)), innerGroundMat);
   innerGround.rotation.x = -Math.PI / 2;
   innerGround.position.y = 0;
   innerGround.receiveShadow = true;
@@ -791,239 +793,12 @@ export function buildArenaMap(
   arenaRoot.add(innerGround);
   wallMeshes.push(innerGround);
 
-  // Decorative Windpost wall-mounted street lanterns (high at y = 3.8m along inner perimeter, zero collision!)
-  const lanternBracketGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.12, 0.65));
-  const lanternCapGeo = trackGeo(new THREE.ConeGeometry(0.32, 0.26, 4));
-  const lanternBulbGeo = trackGeo(new THREE.BoxGeometry(0.3, 0.42, 0.3));
-  for (const [lx, lz, rotY] of [
-    [-22, -43.6, 0],
-    [22, -43.6, 0],
-    [-22, 43.6, Math.PI],
-    [22, 43.6, Math.PI],
-    [-43.6, -22, Math.PI / 2],
-    [-43.6, 22, Math.PI / 2],
-    [43.6, -22, -Math.PI / 2],
-    [43.6, 22, -Math.PI / 2],
-  ]) {
-    const lantern = new THREE.Group();
-    lantern.position.set(lx, 3.9, lz);
-    lantern.rotation.y = rotY;
-    const arm = new THREE.Mesh(lanternBracketGeo, mats.crateTrim);
-    arm.position.set(0, 0.2, 0.32);
-    const cap = new THREE.Mesh(lanternCapGeo, mats.crateTrim);
-    cap.position.set(0, 0.12, 0.56);
-    cap.rotation.y = Math.PI / 4;
-    const bulb = new THREE.Mesh(lanternBulbGeo, mats.lanternGlow);
-    bulb.position.set(0, -0.14, 0.56);
-    lantern.add(arm, cap, bulb);
-    arenaRoot.add(lantern);
-  }
 
-  // Outer stone garden walls
-  addWall(0, 0, -45, 92, 6.2, 2.2, true, false);
-  addWall(0, 0, 45, 92, 6.2, 2.2, true, false);
-  addWall(-45, 0, 0, 2.2, 6.2, 90, true, false);
-  addWall(45, 0, 0, 2.2, 6.2, 90, true, false);
+  const layout = field(mapId)
+  const X = layout.halfX, Z = layout.halfZ
+  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
+  const spawnPoints = layout.spawns.map((s: any)=>({pos:new THREE.Vector3(s.x,0,s.z), yaw:s.yaw,team:s.team as TeamId}))
 
-  // Corner Miyazaki stone watchtowers with pitched terracotta tile roofs!
-  const roofGeo = trackGeo(new THREE.ConeGeometry(5.1, 3.6, 4));
-  for (const [tx, tz] of [
-    [-45, -45],
-    [45, -45],
-    [-45, 45],
-    [45, 45],
-  ]) {
-    const tower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 10.6, 6.4)), wallMat);
-    tower.position.set(tx, 5.3, tz);
-    tower.castShadow = true;
-    addInkEdges(tower);
-    arenaRoot.add(tower);
-
-    const roof = new THREE.Mesh(roofGeo, mats.roofTile);
-    roof.position.set(tx, 12.3, tz);
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
-    addInkEdges(roof, 24);
-    arenaRoot.add(roof);
-  }
-
-  // Painted courtyard site emblems
-  const siteAMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteADecal);
-  siteAMesh.rotation.x = -Math.PI / 2;
-  siteAMesh.position.set(-28, 0.025, -24);
-  arenaRoot.add(siteAMesh);
-
-  const siteBMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.5, 5.5)), mats.siteBDecal);
-  siteBMesh.rotation.x = -Math.PI / 2;
-  siteBMesh.position.set(28, 0.025, 24);
-  arenaRoot.add(siteBMesh);
-
-  if (mapId === 'dust2') {
-    addWall(-15.5, 0, -12, 11, 5.0, 2.6);
-    addWall(15.5, 0, -12, 11, 5.0, 2.6);
-    addWall(-15.5, 0, 12, 11, 5.0, 2.6);
-    addWall(15.5, 0, 12, 11, 5.0, 2.6);
-
-    // Elevated Skybridge spanning East-West across Mid courtyard (y = 4.2m)
-    addSkybridge(0, 4.2, 0, 28, 3.8, 'x');
-    addRamp(-23, -14, -1.9, 1.9, 0, 4.2, 'x');
-    addRamp(14, 23, -1.9, 1.9, 4.2, 0, 'x');
-
-    // Walkable copper pipe FLUSH with West container top (yTop = 3.24 vs container 3.22!) + ramp onto container
-    addWalkablePipe('d2-pipe-w', -28, 2.6, -12.5, 15.6, 'z', 0.62);
-    addRamp(-29.5, -26.5, 4.8, 12.8, 3.22, 0, 'z');
-
-    // Wide 3.0m crouch-crawl wind tunnels (2.52m inner passage, zero snagging!)
-    addVentTunnel('d2-vent-w', -36, 0, 14, 'z');
-    addVentTunnel('d2-vent-e', 36, 0, 14, 'z');
-
-    // Wind-crystal jump pads launching onto Mid skybridge
-    addJumpPad('jp-south', 0, 0, 18, 13.8, 0, -4.5);
-    addJumpPad('jp-north', 0, 0, -18, 13.8, 0, 4.5);
-
-    // Spirited Wind-Shrine portals
-    addPortalPair('p-dust-a', -36, 0, -33, Math.PI * 0.75, 'p-dust-b', 36, 0, 33, -Math.PI * 0.25);
-
-    // Ground cover crates & harbor containers
-    addCrate(0, 0, 0, 3.4, 1.8, 3.4);
-    addContainer(-28, 0, 0, 3.6, 3.2, 9.6, 'blue');
-    addContainer(28, 0, 0, 3.6, 3.2, 9.6, 'rust');
-    addCrate(-10, 0, -26, 3.0, 2.1, 3.0);
-    addWall(12, 0, -28, 6.2, 4.2, 2.4);
-    addWall(-12, 0, 28, 6.2, 4.2, 2.4);
-    addCrate(10, 0, 26, 3.0, 2.1, 3.0);
-    addBarrier(-7.5, -5.5, 4.2, 0);
-    addBarrier(7.5, 5.5, 4.2, 0);
-  } else if (mapId === 'warehouse') {
-    addContainer(-12, 0, -14, 3.6, 3.2, 11, 'blue');
-    addContainer(12, 0, 14, 3.6, 3.2, 11, 'rust');
-    addContainer(14, 0, -16, 10.5, 3.2, 3.6, 'olive');
-    addContainer(-14, 0, 16, 10.5, 3.2, 3.6, 'blue');
-
-    // Elevated central cross Skybridge (y = 4.2m) with dual ramps
-    addSkybridge(0, 4.2, 0, 4.2, 30, 'z');
-    addRamp(-2.1, 2.1, 15, 24, 4.2, 0, 'z');
-    addRamp(-2.1, 2.1, -24, -15, 0, 4.2, 'z');
-
-    // Twin walkable copper pipes FLUSH with container roofs (yTop = 3.24, under-pipe clearance 1.98m!)
-    addWalkablePipe('wh-pipe-w', -18.5, 2.6, 0, 28.4, 'z', 0.62);
-    addWalkablePipe('wh-pipe-e', 18.5, 2.6, 0, 28.4, 'z', 0.62);
-
-    // Wide 3.0m central wind tunnel underneath skybridge (zero column interference)
-    addVentTunnel('wh-vent-mid', 0, 0, 14, 'x');
-
-    // Wind-crystal jump pads launching onto container roofs & pipes
-    addJumpPad('jp-wh-w', -26, 0, 0, 13.6, 4.2, 0);
-    addJumpPad('jp-wh-e', 26, 0, 0, 13.6, -4.2, 0);
-    addJumpPad('jp-wh-mid', -8, 0, 8, 13.6, 3.2, -3.2);
-
-    addPortalPair('p-wh-nw', -35, 0, -31, Math.PI * 0.85, 'p-wh-se', 35, 0, 31, -Math.PI * 0.15);
-
-    addContainer(-30, 0, -12, 3.6, 3.2, 11, 'olive');
-    addContainer(30, 0, 12, 3.6, 3.2, 11, 'blue');
-
-    for (const bz of [-22, 0, 22]) {
-      const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(88, 0.7, 0.9)), mats.crateTrim);
-      beam.position.set(0, 10.4, bz);
-      addInkEdges(beam);
-      arenaRoot.add(beam);
-    }
-
-    addBarrier(-12, -28, 5.5, 0);
-    addBarrier(12, 28, 5.5, 0);
-  } else {
-    // Twilight Courtyard (Mirage) — wide 3.8m cross skybridge openings flush with aqueduct pipes!
-    addSkybridge(0, 4.0, 0, 10, 10, 'cross');
-    addRamp(-14, -5, -2.0, 2.0, 0, 4.0, 'x');
-    addRamp(5, 14, -2.0, 2.0, 4.0, 0, 'x');
-
-    // Overhead palace copper aqueducts flush with skybridge (yTop = 4.02, under-pipe clearance 2.76m!)
-    addWalkablePipe('mr-pipe-n', 0, 3.38, -14, 18.2, 'z', 0.62);
-    addWalkablePipe('mr-pipe-s', 0, 3.38, 14, 18.2, 'z', 0.62);
-
-    // Wide 3.0m courtyard secret passages
-    addVentTunnel('mr-vent-w', -24, 0, 14, 'z');
-    addVentTunnel('mr-vent-e', 24, 0, 14, 'z');
-
-    addJumpPad('jp-mir-sw', -16, 0, 20, 14.0, 4.5, -4.5);
-    addJumpPad('jp-mir-ne', 16, 0, -20, 14.0, -4.5, 4.5);
-
-    addPortalPair('p-mir-a', -34, 0, -26, Math.PI * 0.65, 'p-mir-b', 34, 0, 26, -Math.PI * 0.35);
-
-    for (const [px, pz] of [
-      [-14, -14],
-      [14, -14],
-      [-14, 14],
-      [14, 14],
-    ]) {
-      addWall(px, 0, pz, 3.2, 7.6, 3.2);
-    }
-
-    addWall(-10, 0, -28, 10, 4.2, 2.4);
-    addWall(10, 0, 28, 10, 4.2, 2.4);
-    addCrate(16, 0, -27, 3.2, 2.1, 3.2);
-    addCrate(-16, 0, 27, 3.2, 2.1, 3.2);
-    addBarrier(-18, -22, 4.5, 0);
-    addBarrier(18, 22, 4.5, 0);
-  }
-
-  // --- SKYPORT 07 TACTICAL PROPS (cargo, aid, lantern, cell, carbine; zero collider obstruction!) ---
-  // CT & T Spawn Supply Depots tucked cleanly along North/South perimeter walls (z = ±41.8, well behind ±36 spawns)
-  for (const sideZ of [1, -1]) {
-    const zBase = sideZ * 41.8;
-    const faceYaw = sideZ > 0 ? 0 : Math.PI;
-    // West depot: cargo crate + resting Skyport carbine + field aid kit + guiding lantern
-    addSkyportProp('cargo', -8.2, 0, zBase, faceYaw + 0.14, 1.2);
-    addSkyportProp('carbine', -8.2, 1.03, zBase, faceYaw + 0.35, 1.25, 0, Math.PI / 2);
-    addSkyportProp('aid', -6.85, 0, zBase + sideZ * 0.1, faceYaw - 0.25, 1.25);
-    addSkyportProp('lantern', -10.2, 0, zBase + sideZ * 0.2, faceYaw, 1.18);
-    // East depot: cargo crate + aid kit atop + energy cell + guiding lantern
-    addSkyportProp('cargo', 8.2, 0, zBase, faceYaw - 0.16, 1.2);
-    addSkyportProp('aid', 8.2, 0.97, zBase, faceYaw + 0.38, 1.2);
-    addSkyportProp('cell', 6.85, 0, zBase + sideZ * 0.15, faceYaw + 0.4, 1.3);
-    addSkyportProp('lantern', 10.2, 0, zBase + sideZ * 0.2, faceYaw, 1.18);
-  }
-
-  // Map-specific Skyport tactical cover accents (mounted atop existing crates/containers & safe ramp flanks)
-  if (mapId === 'dust2') {
-    addSkyportProp('cargo', 0, 1.8, 0, 0.42, 1.08);
-    addSkyportProp('aid', -1.0, 1.8, 0.85, 0.28, 1.15);
-    addSkyportProp('cell', 1.0, 1.8, -0.85, -0.3, 1.25);
-    addSkyportProp('lantern', -10, 2.1, -26, 0.2, 1.05);
-    addSkyportProp('aid', -10.8, 2.1, -25.2, 0.55, 1.1);
-    addSkyportProp('lantern', 10, 2.1, 26, -0.2, 1.05);
-    addSkyportProp('aid', 10.8, 2.1, 25.2, -0.55, 1.1);
-    addSkyportProp('lantern', -23.5, 0, -3.2, 0, 1.15);
-    addSkyportProp('lantern', -23.5, 0, 3.2, 0, 1.15);
-    addSkyportProp('lantern', 23.5, 0, -3.2, Math.PI, 1.15);
-    addSkyportProp('lantern', 23.5, 0, 3.2, Math.PI, 1.15);
-  } else if (mapId === 'warehouse') {
-    addSkyportProp('cargo', -12, 3.2, -14, 0.22, 1.15);
-    addSkyportProp('cell', -12, 3.2, -12.3, 0.5, 1.3);
-    addSkyportProp('lantern', -12, 3.2, -16.2, 0, 1.08);
-    addSkyportProp('cargo', 12, 3.2, 14, -0.22, 1.15);
-    addSkyportProp('aid', 12, 3.2, 12.3, -0.4, 1.2);
-    addSkyportProp('lantern', 12, 3.2, 16.2, Math.PI, 1.08);
-    addSkyportProp('lantern', -3.2, 0, 24.5, 0, 1.15);
-    addSkyportProp('lantern', 3.2, 0, 24.5, 0, 1.15);
-    addSkyportProp('lantern', -3.2, 0, -24.5, Math.PI, 1.15);
-    addSkyportProp('lantern', 3.2, 0, -24.5, Math.PI, 1.15);
-  } else {
-    addSkyportProp('cargo', 16, 2.1, -27, 0.35, 1.12);
-    addSkyportProp('aid', 14.9, 2.1, -26.2, 0.6, 1.15);
-    addSkyportProp('lantern', 16.9, 2.1, -27.9, 0, 1.05);
-    addSkyportProp('cargo', -16, 2.1, 27, -0.35, 1.12);
-    addSkyportProp('aid', -14.9, 2.1, 26.2, -0.6, 1.15);
-    addSkyportProp('lantern', -16.9, 2.1, 27.9, Math.PI, 1.05);
-    addSkyportProp('lantern', 4.1, 4.0, 4.1, 0, 1.05);
-    addSkyportProp('lantern', -4.1, 4.0, -4.1, Math.PI, 1.05);
-    addSkyportProp('lantern', -14.5, 0, -3.2, 0, 1.15);
-    addSkyportProp('lantern', 14.5, 0, 3.2, Math.PI, 1.15);
-  }
-
-  // --- WINDPOST PASTORAL ARCHITECTURE & LANDMARKS (zero gameplay collider obstruction!) ---
-
-  // 1. Detailed Windpost Ghibli Cottage (cream plaster, terracotta gable roof, chimney, shuttered windows, flowerboxes, canopy door)
   const addWindpostCottage = (
     cx: number,
     cz: number,
@@ -1265,27 +1040,14 @@ export function buildArenaMap(
     }
   };
 
-  // Place iconic Windmill + Perimeter Windpost Cottages + Ranch Fences (outside ±45m walls, 0 collision risk)
-  addWindmill(mapId === 'warehouse' ? -10 : 8, -60, 0.18);
 
-  addWindpostCottage(-59, -18, Math.PI / 2, 10, 6.2, 7.6, false);
-  addWindpostCottage(59, 16, -Math.PI / 2, 10.5, 6.4, 7.8, true);
-  addWindpostCottage(-24, -61, 0.12, 9.5, 5.8, 7.2, true);
-  addWindpostCottage(28, 60, Math.PI - 0.1, 10.2, 6.0, 7.5, false);
-
-  // Overhead festive courtyard bunting strung cleanly between perimeter walls at y = 7.6m
-  addBuntingString(-43.8, 7.6, -24, 43.8, 7.6, -24, 16);
-  addBuntingString(-43.8, 7.6, 24, 43.8, 7.6, 24, 16);
-  if (mapId !== 'warehouse') {
-    addBuntingString(-20, 7.4, -12, 20, 7.4, -12, 9);
-    addBuntingString(-20, 7.4, 12, 20, 7.4, 12, 9);
+  addWindmill(mapId==='warehouse'?-10:8,-Z-17,.18)
+  for(const a of [1,-1]){
+    addWindpostCottage(a*(X+15),a*18,-a*Math.PI/2,10,6.2,7.6,a===1)
+    addWindpostCottage(a*26,a*(Z+16),a===1?Math.PI-.1:.12,10,6,7.5,a===-1)
+    if(mapId==='dust2')addBuntingString(-X,9,a*39,X,9,a*39,24)
+    addFenceRun(-28,a*(Z+9),28,a*(Z+9))
   }
-
-  // Ranch fence segments framing the sunlit outer meadow
-  addFenceRun(-76, -54, -49, -54);
-  addFenceRun(49, -54, 76, -54);
-  addFenceRun(-76, 54, -49, 54);
-  addFenceRun(49, 54, 76, 54);
 
   // 5. Single-draw-call InstancedMesh Grass Blades & Windpost Wildflowers in outer meadow & courtyard corners
   const grassGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.72, 4));
@@ -1307,7 +1069,7 @@ export function buildArenaMap(
   const placeMeadowPoint = (idx: number, minR: number, maxR: number) => {
     const angle = idx * 2.399963229728653; // golden-angle distribution
     const r = minR + ((idx * 37) % 100) / 100 * (maxR - minR);
-    return { x: Math.cos(angle) * r, z: Math.sin(angle) * r };
+    return { x: Math.cos(angle) * r*X/44, z: Math.sin(angle) * r*Z/44 };
   };
 
   for (let i = 0; i < grassCount; i++) {
@@ -1351,7 +1113,7 @@ export function buildArenaMap(
     [-22, 114, 2.2, 1.05],
   ]) {
     const hill = new THREE.Mesh(hillGeo, mats.mesaRock);
-    hill.position.set(hx, -2.5, hz);
+    hill.position.set(hx*1.4, -2.5, hz*1.4);
     hill.scale.set(sx, sy, sx * 0.85);
     arenaRoot.add(hill);
   }
@@ -1369,7 +1131,7 @@ export function buildArenaMap(
     [-14, 54, 2.1],
     [42, 53, 1.85],
   ]) {
-    addGhibliTree(tx, tz, sc, false);
+    addGhibliTree(tx*X/44, tz*Z/44, sc, false);
   }
 
   // Distant Laputa-inspired floating sky-islands high on the horizon
@@ -1416,16 +1178,7 @@ export function buildArenaMap(
   animatedProps.push(motes);
   arenaRoot.add(motes);
 
-  const spawnPoints: Array<{ pos: THREE.Vector3; yaw: number; team: TeamId }> = [
-    { pos: new THREE.Vector3(0, 0, 36), yaw: 0, team: 'CT' },
-    { pos: new THREE.Vector3(-32, 0, 31), yaw: -0.6, team: 'CT' },
-    { pos: new THREE.Vector3(30, 0, 33), yaw: 0.6, team: 'CT' },
-    { pos: new THREE.Vector3(-20, 0, 35), yaw: -0.2, team: 'CT' },
-    { pos: new THREE.Vector3(0, 0, -36), yaw: Math.PI, team: 'T' },
-    { pos: new THREE.Vector3(32, 0, -31), yaw: Math.PI - 0.6, team: 'T' },
-    { pos: new THREE.Vector3(-30, 0, -33), yaw: Math.PI + 0.6, team: 'T' },
-    { pos: new THREE.Vector3(20, 0, -35), yaw: Math.PI - 0.2, team: 'T' },
-  ];
+  batchDetails(THREE,arenaRoot,wallMeshes,animatedProps);
 
   // Windpost-calibrated Miyazaki sunlit lighting & airy horizon mist
   const atmosphere =
@@ -1473,6 +1226,7 @@ export function buildArenaMap(
     ...atmosphere,
     dispose: () => {
       skyportProps.forEach((p) => disposeSkyport(p));
+      arenaRoot.traverse(o=>{if(o instanceof THREE.InstancedMesh)o.dispose()});
       scene.remove(arenaRoot);
       geometries.forEach((g) => g.dispose());
       extraTextures.forEach((t) => t.dispose());

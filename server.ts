@@ -1,3 +1,5 @@
+// SKYPORT08
+import {field} from './src/game/SkyportMaps.mjs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -37,6 +39,7 @@ interface ServerPlayer {
   yaw: number;
   pitch: number;
   crouching: boolean;
+  tactical?: number;
   hp: number;
   armor: number;
   hasHelmet: boolean;
@@ -98,18 +101,6 @@ const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string
   molotov: { body: 22, head: 22, label: '燃烧弹' },
 };
 
-// South side spawns for CT, North side spawns for T
-const SPAWN_POINTS: SpawnPoint[] = [
-  { x: 0, y: 0, z: 36, yaw: 0, team: 'CT' },
-  { x: -33, y: 0, z: 30, yaw: -0.6, team: 'CT' },
-  { x: 33, y: 0, z: 30, yaw: 0.6, team: 'CT' },
-  { x: -20, y: 0, z: 35, yaw: -0.2, team: 'CT' },
-  { x: 0, y: 0, z: -36, yaw: Math.PI, team: 'T' },
-  { x: 33, y: 0, z: -30, yaw: Math.PI - 0.6, team: 'T' },
-  { x: -33, y: 0, z: -30, yaw: Math.PI + 0.6, team: 'T' },
-  { x: 20, y: 0, z: -35, yaw: Math.PI - 0.2, team: 'T' },
-];
-
 const rooms = new Map<string, RoomState>();
 let nextPlayerSeq = 1;
 
@@ -159,6 +150,7 @@ function getOrCreateRoom(
 }
 
 function pickSpawn(room?: RoomState, team?: TeamId): SpawnPoint {
+  const SPAWN_POINTS: SpawnPoint[] = field(room?.mapId ?? 'dust2').spawns;
   const pool =
     room && room.gameMode === 'tdm' && team
       ? SPAWN_POINTS.filter((sp) => sp.team === team)
@@ -423,6 +415,7 @@ async function startServer() {
           return;
         }
 
+        const changedMap08 = room.mapId !== requestedMap && room.players.size===1 && room.players.has(player.id);
         // Only room creator (empty room or sole occupant) configures map, game mode, and AI bot count.
         // Subsequent joiners inherit the room's authoritative settings (so clearing AI persists for all joiners!).
         if (room.players.size === 0 || (room.players.size === 1 && room.players.has(player.id))) {
@@ -457,13 +450,13 @@ async function startServer() {
 
         player.team = chosenTeam;
 
-        if (switchingRoom || switchingTeam) {
+        if (switchingRoom || switchingTeam || changedMap08) {
           const respawnPt = pickSpawn(room, player.team);
           player.x = respawnPt.x;
           player.y = respawnPt.y;
           player.z = respawnPt.z;
           player.yaw = respawnPt.yaw;
-          player.hp = 100;
+          player.tactical=0; player.hp = 100;
           player.alive = true;
           player.lifeId += 1;
         }
@@ -497,14 +490,16 @@ async function startServer() {
 
       if (!player.roomId) return;
 
+      const bounds08 = field(rooms.get(player.roomId)?.mapId ?? 'dust2');
       if (msg.type === 'state') {
         if (!player.alive) return;
-        player.x = clampNum(msg.x, -46, 46, player.x);
+        player.x = clampNum(msg.x, -bounds08.limitX, bounds08.limitX, player.x);
         player.y = clampNum(msg.y, 0, 18, player.y);
-        player.z = clampNum(msg.z, -46, 46, player.z);
+        player.z = clampNum(msg.z, -bounds08.limitZ, bounds08.limitZ, player.z);
         player.yaw = clampNum(msg.yaw, -100, 100, player.yaw);
         player.pitch = clampNum(msg.pitch, -1.6, 1.6, 0);
         player.crouching = Boolean(msg.crouching);
+        player.tactical = Math.round(clampNum(msg.m,0,300,0));
         if (typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPON_MAX_DMG) {
           player.weaponKey = msg.weaponKey;
         }
@@ -622,9 +617,9 @@ async function startServer() {
             shotId: typeof msg.shotId === 'string' ? msg.shotId.slice(0, 32) : undefined,
             seed: typeof msg.seed === 'number' ? msg.seed >>> 0 : undefined,
             from: [
-              clampNum(msg.from[0], -60, 60),
+              clampNum(msg.from[0], -bounds08.limitX-2, bounds08.limitX+2),
               clampNum(msg.from[1], -5, 28),
-              clampNum(msg.from[2], -60, 60),
+              clampNum(msg.from[2], -bounds08.limitZ-2, bounds08.limitZ+2),
             ],
             to: [
               clampNum(msg.to[0], -220, 220),
@@ -650,9 +645,9 @@ async function startServer() {
             throwerName: player.name,
             grenadeType: gType,
             origin: [
-              clampNum(msg.origin[0], -50, 50),
+              clampNum(msg.origin[0], -bounds08.limitX-2, bounds08.limitX+2),
               clampNum(msg.origin[1], 0, 20),
-              clampNum(msg.origin[2], -50, 50),
+              clampNum(msg.origin[2], -bounds08.limitZ-2, bounds08.limitZ+2),
             ],
             vel: [
               clampNum(msg.vel[0], -45, 45),
@@ -845,7 +840,7 @@ async function startServer() {
             target.y = pt.y;
             target.z = pt.z;
             target.yaw = pt.yaw;
-            target.hp = 100;
+            target.tactical=0; target.hp = 100;
             target.armor = 0;
             target.hasHelmet = false;
             target.alive = true;
@@ -889,6 +884,7 @@ async function startServer() {
           yaw: Math.round(p.yaw * 1000) / 1000,
           pitch: Math.round(p.pitch * 1000) / 1000,
           crouching: p.crouching,
+          ...(p.alive && p.tactical ? {m:p.tactical} : {}),
           hp: p.hp,
           armor: p.armor,
           hasHelmet: p.hasHelmet,

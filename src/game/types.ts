@@ -1,3 +1,5 @@
+// SKYPORT08
+import {field} from './SkyportMaps.mjs';
 export type QualityPreset = 'auto' | '4k' | '1080p' | 'native';
 
 export type CrouchBinding = 'c-toggle' | 'c-hold' | 'ctrl-hold';
@@ -64,21 +66,21 @@ export const MAPS: Record<MapId, MapMeta> = {
     id: 'dust2',
     name: '风之谷沙城',
     englishName: 'VALLEY CITADEL',
-    tagline: '晴空积雨云 · 石拱天桥 · 宽畅地下风道与古石传送门',
+    tagline: field('dust2').tag,
     accentHex: '#e09f3e',
   },
   warehouse: {
     id: 'warehouse',
     name: '天空工坊港',
     englishName: 'SKYPORT WORKSHOP',
-    tagline: '碧空港湾 · 红铜蒸汽管道走道 · 飞艇木箱与风晶弹跳台',
+    tagline: field('warehouse').tag,
     accentHex: '#4ea8de',
   },
   mirage: {
     id: 'mirage',
     name: '晚霞空中庭院',
     englishName: 'TWILIGHT COURTYARD',
-    tagline: '暖金晚霞 · 空中水渠石桥 · 秘道回廊与灯笼广场',
+    tagline: field('mirage').tag,
     accentHex: '#e76f51',
   },
 };

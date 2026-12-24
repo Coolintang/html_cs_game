@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+// SKYPORT08
+import {field,callout} from '../game/SkyportMaps.mjs';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CloudIcon,
   CrosshairIcon as Crosshair,
@@ -32,15 +34,6 @@ interface GameHudProps {
   onReturnToLobby: () => void;
 }
 
-function getZoneCallout(x: number, z: number): string {
-  if (Math.hypot(x, z) < 11) return '中央天桥';
-  if (z < -20) return '北侧风车高地';
-  if (z > 20) return '南侧营地广场';
-  if (x < -18) return '西侧风道工坊';
-  if (x > 18) return '东侧庭院廊道';
-  return '哨站主干道';
-}
-
 function TacticalRadar({ hud }: { hud: HudSnapshot }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const displaySize = 156;
@@ -48,7 +41,8 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
   const pxSize = displaySize * dpr; // 312x312 crisp HiDPI backing buffer
   const half = pxSize / 2;
   const worldToPx = 3.2; // pixels per world meter on the 312px canvas
-  const chartSize = 360; // static pre-baked world chart (covers [-56..56]m)
+  const layout08=field(hud.mapId);
+  const chartSize = 560; // static pre-baked world chart (covers [-56..56]m)
   const chartHalf = chartSize / 2;
 
   // Pre-bake Windpost-style painted terrain, village avenues, color-coded architecture, and perimeter trees
@@ -65,9 +59,9 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
     g.fillRect(0, 0, chartSize, chartSize);
 
     // Outer lush meadow ring outside playable walls
-    const arenaHalfPx = 44 * worldToPx;
+    const rx08=layout08.halfX*worldToPx,rz08=layout08.halfZ*worldToPx;
     g.fillStyle = hud.mapId === 'mirage' ? '#3d4042' : '#244f4c';
-    g.fillRect(chartHalf - arenaHalfPx, chartHalf - arenaHalfPx, arenaHalfPx * 2, arenaHalfPx * 2);
+    g.fillRect(chartHalf-rx08,chartHalf-rz08,2*rx08,2*rz08);
 
     // 2. Painted village roads, cross-streets & site courtyards
     const roadCol = hud.mapId === 'mirage' ? '#5e5548' : hud.mapId === 'warehouse' ? '#365661' : '#39675d';
@@ -82,24 +76,7 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
       g.strokeRect(rx, ry, w * worldToPx, d * worldToPx);
     };
 
-    drawRoad(0, 0, 10.5, 82);
-    drawRoad(0, 0, 80, 9.0);
-    drawRoad(-26, 0, 8.2, 66);
-    drawRoad(26, 0, 8.2, 66);
-    drawRoad(0, 32, 66, 10);
-    drawRoad(0, -32, 66, 10);
-    drawRoad(-28, -24, 15, 14);
-    drawRoad(28, 24, 15, 14);
-
-    // Central cobblestone roundabout accent
-    g.beginPath();
-    g.arc(chartHalf, chartHalf, 6.2 * worldToPx, 0, Math.PI * 2);
-    g.fillStyle = hud.mapId === 'mirage' ? '#6c604f' : '#44766a';
-    g.fill();
-    g.strokeStyle = 'rgba(255, 246, 215, 0.22)';
-    g.lineWidth = 1.5;
-    g.stroke();
-
+    for (const [x,z,w,d] of layout08.roads) drawRoad(x,z,w,d);
     // 3. Subtle tactical coordinate grid
     g.strokeStyle = 'rgba(222, 240, 188, 0.09)';
     g.lineWidth = 1;
@@ -118,24 +95,7 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
     // 4. Perimeter compound boundary wall
     g.strokeStyle = 'rgba(255, 242, 200, 0.42)';
     g.lineWidth = 3;
-    g.strokeRect(chartHalf - arenaHalfPx, chartHalf - arenaHalfPx, arenaHalfPx * 2, arenaHalfPx * 2);
-
-    // 5. Perimeter oak canopy silhouettes (Windpost meadow frame)
-    const trees: Array<[number, number, number]> = [
-      [-51, -34, 4.2], [-52, 8, 4.6], [-50, 34, 4.0],
-      [51, -32, 4.4], [52, -2, 4.1], [50, 34, 4.5],
-      [-38, -51, 4.3], [26, -52, 4.1], [-14, 52, 4.6], [42, 51, 4.0],
-    ];
-    for (const [tx, tz, tr] of trees) {
-      g.fillStyle = 'rgba(9, 28, 32, 0.35)';
-      g.beginPath();
-      g.arc(chartHalf + (tx + 1.2) * worldToPx, chartHalf + (tz + 1.2) * worldToPx, tr * worldToPx, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#4e8a60';
-      g.beginPath();
-      g.arc(chartHalf + tx * worldToPx, chartHalf + tz * worldToPx, tr * worldToPx, 0, Math.PI * 2);
-      g.fill();
-    }
+    g.strokeRect(chartHalf-rx08,chartHalf-rz08,2*rx08,2*rz08);
 
     // 6. Color-coded buildings, walls & crates with crisp cast drop-shadows (Windpost palette!)
     for (const w of hud.radarWalls) {
@@ -182,9 +142,14 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
       g.textBaseline = 'middle';
       g.fillText(label, sx, sy + 1);
     };
-    drawSite(-28, -24, 'A', '#ffcf6b');
-    drawSite(28, 24, 'B', '#78d2f2');
-
+    layout08.sites.forEach(([x,z]:number[],i:number)=>drawSite(x,z,i?'B':'A',i?'#78d2f2':'#ffcf6b'))
+    for (const [x,,z,w,d] of layout08.bridges){
+      g.strokeStyle='#9af7e3';g.lineWidth=2;g.setLineDash([5,4])
+      g.strokeRect(chartHalf+(x-w/2)*worldToPx,chartHalf+(z-d/2-13)*worldToPx,w*worldToPx,(d+26)*worldToPx)
+      g.setLineDash([])
+    }
+    for(const [x,,z] of layout08.pads) drawSite(x,z,'↑','#88fcde')
+    for(const [x,z] of layout08.vents) drawSite(x,z,'V','#f4bd78')
     return c;
   }, [hud.mapId, hud.radarWalls]);
 
@@ -405,7 +370,40 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
     pxSize,
   ]);
 
-  const zoneName = getZoneCallout(hud.playerX, hud.playerZ);
+
+  const [open08,set08]=useState(false)
+  const full08=useRef<HTMLCanvasElement | null>(null)
+  useEffect(()=>{
+    const close=()=>set08(false)
+    const press=(e:KeyboardEvent)=>{
+      if(e.code!=='KeyM'||e.ctrlKey||e.metaKey||e.altKey)return
+      if(e.type==='keyup')close()
+      else if(!e.repeat&&!/input|textarea|select/i.test((e.target as HTMLElement)?.tagName||''))set08(true)
+    }
+    window.addEventListener('keydown',press)
+    window.addEventListener('keyup',press)
+    window.addEventListener('blur',close)
+    return ()=>{window.removeEventListener('keydown',press);window.removeEventListener('keyup',press);window.removeEventListener('blur',close)}
+  },[])
+  useEffect(()=>{
+    const g=full08.current?.getContext('2d')
+    if(!g||!bakedChart||!open08)return
+    g.drawImage(bakedChart,0,0)
+    g.save()
+    g.translate(chartHalf,chartHalf)
+    for(const b of hud.radarBlips){
+      if(b.kind!=='ally'&&b.kind!=='extract')continue
+      g.fillStyle=b.kind==='ally'?'#97efff':'#68efaf'
+      g.beginPath();g.arc(b.x*worldToPx,b.z*worldToPx,b.kind==='ally'?4:10,0,Math.PI*2);g.fill()
+    }
+    if(hud.gameMode==='extraction'){
+      g.strokeStyle='#a497fa';g.lineWidth=2;g.beginPath();g.arc(0,0,hud.stormRadius*worldToPx,0,Math.PI*2);g.stroke()
+    }
+    g.translate(hud.playerX*worldToPx,hud.playerZ*worldToPx)
+    g.rotate(-hud.playerYaw);g.fillStyle='#fff4a0';g.strokeStyle='#123136';g.lineWidth=2
+    g.beginPath();g.moveTo(0,-12);g.lineTo(8,8);g.lineTo(0,5);g.lineTo(-8,8);g.closePath();g.fill();g.stroke();g.restore()
+  },[bakedChart,open08,hud.playerX,hud.playerZ,hud.playerYaw,hud.radarBlips,hud.stormRadius,hud.gameMode])
+  const zoneName = callout(hud.mapId,hud.playerX,hud.playerZ);
 
   return (
     <div className="pointer-events-none flex flex-col items-center">
@@ -422,7 +420,13 @@ function TacticalRadar({ hud }: { hud: HudSnapshot }) {
 
       {/* Windpost dynamic area callout centered cleanly beneath the brass radar bezel */}
       <div className="mt-1.5 rounded-[8px] border border-[#ffcf6b]/45 bg-[#092534]/88 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-[#fff7dd] shadow">
-        {MAPS[hud.mapId].name} · {zoneName}
+        {MAPS[hud.mapId].name} · {zoneName} · M
+        {open08 && <div style={{position:'fixed',top:'48%',left:'50%',transform:'translate(-50%,-50%)',background:'#112e34f7',padding:14,border:'1px solid #ffdb87',borderRadius:12,zIndex:65,fontSize:13,textAlign:'center'}}>
+          <div style={{display:'flex',justifyContent:'space-between',paddingBottom:6}}><b>{MAPS[hud.mapId].name}</b><span>北 ↑</span></div>
+          <canvas ref={full08} width={chartSize} height={chartSize} style={{width:'min(60vh,84vw)',display:'block'}}/>
+          <div style={{marginTop:6}}>{layout08.tag}</div>
+          <div style={{fontWeight:400,marginTop:3}}>黄箭头 · 自己　蓝点 · 队友　{layout08.vents.length?'V · 风道':'虚线 · 高架　↑ · 跳板'}</div>
+        </div>}
       </div>
     </div>
   );

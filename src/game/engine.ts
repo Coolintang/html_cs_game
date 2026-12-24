@@ -1,3 +1,6 @@
+// SKYPORT08
+import {field,groundPlanner} from './SkyportMaps.mjs';
+import {Footwork} from './SkyportMotion.mjs';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -262,6 +265,9 @@ export class CSGameEngine {
   private knifeNextAttackAt = 0;
   private fovImpulse = 0;
   private cameraRoll = 0;
+  private footwork = new Footwork();
+  private reducedMotion08 = typeof matchMedia!=='undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private planner08?: ReturnType<typeof groundPlanner>;
   private landingDip = 0;
   private wasOnGround = true;
   private prevVelY = 0;
@@ -274,7 +280,7 @@ export class CSGameEngine {
   private extractionZones: ExtractionZoneDef[] = [];
   private stormMesh: THREE.Mesh | null = null;
   private raidTimeLeft: number = EXTRACTION_CONFIG.RAID_DURATION_SEC;
-  private stormRadius: number = EXTRACTION_CONFIG.STORM_MAX_RADIUS;
+  private stormRadius: number = field(this.mapId).storm;
   private stormTickAccum = 0;
   private inStorm = false;
   private backpackItems: LootItem[] = [];
@@ -635,7 +641,7 @@ export class CSGameEngine {
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.camera.near = 12;
     this.sunLight.shadow.camera.far = 170;
-    const d = 56;
+    const d = 98;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -730,6 +736,7 @@ export class CSGameEngine {
     this.animatedProps = arena.animatedProps;
     this.radarWalls = arena.radarWalls;
     this.spawnPoints = arena.spawnPoints;
+    this.footwork.reset(); this.planner08=groundPlanner(mapId,arena.colliders,arena.ramps);
     this.arenaDispose = arena.dispose;
 
     this.scene.background = new THREE.Color(arena.skyColor);
@@ -751,9 +758,9 @@ export class CSGameEngine {
       if (!ent.isBot) return;
       const sp = this.pickSpawnForTeam(ent.team);
       const safe = this.findSafePosition(
-        THREE.MathUtils.clamp(sp.pos.x + (Math.random() - 0.5) * 6, -37, 37),
+        sp.pos.x + (Math.random() - 0.5) * 2.6,
         0,
-        THREE.MathUtils.clamp(sp.pos.z + (Math.random() - 0.5) * 6, -37, 37),
+        sp.pos.z + (Math.random() - 0.5) * 2.6,
         0.66
       );
       ent.pos.copy(safe);
@@ -918,9 +925,9 @@ export class CSGameEngine {
     if (this.lootCrates.length >= 26) return;
     const state: LootCrateState = {
       id: `drop-${Date.now()}-${this.dropBagSeq++}`,
-      x: THREE.MathUtils.clamp(pos.x, -40, 40),
+      x: THREE.MathUtils.clamp(pos.x, -field(this.mapId).limitX, field(this.mapId).limitX),
       y: Math.max(0, pos.y),
-      z: THREE.MathUtils.clamp(pos.z, -40, 40),
+      z: THREE.MathUtils.clamp(pos.z, -field(this.mapId).limitZ, field(this.mapId).limitZ),
       tier,
       opened: false,
       label,
@@ -1014,7 +1021,7 @@ export class CSGameEngine {
     this.extractProgress = 0;
     this.extractZoneName = null;
     this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
-    this.stormRadius = EXTRACTION_CONFIG.STORM_MAX_RADIUS;
+    this.stormRadius = field(this.mapId).storm;
     this.inStorm = false;
 
     this.rebuildExtractionObjects();
@@ -1058,7 +1065,8 @@ export class CSGameEngine {
 
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
-      this.renderer.setSize(vw, vh, false);
+      const swScale08 = preset === 'auto' ? Math.min(1,800/vw,480/vh) : 1;
+      this.renderer.setSize(Math.round(vw*swScale08),Math.round(vh*swScale08),false);
     } else if (preset === 'auto') {
       // Auto quality: native aspect capped at 1920x1080 with lightweight 1024^2 shadows for smooth 60fps
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -1191,7 +1199,7 @@ export class CSGameEngine {
       this.backpackValue = 0;
       this.raidKills = 0;
       this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
-      this.stormRadius = EXTRACTION_CONFIG.STORM_MAX_RADIUS;
+      this.stormRadius = field(this.mapId).storm;
       this.inStorm = false;
       this.rebuildExtractionObjects();
       if (!this.userAdjustedBots) {
@@ -1581,9 +1589,9 @@ export class CSGameEngine {
     const ent = createCombatEntity(this.scene, this.mats, id, name, botTeam, true);
     const sp = this.pickSpawnForTeam(botTeam);
     const safe = this.findSafePosition(
-      THREE.MathUtils.clamp(sp.pos.x + (Math.random() - 0.5) * 8, -37, 37),
+      sp.pos.x + (Math.random() - 0.5) * 2.6,
       0,
-      THREE.MathUtils.clamp(sp.pos.z + (Math.random() - 0.5) * 8, -37, 37),
+      sp.pos.z + (Math.random() - 0.5) * 2.6,
       0.66
     );
     ent.pos.copy(safe);
@@ -1861,6 +1869,7 @@ export class CSGameEngine {
           z: number;
           yaw: number;
           crouching?: boolean;
+          m?: number;
           hp: number;
           armor: number;
           hasHelmet?: boolean;
@@ -1912,6 +1921,7 @@ export class CSGameEngine {
           }
           ent.targetYaw = p.yaw;
           ent.crouching = Boolean(p.crouching);
+          ent.tactical = p.m ?? 0;
           ent.hp = p.hp;
           ent.score = typeof p.score === 'number' ? p.score : ent.score;
           ent.kills = p.kills;
@@ -2125,6 +2135,7 @@ export class CSGameEngine {
   }
 
   private resetLocalVitals() {
+    this.footwork.reset();
     this.player.vel.set(0, 0, 0);
     this.player.hp = 100;
     this.player.armor = 0;
@@ -2209,8 +2220,8 @@ export class CSGameEngine {
 
   /** Guarantee spawns & portal exits are completely clear of walls/colliders */
   private findSafePosition(x: number, y: number, z: number, radius = 0.58): THREE.Vector3 {
-    const cx = THREE.MathUtils.clamp(x, -40, 40);
-    const cz = THREE.MathUtils.clamp(z, -40, 40);
+    const cx = THREE.MathUtils.clamp(x, -field(this.mapId).limitX, field(this.mapId).limitX);
+    const cz = THREE.MathUtils.clamp(z, -field(this.mapId).limitZ, field(this.mapId).limitZ);
     if (!this.checkAabb(cx, y + 0.08, cz, 1.75, radius) && !this.hitsRampUnderside(cx, y, cz, 1.75, radius)) {
       return new THREE.Vector3(cx, y, cz);
     }
@@ -2218,8 +2229,8 @@ export class CSGameEngine {
       const dist = ring * 1.1;
       for (let a = 0; a < 8; a++) {
         const ang = (a / 8) * Math.PI * 2;
-        const tx = THREE.MathUtils.clamp(cx + Math.cos(ang) * dist, -40, 40);
-        const tz = THREE.MathUtils.clamp(cz + Math.sin(ang) * dist, -40, 40);
+        const tx = THREE.MathUtils.clamp(cx + Math.cos(ang) * dist, -field(this.mapId).limitX, field(this.mapId).limitX);
+        const tz = THREE.MathUtils.clamp(cz + Math.sin(ang) * dist, -field(this.mapId).limitZ, field(this.mapId).limitZ);
         if (!this.checkAabb(tx, y + 0.08, tz, 1.75, radius) && !this.hitsRampUnderside(tx, y, tz, 1.75, radius)) {
           return new THREE.Vector3(tx, y, tz);
         }
@@ -2306,10 +2317,10 @@ export class CSGameEngine {
     if (this.playMode === 'lobby') {
       // Gentle, cinema-slow valley vista drift (~1.37 deg/s) — eliminates lobby motion sickness
       this.lobbyAngle += dt * 0.024;
-      const radius = 38;
+      const radius = 50;
       this.camera.position.set(
         Math.cos(this.lobbyAngle) * radius,
-        16.2 + Math.sin(this.lobbyAngle * 0.5) * 0.45,
+        23.2 + Math.sin(this.lobbyAngle * 0.5) * 0.45,
         Math.sin(this.lobbyAngle) * radius
       );
       this.camera.lookAt(0, 2.2, 0);
@@ -2328,7 +2339,7 @@ export class CSGameEngine {
     this.fovImpulse = THREE.MathUtils.damp(this.fovImpulse, 0, 7.5, dt);
     const baseFov =
       this.loadout.scopeLevel === 2 ? 16 : this.loadout.scopeLevel === 1 ? 32 : 75;
-    const targetFov = this.loadout.scopeLevel > 0 ? baseFov : baseFov + this.fovImpulse;
+    const targetFov = this.loadout.scopeLevel > 0 ? baseFov : baseFov + this.fovImpulse + this.footwork.fov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 20, dt);
       this.camera.updateProjectionMatrix();
@@ -2416,12 +2427,17 @@ export class CSGameEngine {
               : 8.4;
     if (this.loadout.scopeLevel > 0) moveSpeed = Math.min(moveSpeed, 3.8);
 
-    const horizDamp = this.player.onGround ? 16 : 3.2;
+
+    const fw = this.footwork;
+    moveSpeed=fw.step(dt,this.player,_moveDir,this.keys,active,moveSpeed,
+       this.loadout.scopeLevel>0 || this.weaponCtrl.isReloading() || this.loadout.grenadeCharging!=='none' || this.loadout.inspectTimer>0,
+       wantCrouch,isWalking,this.mouseDown || this.weaponCtrl.isTriggerHeld(),this.reducedMotion08)
+    const horizDamp=fw.accel;
     this.player.vel.x = THREE.MathUtils.damp(this.player.vel.x, _moveDir.x * moveSpeed, horizDamp, dt);
     this.player.vel.z = THREE.MathUtils.damp(this.player.vel.z, _moveDir.z * moveSpeed, horizDamp, dt);
 
     // Only allow jumping if overhead headroom is clear (prevents vent ceiling wedging!)
-    if (active && this.keys['Space'] && this.player.onGround) {
+    if (active && !fw.blocked && this.keys['Space'] && this.player.onGround) {
       const hasHeadroom = !this.checkAabb(
         this.player.pos.x,
         this.player.pos.y + 0.28,
@@ -2483,9 +2499,12 @@ export class CSGameEngine {
       }
     }
 
+    if (fw.blocked && Math.hypot(this.player.vel.x, this.player.vel.z)<.5) {
+      fw.roll=-1; fw.net=0; fw.blocked=false; fw.lock=.18;
+    }
     // Clamp cleanly inside outer compound walls
-    this.player.pos.x = THREE.MathUtils.clamp(this.player.pos.x, -42.8, 42.8);
-    this.player.pos.z = THREE.MathUtils.clamp(this.player.pos.z, -42.8, 42.8);
+    this.player.pos.x = THREE.MathUtils.clamp(this.player.pos.x, -field(this.mapId).limitX, field(this.mapId).limitX);
+    this.player.pos.z = THREE.MathUtils.clamp(this.player.pos.z, -field(this.mapId).limitZ, field(this.mapId).limitZ);
 
     // Multi-box Y-axis collision (fixes vent sidewall ceiling-snap bug completely!)
     const prevY = this.player.pos.y;
@@ -2663,7 +2682,7 @@ export class CSGameEngine {
 
     this.camera.position.set(
       this.player.pos.x,
-      this.player.pos.y + this.player.eyeHeight - this.landingDip,
+      this.player.pos.y + this.player.eyeHeight - this.landingDip - fw.dip,
       this.player.pos.z
     );
     const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
@@ -2677,7 +2696,7 @@ export class CSGameEngine {
       -1.48,
       1.48
     );
-    this.camera.rotation.z = this.cameraRoll + knifeCam.roll;
+    this.camera.rotation.z = this.cameraRoll + knifeCam.roll + fw.bank;
 
     if (this.weaponRig) {
       const t = performance.now() * 0.0085;
@@ -2736,8 +2755,8 @@ export class CSGameEngine {
         (this.loadout.grenadeCharging === 'low' ? 0.05 : 0);
       const targetZ = chargePull + reloadPosZ;
       this.weaponRig.pivot.position.x = THREE.MathUtils.damp(this.weaponRig.pivot.position.x, targetX, 15, dt);
-      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY, 15, dt);
-      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ, 16, dt);
+      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY + fw.drop, 15, dt);
+      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ + fw.pull, 16, dt);
 
       const targetRotX = this.weaponCtrl.isReloading()
         ? reloadRotX
@@ -2752,9 +2771,9 @@ export class CSGameEngine {
       const targetRotZ = this.weaponCtrl.isReloading()
         ? reloadRotZ
         : (isKnife ? 0 : inspectPhase * 0.36) - strafeInput * 0.04;
-      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX, 13, dt);
+      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX + fw.pitch, 13, dt);
       this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 11, dt);
-      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ, 11, dt);
+      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ + fw.cant, 11, dt);
       this.weaponRig.updateMuzzleFlash(dt);
     }
 
@@ -2787,7 +2806,7 @@ export class CSGameEngine {
     // Compute shrinking wind-storm radius smoothly from raid elapsed time
     const elapsed = EXTRACTION_CONFIG.RAID_DURATION_SEC - this.raidTimeLeft;
     if (elapsed <= EXTRACTION_CONFIG.STORM_START_DELAY_SEC) {
-      this.stormRadius = EXTRACTION_CONFIG.STORM_MAX_RADIUS;
+      this.stormRadius = field(this.mapId).storm;
     } else {
       const shrinkSpan = EXTRACTION_CONFIG.RAID_DURATION_SEC - EXTRACTION_CONFIG.STORM_START_DELAY_SEC;
       const frac = THREE.MathUtils.clamp(
@@ -2796,7 +2815,7 @@ export class CSGameEngine {
         1
       );
       this.stormRadius = THREE.MathUtils.lerp(
-        EXTRACTION_CONFIG.STORM_MAX_RADIUS,
+        field(this.mapId).storm,
         EXTRACTION_CONFIG.STORM_MIN_RADIUS,
         frac
       );
@@ -3338,7 +3357,7 @@ export class CSGameEngine {
     return {
       getActiveWeapon: () =>
         this.loadout.activeSlot === 4 ? null : this.getActiveWeaponKey(),
-      canFireNow: () =>
+      canFireNow: () => !this.footwork.blocked &&
         this.player.alive &&
         this.isControlActive() &&
         this.loadout.activeSlot !== 4 &&
@@ -4071,14 +4090,18 @@ export class CSGameEngine {
 
       ent.aiTimer -= dt;
       if (ent.aiTimer <= 0) {
-        ent.aiTimer = 1.6 + Math.random() * 2.4;
-        const angle = Math.random() * Math.PI * 2;
-        ent.aiDir.set(Math.cos(angle), 0, Math.sin(angle));
+        ent.aiTimer = .13;
+        if(!this.planner08?.direct(ent)){
+          const angle=Math.random()*Math.PI*2;
+          ent.aiDir.set(Math.cos(angle),0,Math.sin(angle));
+        }
       }
 
       const prevBotX = ent.pos.x;
       const prevBotZ = ent.pos.z;
-      const speed = ent.blindTimer > 0 ? 1.8 : 4.2;
+      const closing=ent.pos.distanceTo(this.player.pos)>27 && ent.blindTimer<=0;
+      const speed=ent.blindTimer>0?1.8:closing?7.6:4.2;
+      ent.tactical=closing ? 1+Math.floor((ent.walkPhase%4.41)/4.41*99) : 0;
       const step = speed * dt;
       let nx = ent.pos.x + ent.aiDir.x * step;
       let nz = ent.pos.z + ent.aiDir.z * step;
@@ -4108,8 +4131,8 @@ export class CSGameEngine {
       });
 
       if (
-        Math.abs(nx) < 40 &&
-        Math.abs(nz) < 40 &&
+        Math.abs(nx) < field(this.mapId).limitX &&
+        Math.abs(nz) < field(this.mapId).limitZ &&
         !this.checkAabb(nx, 0.12, nz, 1.72, 0.64) &&
         !this.hitsRampUnderside(nx, 0, nz, 1.72, 0.64)
       ) {
@@ -4126,7 +4149,7 @@ export class CSGameEngine {
       // Find nearest hostile target (respecting TDM teams: allied bots fight enemy bots!)
       let targetPos: THREE.Vector3 | null = null;
       let targetEntity: CombatEntity | 'player' | null = null;
-      let bestDist = 36;
+      let bestDist = this.mapId==='dust2'?54:this.mapId==='warehouse'?29:40;
 
       const playerIsHostile = this.gameMode !== 'tdm' || ent.team !== this.player.team;
       if (this.playMode === 'playing' && this.player.alive && playerIsHostile) {
@@ -5068,6 +5091,7 @@ export class CSGameEngine {
           yaw: this.player.yaw,
           pitch: this.player.pitch,
           crouching: this.player.crouching,
+          ...(this.footwork.net?{m:this.footwork.net}:{}),
           weaponKey: activeKey,
         });
       }
@@ -5150,6 +5174,8 @@ export class CSGameEngine {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
+    if (this.footwork.blocked) return;
+    this.footwork.cancelRun();
     if (this.playMode !== 'playing' || this.buyMenuOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.renderer?.domElement) return;
@@ -5318,6 +5344,8 @@ export class CSGameEngine {
     if (e.code === 'KeyE' && !e.repeat && this.gameMode === 'extraction') {
       this.interactLoot();
     }
+    if (e.code === 'KeyZ' && !e.repeat && this.isControlActive()) this.footwork.tap();
+    if(this.footwork.blocked) return;
     if (e.code === 'KeyR') this.startReload();
     if (e.code === 'KeyF' && !e.repeat) this.inspectWeapon();
     if (e.code === 'KeyQ' && !e.repeat && !this.dragLookFallback) this.quickSwitch();

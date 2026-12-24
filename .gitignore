@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+.skyport08-backup/
+.skyport08-backup-restored-*/
+

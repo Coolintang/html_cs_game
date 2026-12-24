@@ -1,3 +1,5 @@
+// SKYPORT08
+import {animateEntity} from './SkyportMotion.mjs';
 import * as THREE from 'three';
 import type { ArenaMaterials } from './materials';
 import {
@@ -41,6 +43,7 @@ export interface CombatEntity {
   walkPhase: number;
   hitFlashTimer: number;
   moveSpeed: number;
+  tactical?: number;
   skyportId: SkyportCrewId;
   skyportSkin: SkyportSkin;
   updatePosture: (dt: number) => void;
@@ -795,7 +798,7 @@ export function createCombatEntity(
       if (!skin) return;
 
       // Subtle visual crouch drop on mounted Skyport root without modifying Skyport geometry
-      skin.model.position.y = entity.alive ? -0.18 * entity.crouchBlend : 0;
+      skin.model.position.y = 0;
 
       if (fireAnimTimer > 0) fireAnimTimer = Math.max(0, fireAnimTimer - dt);
       if (hitAnimTimer > 0) hitAnimTimer = Math.max(0, hitAnimTimer - dt);
@@ -827,7 +830,7 @@ export function createCombatEntity(
           ? Math.min(duration, actionTime)
           : actionTime % duration;
 
-      skin.play(currentAction, playTime);
+      animateEntity(entity,currentAction,playTime,dt);
 
       if (!entity.alive && downHideTimer > 0) {
         downHideTimer = Math.max(0, downHideTimer - dt);
@@ -886,7 +889,7 @@ export function createCombatEntity(
       headMesh.visible = true;
       labelSprite.visible = true;
       group.visible = true;
-      entity.skyportSkin?.play('Idle', 0);
+      entity.tactical=0; entity.skyportSkin?.play('Idle', 0);
     },
     setSkyportCrew: (crewId: SkyportCrewId) => {
       if (entity.skyportId === crewId && entity.skyportSkin) return;
