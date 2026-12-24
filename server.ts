@@ -29,6 +29,9 @@ interface SpawnPoint {
 interface ServerPlayer {
   id: string;
   ws: WebSocket;
+  isAlive: boolean;
+  lastSeenAt: number;
+  lastDeathAt: number;
   roomId: string | null;
   name: string;
   team: TeamId;
@@ -61,6 +64,15 @@ interface NukeDropState {
   claimedByName: string | null;
 }
 
+interface DynamicCrateState {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  tier: 1 | 2 | 3;
+  label: string;
+}
+
 interface RoomState {
   mapId: MapId;
   gameMode: GameMode;
@@ -70,7 +82,10 @@ interface RoomState {
   ctScore: number;
   tScore: number;
   teamWinner: TeamId | null;
+  tdmResetTimer?: ReturnType<typeof setTimeout>;
   openedCrates: Set<string>;
+  dynamicCrates: DynamicCrateState[];
+  nextCrateRespawnAt: number;
   destroyedObstacles: Set<string>;
   activeNukeDrop: NukeDropState | null;
   nextNukeDropAt: number;
@@ -82,6 +97,8 @@ interface RoomState {
 const VALID_MAPS = new Set<MapId>(['dust2', 'warehouse', 'mirage']);
 const TDM_WIN_TARGET = 30;
 const EXTRACTION_RAID_SEC = 240;
+const EXTRACTION_STORM_DELAY_SEC = 45;
+const EXTRACTION_STORM_MIN_RADIUS = 15;
 
 const ITEM_COSTS: Record<string, number> = {
   glock: 200,
@@ -118,7 +135,84 @@ const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string
 };
 
 let nukeDropSeq = 1;
+let dynamicCrateSeq = 1;
 const NUKE_ZONE_NAMES = ['中央交火区', 'A区补给枢纽', 'B区高地要塞', '西翼风道口', '东翼广场', '核心抢夺点'];
+
+function getRoomStormRadius(room: RoomState, now = Date.now()): number {
+  const maxR = Number(field(room.mapId).storm) || 56;
+  const elapsed = Math.max(0, (now - room.raidStartedAt) / 1000);
+  if (elapsed <= EXTRACTION_STORM_DELAY_SEC) return maxR;
+  const span = Math.max(1, EXTRACTION_RAID_SEC - EXTRACTION_STORM_DELAY_SEC);
+  const frac = Math.max(0, Math.min(1, (elapsed - EXTRACTION_STORM_DELAY_SEC) / span));
+  return maxR + (EXTRACTION_STORM_MIN_RADIUS - maxR) * frac;
+}
+
+function createReplenishCrates(room: RoomState, safeRadius: number, count: number): DynamicCrateState[] {
+  const m = field(room.mapId);
+  const bpCrates: Array<{ id: string; x: number; y: number; z: number; tier: 1 | 2 | 3; label: string }> =
+    m.extraction?.crates ?? [];
+  const occupied: Array<{ x: number; z: number }> = [];
+  for (const c of bpCrates) {
+    if (!room.openedCrates.has(c.id)) occupied.push({ x: c.x, z: c.z });
+  }
+  for (const c of room.dynamicCrates) {
+    occupied.push({ x: c.x, z: c.z });
+  }
+
+  const isFree = (x: number, z: number) =>
+    occupied.every((o) => Math.hypot(o.x - x, o.z - z) >= 4.2);
+
+  const candidates: Array<{ x: number; y: number; z: number; tier?: 1 | 2 | 3; label?: string }> = [];
+  // Prefer previously opened blueprint spots that remain inside the safe zone
+  for (const c of bpCrates) {
+    if (room.openedCrates.has(c.id) && Math.hypot(c.x, c.z) <= safeRadius) {
+      candidates.push({ x: c.x, y: c.y, z: c.z, tier: c.tier, label: c.label });
+    }
+  }
+  // Also add interior goals/sites/radial spots inside the safe zone
+  for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? [])]) {
+    if (Math.hypot(gx, gz) <= safeRadius) {
+      candidates.push({ x: gx, y: 0, z: gz });
+    }
+  }
+  for (let i = 0; i < 10; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const rad = Math.min(safeRadius * 0.82, 3.5 + Math.random() * Math.max(2, safeRadius * 0.75));
+    candidates.push({
+      x: Math.round(Math.cos(ang) * rad * 10) / 10,
+      y: 0,
+      z: Math.round(Math.sin(ang) * rad * 10) / 10,
+    });
+  }
+
+  // Shuffle candidates
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+
+  const out: DynamicCrateState[] = [];
+  for (const cand of candidates) {
+    if (out.length >= count) break;
+    if (!isFree(cand.x, cand.z)) continue;
+    const roll = Math.random();
+    const tier: 1 | 2 | 3 = cand.tier ?? (roll < 0.22 ? 3 : roll < 0.6 ? 2 : 1);
+    const label =
+      cand.label ??
+      (tier === 3 ? '空投黄金军备箱' : tier === 2 ? '安全区战术补给箱' : '空降战地物资箱');
+    const created: DynamicCrateState = {
+      id: `refill-${Date.now()}-${dynamicCrateSeq++}`,
+      x: clampNum(cand.x, -m.limitX + 2, m.limitX - 2, 0),
+      y: Math.max(0, cand.y),
+      z: clampNum(cand.z, -m.limitZ + 2, m.limitZ - 2, 0),
+      tier,
+      label,
+    };
+    out.push(created);
+    occupied.push({ x: created.x, z: created.z });
+  }
+  return out;
+}
 
 function createRandomNukeDrop(mapId: MapId): NukeDropState {
   const m = field(mapId);
@@ -138,7 +232,43 @@ function createRandomNukeDrop(mapId: MapId): NukeDropState {
 }
 
 const rooms = new Map<string, RoomState>();
+const connectedPlayers = new Map<string, ServerPlayer>();
 let nextPlayerSeq = 1;
+
+function cleanupEmptyRoom(roomId: string): boolean {
+  const room = rooms.get(roomId);
+  if (!room) return false;
+  room.players.forEach((p, pid) => {
+    if (p.ws.readyState !== WebSocket.OPEN) {
+      room.players.delete(pid);
+      if (p.roomId === roomId) p.roomId = null;
+    }
+  });
+  if (room.players.size > 0) return false;
+  if (room.tdmResetTimer) {
+    clearTimeout(room.tdmResetTimer);
+    room.tdmResetTimer = undefined;
+  }
+  room.openedCrates.clear();
+  room.dynamicCrates = [];
+  room.destroyedObstacles.clear();
+  room.processedShots.clear();
+  room.activeNukeDrop = null;
+  rooms.delete(roomId);
+  return true;
+}
+
+function broadcastLobbyStats() {
+  const payload = JSON.stringify({
+    type: 'lobbyStats',
+    stats: getLobbyStats(),
+  });
+  connectedPlayers.forEach((p) => {
+    if (p.roomId === null && p.ws.readyState === WebSocket.OPEN) {
+      p.ws.send(payload);
+    }
+  });
+}
 
 function normalizeMapId(raw: unknown): MapId {
   if (typeof raw === 'string' && VALID_MAPS.has(raw as MapId)) {
@@ -176,6 +306,8 @@ function getOrCreateRoom(
       tScore: 0,
       teamWinner: null,
       openedCrates: new Set<string>(),
+      dynamicCrates: [],
+      nextCrateRespawnAt: Date.now() + 15000,
       destroyedObstacles: new Set<string>(),
       activeNukeDrop: null,
       nextNukeDropAt: Date.now() + 18000 + Math.floor(Math.random() * 14000),
@@ -189,11 +321,37 @@ function getOrCreateRoom(
 }
 
 function pickSpawn(room?: RoomState, team?: TeamId): SpawnPoint {
-  const SPAWN_POINTS: SpawnPoint[] = field(room?.mapId ?? 'dust2').spawns;
-  const pool =
+  const m = field(room?.mapId ?? 'dust2');
+  const SPAWN_POINTS: SpawnPoint[] = m.spawns;
+  let pool: SpawnPoint[] =
     room && room.gameMode === 'tdm' && team
       ? SPAWN_POINTS.filter((sp) => sp.team === team)
       : SPAWN_POINTS;
+
+  // In Extraction mode, strictly spawn inside the current safe storm circle!
+  if (room && room.gameMode === 'extraction') {
+    const safeR = Math.max(5.5, getRoomStormRadius(room) - 4.5);
+    const insideSpawns = pool.filter((sp) => Math.hypot(sp.x, sp.z) <= safeR);
+    if (insideSpawns.length > 0) {
+      pool = insideSpawns;
+    } else {
+      const safePts: SpawnPoint[] = [];
+      for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? [])]) {
+        if (Math.hypot(gx, gz) <= safeR) {
+          safePts.push({ x: gx, y: 0, z: gz, yaw: Math.atan2(-gx, -gz), team: team ?? 'CT' });
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+        const r = safeR * (0.25 + (i % 3) * 0.22);
+        const sx = Math.cos(ang) * r;
+        const sz = Math.sin(ang) * r;
+        safePts.push({ x: sx, y: 0, z: sz, yaw: Math.atan2(-sx, -sz), team: team ?? 'CT' });
+      }
+      pool = safePts;
+    }
+  }
+
   if (!room || room.players.size === 0) {
     return pool[Math.floor(Math.random() * pool.length)];
   }
@@ -308,9 +466,13 @@ function checkTdmRoundWin(roomId: string, room: RoomState) {
       ctScore: room.ctScore,
       tScore: room.tScore,
     });
-    setTimeout(() => {
+    if (room.tdmResetTimer) {
+      clearTimeout(room.tdmResetTimer);
+    }
+    room.tdmResetTimer = setTimeout(() => {
       const r = rooms.get(roomId);
       if (!r) return;
+      r.tdmResetTimer = undefined;
       r.ctScore = 0;
       r.tScore = 0;
       r.teamWinner = null;
@@ -366,6 +528,9 @@ async function startServer() {
     const player: ServerPlayer = {
       id,
       ws,
+      isAlive: true,
+      lastSeenAt: Date.now(),
+      lastDeathAt: 0,
       roomId: null,
       name: `Operator_${id.split('-')[1]}`,
       team: nextPlayerSeq % 2 === 0 ? 'CT' : 'T',
@@ -386,6 +551,12 @@ async function startServer() {
       headshots: 0,
       weaponKey: 'usps',
     };
+    connectedPlayers.set(id, player);
+
+    ws.on('pong', () => {
+      player.isAlive = true;
+      player.lastSeenAt = Date.now();
+    });
 
     ws.send(
       JSON.stringify({
@@ -398,22 +569,37 @@ async function startServer() {
     );
 
     const leaveCurrentRoom = () => {
-      if (!player.roomId) return;
-      const room = rooms.get(player.roomId);
+      const prevRoomId = player.roomId;
+      if (!prevRoomId) return;
+      player.roomId = null;
+      const room = rooms.get(prevRoomId);
       if (room) {
         room.players.delete(player.id);
-        if (room.players.size === 0) {
-          rooms.delete(player.roomId);
-        }
+        cleanupEmptyRoom(prevRoomId);
       }
-      player.roomId = null;
+      broadcastLobbyStats();
     };
 
     ws.on('message', (raw) => {
+      player.isAlive = true;
+      player.lastSeenAt = Date.now();
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(raw)) as Record<string, unknown>;
       } catch {
+        return;
+      }
+
+      if (msg.type === 'leave') {
+        leaveCurrentRoom();
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'left',
+              stats: getLobbyStats(),
+            })
+          );
+        }
         return;
       }
 
@@ -460,6 +646,10 @@ async function startServer() {
         if (room.players.size === 0 || (room.players.size === 1 && room.players.has(player.id))) {
           if (room.mapId !== requestedMap || room.gameMode !== requestedMode) {
             room.openedCrates.clear();
+            room.dynamicCrates = [];
+            room.destroyedObstacles.clear();
+            room.activeNukeDrop = null;
+            room.nextCrateRespawnAt = Date.now() + 15000;
             room.raidStartedAt = Date.now();
             room.roomEpoch += 1;
           }
@@ -519,6 +709,7 @@ async function startServer() {
             tScore: room.tScore,
             teamWinner: room.teamWinner,
             openedCrates: Array.from(room.openedCrates),
+            dynamicCrates: room.dynamicCrates,
             destroyedObstacles: Array.from(room.destroyedObstacles),
             activeNukeDrop: room.activeNukeDrop,
             raidTimeLeft,
@@ -526,6 +717,7 @@ async function startServer() {
             stats: getLobbyStats(),
           })
         );
+        broadcastLobbyStats();
         return;
       }
 
@@ -614,6 +806,7 @@ async function startServer() {
         const crateId = sanitizeText(msg.crateId, '', 48);
         if (!crateId || room.openedCrates.has(crateId)) return;
         room.openedCrates.add(crateId);
+        room.dynamicCrates = room.dynamicCrates.filter((c) => c.id !== crateId);
         const bonusScore = clampNum(msg.scoreBonus, 0, 1500, 0);
         if (bonusScore > 0) {
           player.score = clampNum(player.score + Math.round(bonusScore), -5000, 999999, player.score);
@@ -643,12 +836,13 @@ async function startServer() {
         });
       } else if (msg.type === 'laserBeam') {
         const room = rooms.get(player.roomId);
-        if (!room || !player.alive) return;
+        // Allow same-tick trade-kill shots within 500ms so obstacle destruction stays synced across all players
+        if (!room || (!player.alive && Date.now() - player.lastDeathAt > 500)) return;
         if (!Array.isArray(msg.from) || !Array.isArray(msg.to)) return;
         const rawIds: unknown[] = Array.isArray(msg.destroyedIds) ? msg.destroyedIds : [];
         const destroyedIds: string[] = [];
         for (const item of rawIds) {
-          if (typeof item === 'string' && /^obs-\d{1,4}$/.test(item) && destroyedIds.length < 24) {
+          if (typeof item === 'string' && /^obs-\d{1,4}$/.test(item) && destroyedIds.length < 64) {
             room.destroyedObstacles.add(item);
             destroyedIds.push(item);
           }
@@ -669,6 +863,7 @@ async function startServer() {
               clampNum(msg.to[2], -280, 280),
             ],
             destroyedIds,
+            allDestroyedObstacles: Array.from(room.destroyedObstacles),
           },
           player.id
         );
@@ -693,6 +888,8 @@ async function startServer() {
         const elapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
         if (room.players.size <= 1 || elapsed >= EXTRACTION_RAID_SEC - 5) {
           room.openedCrates.clear();
+          room.dynamicCrates = [];
+          room.nextCrateRespawnAt = Date.now() + 15000;
           room.destroyedObstacles.clear();
           room.activeNukeDrop = null;
           room.raidStartedAt = Date.now();
@@ -898,6 +1095,7 @@ async function startServer() {
 
         if (killed) {
           target.alive = false;
+          target.lastDeathAt = Date.now();
           target.deaths += 1;
           target.armor = 0;
           target.hasHelmet = false;
@@ -960,16 +1158,68 @@ async function startServer() {
       }
     });
 
+    ws.on('error', () => {
+      connectedPlayers.delete(player.id);
+      leaveCurrentRoom();
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
+    });
+
     ws.on('close', () => {
+      connectedPlayers.delete(player.id);
       leaveCurrentRoom();
     });
   });
 
+  // 10s WebSocket heartbeat & stale-socket sweeper so dropped/backgrounded clients never keep empty rooms alive
+  setInterval(() => {
+    const now = Date.now();
+    let changed = false;
+    connectedPlayers.forEach((p, pid) => {
+      if (p.ws.readyState !== WebSocket.OPEN || !p.isAlive || now - p.lastSeenAt > 25000) {
+        connectedPlayers.delete(pid);
+        const rid = p.roomId;
+        p.roomId = null;
+        if (rid) {
+          const room = rooms.get(rid);
+          if (room) {
+            room.players.delete(pid);
+            cleanupEmptyRoom(rid);
+            changed = true;
+          }
+        }
+        try {
+          p.ws.terminate();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      p.isAlive = false;
+      try {
+        p.ws.ping();
+      } catch {
+        // ignore
+      }
+    });
+    rooms.forEach((_room, rid) => {
+      if (cleanupEmptyRoom(rid)) changed = true;
+    });
+    if (changed) broadcastLobbyStats();
+  }, 10000);
+
   // 25Hz lightweight authoritative room snapshot with WS backpressure guard (keeps CPU & RSS low on 2c2g ECS)
   setInterval(() => {
     const serverTime = Date.now();
-    rooms.forEach((room) => {
-      if (room.players.size === 0) return;
+    let lobbyDirty = false;
+    rooms.forEach((room, roomId) => {
+      if (cleanupEmptyRoom(roomId)) {
+        lobbyDirty = true;
+        return;
+      }
       room.tick += 1;
       const players: Array<Record<string, unknown>> = [];
       room.players.forEach((p) => {
@@ -1000,24 +1250,64 @@ async function startServer() {
         const elapsed = Math.floor((serverTime - room.raidStartedAt) / 1000);
         if (elapsed >= EXTRACTION_RAID_SEC) {
           room.openedCrates.clear();
+          room.dynamicCrates = [];
+          room.nextCrateRespawnAt = serverTime + 15000;
           room.destroyedObstacles.clear();
           room.activeNukeDrop = null;
           room.raidStartedAt = serverTime;
           room.nextNukeDropAt = serverTime + 18000 + Math.floor(Math.random() * 14000);
-        } else if (
-          serverTime >= room.nextNukeDropAt &&
-          (!room.activeNukeDrop || room.activeNukeDrop.claimedBy) &&
-          EXTRACTION_RAID_SEC - elapsed > 20
-        ) {
-          room.activeNukeDrop = createRandomNukeDrop(room.mapId);
-          room.nextNukeDropAt = serverTime + 95000;
-          const dropPayload = JSON.stringify({
-            type: 'nukeDrop',
-            drop: room.activeNukeDrop,
+          const resetPayload = JSON.stringify({
+            type: 'raidReset',
+            raidTimeLeft: EXTRACTION_RAID_SEC,
           });
           room.players.forEach((p) => {
-            if (p.ws.readyState === WebSocket.OPEN) p.ws.send(dropPayload);
+            if (p.ws.readyState === WebSocket.OPEN) p.ws.send(resetPayload);
           });
+        } else {
+          if (
+            serverTime >= room.nextNukeDropAt &&
+            (!room.activeNukeDrop || room.activeNukeDrop.claimedBy) &&
+            EXTRACTION_RAID_SEC - elapsed > 20
+          ) {
+            room.activeNukeDrop = createRandomNukeDrop(room.mapId);
+            room.nextNukeDropAt = serverTime + 95000;
+            const dropPayload = JSON.stringify({
+              type: 'nukeDrop',
+              drop: room.activeNukeDrop,
+            });
+            room.players.forEach((p) => {
+              if (p.ws.readyState === WebSocket.OPEN) p.ws.send(dropPayload);
+            });
+          }
+
+          // Periodic supply crate replenishment inside the current safe storm circle
+          if (serverTime >= room.nextCrateRespawnAt && EXTRACTION_RAID_SEC - elapsed > 12) {
+            room.nextCrateRespawnAt = serverTime + 15000;
+            const safeR = Math.max(8, getRoomStormRadius(room, serverTime) - 4.5);
+            const bpCrates: Array<{ id: string; x: number; z: number }> =
+              field(room.mapId).extraction?.crates ?? [];
+            let safeUnopened = 0;
+            for (const c of bpCrates) {
+              if (!room.openedCrates.has(c.id) && Math.hypot(c.x, c.z) <= safeR) safeUnopened++;
+            }
+            for (const c of room.dynamicCrates) {
+              if (Math.hypot(c.x, c.z) <= safeR) safeUnopened++;
+            }
+            if (safeUnopened < 6 && room.dynamicCrates.length < 14) {
+              const need = Math.min(2, 6 - safeUnopened);
+              const fresh = createReplenishCrates(room, safeR, need);
+              if (fresh.length > 0) {
+                room.dynamicCrates.push(...fresh);
+                const cratePayload = JSON.stringify({
+                  type: 'cratesSpawned',
+                  crates: fresh,
+                });
+                room.players.forEach((p) => {
+                  if (p.ws.readyState === WebSocket.OPEN) p.ws.send(cratePayload);
+                });
+              }
+            }
+          }
         }
       }
       const raidTimeLeft =
@@ -1036,6 +1326,10 @@ async function startServer() {
         teamWinner: room.teamWinner,
         raidTimeLeft,
         openedCrates: room.gameMode === 'extraction' ? Array.from(room.openedCrates) : undefined,
+        destroyedObstacles:
+          room.gameMode === 'extraction' || room.destroyedObstacles.size > 0
+            ? Array.from(room.destroyedObstacles)
+            : undefined,
         activeNukeDrop: room.gameMode === 'extraction' ? room.activeNukeDrop : undefined,
         players,
       });
@@ -1046,6 +1340,7 @@ async function startServer() {
         }
       });
     });
+    if (lobbyDirty) broadcastLobbyStats();
   }, 40);
 
   server.listen(PORT, '0.0.0.0', () => {

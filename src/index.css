@@ -11,9 +11,10 @@
   html,
   body,
   #root {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    height: 100%;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -24,7 +25,13 @@
     -webkit-font-smoothing: antialiased;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
     touch-action: manipulation;
+  }
+
+  canvas {
+    display: block;
+    touch-action: none;
   }
 }
 
@@ -33,6 +40,11 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+.ios-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 .safe-top {

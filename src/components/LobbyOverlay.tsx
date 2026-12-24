@@ -48,6 +48,10 @@ interface LobbyOverlayProps {
   onAddBot: () => void;
   onClearBots: () => void;
   onOpenKeybinds: () => void;
+  isIOS: boolean;
+  isStandalone: boolean;
+  onRequestFullscreen: () => void;
+  onOpenMobileLayoutEditor: () => void;
 }
 
 const MAP_LIST: MapId[] = ['dust2', 'warehouse', 'mirage'];
@@ -92,8 +96,13 @@ export function LobbyOverlay({
   onAddBot,
   onClearBots,
   onOpenKeybinds,
+  isIOS,
+  isStandalone,
+  onRequestFullscreen,
+  onOpenMobileLayoutEditor,
 }: LobbyOverlayProps) {
   const [showControls, setShowControls] = useState(false);
+  const [dismissIosTip, setDismissIosTip] = useState(false);
   const currentMap = MAPS[mapId];
   const kb = hud.keyBindings;
 
@@ -108,16 +117,8 @@ export function LobbyOverlay({
             ? '加入 T 突击'
             : '团队竞技 (自动分队)';
 
-  const handleToggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      void document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      void document.exitFullscreen?.().catch(() => {});
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-30 flex items-start md:items-center justify-between p-3 sm:p-4 md:p-8 safe-top safe-bottom pointer-events-none overflow-y-auto overscroll-contain">
+    <div className="ios-scroll fixed inset-0 z-30 flex items-start md:items-center justify-between p-3 sm:p-4 md:p-8 safe-top safe-bottom safe-inset-x pointer-events-none overflow-y-auto overscroll-contain">
       {/* Windpost directional coastal-teal scrim keeping sunlit windmill & valley bright on the right */}
       <div
         className="pointer-events-none fixed inset-0 -z-10"
@@ -180,9 +181,9 @@ export function LobbyOverlay({
         </button>
         <button
           type="button"
-          onClick={handleToggleFullscreen}
-          aria-label="切换全屏"
-          title="切换全屏"
+          onClick={onRequestFullscreen}
+          aria-label={isIOS ? 'iOS 全屏与沉浸指引' : '切换全屏'}
+          title={isIOS ? 'iOS 全屏与沉浸指引' : '切换全屏'}
           className="flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#ffdfa9]/45 bg-[#112e3d]/86 text-[#fff7dd] hover:border-[#ffcf6b] hover:bg-[#173d50] transition-colors cursor-pointer"
         >
           <MaximizeIcon className="h-4 w-4" />
@@ -271,6 +272,30 @@ export function LobbyOverlay({
           {hud.isFirefox && (
             <div className="rounded-[8px] border border-[#83ebc1]/40 bg-[#0d3a46]/80 px-3 py-2 text-xs text-[#daf7ec] leading-relaxed">
               检测到 Firefox：已自动启用 <span className="font-semibold text-[#ffcf6b]">C 键下蹲</span>，防止 Ctrl+W 误关标签页。
+            </div>
+          )}
+
+          {isIOS && !isStandalone && !dismissIosTip && (
+            <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#ffcf6b]/45 bg-[#143747]/90 px-3 py-2 text-[11px] text-[#ffeec4]">
+              <span className="leading-snug">
+                iOS Safari：点击底部分享 →「添加到主屏幕」可全屏无边框游玩
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onRequestFullscreen}
+                  className="rounded-[6px] bg-[#ffcf6b] px-2 py-1 text-[11px] font-bold text-[#173036]"
+                >
+                  指引
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissIosTip(true)}
+                  className="rounded-[6px] border border-[#ffdfa9]/35 px-1.5 py-1 text-[11px] text-[#c5dcd4]"
+                >
+                  ×
+                </button>
+              </div>
             </div>
           )}
 
@@ -541,6 +566,17 @@ export function LobbyOverlay({
             </button>
           </div>
 
+          {hud.touchControlsActive && (
+            <button
+              type="button"
+              onClick={onOpenMobileLayoutEditor}
+              className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[8px] border border-[#83ebc1]/55 bg-[#0c353a]/86 px-3 py-2 text-xs font-bold text-[#c9fae5] hover:border-[#83ebc1] active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#83ebc1]" />
+              自定义手机按键位置与大小（横竖屏独立保存）
+            </button>
+          )}
+
           {showControls && (
             <div className="space-y-3 border-t border-[#ffdfa9]/25 pt-3 text-xs text-[#dcebe2]">
               {/* Control Mode Switcher (Auto / Mobile Touch / Desktop KB+Mouse) */}
@@ -592,8 +628,20 @@ export function LobbyOverlay({
               </div>
 
               {hud.touchControlsActive ? (
-                <div className="rounded-[8px] border border-[#83ebc1]/35 bg-[#0c353a]/80 px-3 py-2 text-[11px] leading-relaxed text-[#dcf7eb]">
-                  左摇杆移动（推至顶端自动冲刺）· 右半屏滑动瞄准 · 按住开火键可边开枪边拖屏压枪 · 支持四向翻滚、开镜、投掷高低抛与点击雷达展开全图。
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#ffcf6b]/45 bg-[#123342]/88 px-3 py-2">
+                    <span className="text-[#e2f0e8]">自由拖拽调整每个触控按键位置、大小与透明度</span>
+                    <button
+                      type="button"
+                      onClick={onOpenMobileLayoutEditor}
+                      className="min-h-[36px] rounded-[7px] bg-[#ffcf6b] px-3 py-1 text-xs font-extrabold text-[#173036] active:scale-95 whitespace-nowrap shrink-0"
+                    >
+                      自定义按键布局
+                    </button>
+                  </div>
+                  <div className="rounded-[8px] border border-[#83ebc1]/35 bg-[#0c353a]/80 px-3 py-2 text-[11px] leading-relaxed text-[#dcf7eb]">
+                    左摇杆移动（推至顶端自动冲刺）· 右半屏滑动瞄准 · 按住开火键可边开枪边拖屏压枪 · 支持四向翻滚、开镜、投掷高低抛与点击雷达展开全图。
+                  </div>
                 </div>
               ) : (
                 <>

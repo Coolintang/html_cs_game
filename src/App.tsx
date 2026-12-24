@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BuyMenu } from './components/BuyMenu';
 import { GameHud } from './components/GameHud';
+import { IosFullscreenModal } from './components/IosFullscreenModal';
 import { KeybindModal } from './components/KeybindModal';
 import { LobbyOverlay } from './components/LobbyOverlay';
 import { MobileControls } from './components/MobileControls';
 import { CSGameEngine } from './game/engine';
 import { DEFAULT_KEYBINDINGS, loadKeyBindings, type KeyBindings } from './game/keybindings';
+import {
+  loadMobileLayout,
+  resetMobileLayoutOrientation,
+  saveMobileLayout,
+  type MobileLayoutConfig,
+  type MobileOrientation,
+} from './game/mobileLayout';
 import type {
   BuyItemId,
   CrouchBinding,
@@ -18,6 +26,25 @@ import type {
   TouchControlMode,
   WeaponSlot,
 } from './game/types';
+
+function detectIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return Boolean(
+    nav.standalone === true ||
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches,
+  );
+}
 
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
@@ -119,6 +146,9 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CSGameEngine | null>(null);
 
+  const [isIOS] = useState(detectIOS);
+  const [isStandalone, setIsStandalone] = useState(detectStandalone);
+
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [playerName, setPlayerName] = useState(() => {
     const suffix = Math.floor(100 + Math.random() * 900);
@@ -135,6 +165,76 @@ export default function App() {
   const [mobileScoreboardOpen, setMobileScoreboardOpen] = useState(false);
   const [fullMapOpen, setFullMapOpen] = useState(false);
   const [keybindOpen, setKeybindOpen] = useState(false);
+
+  const [mobileLayout, setMobileLayout] = useState<MobileLayoutConfig>(() => loadMobileLayout());
+  const [editingMobileLayout, setEditingMobileLayout] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [compactIosHud, setCompactIosHud] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const saved = window.localStorage.getItem('skyport_compact_ios_hud');
+      if (saved !== null) return saved === '1';
+    } catch {
+      // ignore
+    }
+    return detectIOS();
+  });
+
+  // Sync real visualViewport height (--app-h) for iOS Safari address bar & orientation changes
+  useEffect(() => {
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      const h = Math.round(vv?.height ?? window.innerHeight);
+      const w = Math.round(vv?.width ?? window.innerWidth);
+      document.documentElement.style.setProperty('--app-h', `${Math.max(300, h)}px`);
+      document.documentElement.style.setProperty('--app-w', `${Math.max(300, w)}px`);
+      setIsStandalone(detectStandalone());
+    };
+
+    const handleOrientation = () => {
+      syncViewport();
+      window.setTimeout(syncViewport, 150);
+      window.setTimeout(syncViewport, 420);
+    };
+
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', handleOrientation);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    window.visualViewport?.addEventListener('scroll', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', handleOrientation);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+      window.visualViewport?.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
+
+  // Prevent iOS Safari pinch-zoom gestures and scroll drift while playing or editing controls
+  useEffect(() => {
+    if (hud.playMode !== 'playing' && !editingMobileLayout) return;
+
+    const blockGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    const lockScrollTop = () => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    window.scrollTo(0, 0);
+    document.addEventListener('gesturestart', blockGesture, { passive: false });
+    document.addEventListener('gesturechange', blockGesture, { passive: false });
+    document.addEventListener('gestureend', blockGesture, { passive: false });
+    window.addEventListener('scroll', lockScrollTop, { passive: true });
+    return () => {
+      document.removeEventListener('gesturestart', blockGesture);
+      document.removeEventListener('gesturechange', blockGesture);
+      document.removeEventListener('gestureend', blockGesture);
+      window.removeEventListener('scroll', lockScrollTop);
+    };
+  }, [hud.playMode, editingMobileLayout]);
 
   // Mount Three.js engine once inside isolated container ref
   useEffect(() => {
@@ -199,6 +299,7 @@ export default function App() {
   };
 
   const handleDeploy = () => {
+    setEditingMobileLayout(false);
     void engineRef.current?.deploy(playerName, roomId, quality, mapId, gameMode, teamChoice);
   };
 
@@ -267,12 +368,14 @@ export default function App() {
   const handleReturnToLobby = useCallback(() => {
     setMobileScoreboardOpen(false);
     setFullMapOpen(false);
+    setEditingMobileLayout(false);
     engineRef.current?.returnToLobby();
   }, []);
 
   const handleToggleBuyMenu = useCallback(() => {
     setMobileScoreboardOpen(false);
     setFullMapOpen(false);
+    setEditingMobileLayout(false);
     engineRef.current?.toggleBuyMenu();
   }, []);
 
@@ -284,8 +387,81 @@ export default function App() {
     setMobileScoreboardOpen((prev) => !prev);
   }, []);
 
+  const handleChangeMobileLayout = useCallback((next: MobileLayoutConfig) => {
+    setMobileLayout(next);
+    saveMobileLayout(next);
+  }, []);
+
+  const handleResetMobileLayout = useCallback((orientation: MobileOrientation) => {
+    setMobileLayout((prev) => {
+      const next = resetMobileLayoutOrientation(prev, orientation);
+      saveMobileLayout(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleEditLayout = useCallback((open?: boolean) => {
+    setMobileScoreboardOpen(false);
+    setFullMapOpen(false);
+    setEditingMobileLayout((prev) => (typeof open === 'boolean' ? open : !prev));
+  }, []);
+
+  const handleToggleCompactIosHud = useCallback(() => {
+    setCompactIosHud((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('skyport_compact_ios_hud', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSmartFullscreen = useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    const isFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (isFs) {
+      try {
+        if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {});
+        else if (doc.webkitExitFullscreen) void doc.webkitExitFullscreen();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // iPhone Safari does not expose standard Fullscreen API -> show targeted iOS guide modal
+    const req = el.requestFullscreen ?? el.webkitRequestFullscreen;
+    if (!req || (isIOS && !el.requestFullscreen && !el.webkitRequestFullscreen)) {
+      setIosGuideOpen(true);
+      return;
+    }
+
+    try {
+      const maybePromise = req.call(el);
+      if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+        void (maybePromise as Promise<void>).catch(() => {
+          if (isIOS) setIosGuideOpen(true);
+        });
+      }
+    } catch {
+      if (isIOS) setIosGuideOpen(true);
+    }
+  }, [isIOS]);
+
   return (
-    <main className="relative h-[100dvh] w-screen overflow-hidden bg-[#102d36]">
+    <main
+      className="relative w-full overflow-hidden bg-[#102d36]"
+      style={{ height: 'var(--app-h, 100dvh)' }}
+    >
       {/* Dedicated isolated WebGL canvas container */}
       <div
         ref={canvasMountRef}
@@ -293,37 +469,73 @@ export default function App() {
       />
 
       {hud.playMode === 'lobby' ? (
-        <LobbyOverlay
-          hud={hud}
-          playerName={playerName}
-          roomId={roomId}
-          mapId={mapId}
-          gameMode={gameMode}
-          teamChoice={teamChoice}
-          quality={quality}
-          sensitivity={sensitivity}
-          muted={muted}
-          onChangeName={setPlayerName}
-          onChangeRoom={setRoomId}
-          onChangeMap={handleMapChange}
-          onChangeGameMode={handleGameModeChange}
-          onChangeTeamChoice={setTeamChoice}
-          onChangeQuality={handleQualityChange}
-          onChangeSensitivity={handleSensitivityChange}
-          onChangeCrouchBinding={(mode: CrouchBinding) => engineRef.current?.setCrouchBinding(mode)}
-          onChangeTouchMode={handleTouchModeChange}
-          onToggleMute={handleToggleMute}
-          onDeploy={handleDeploy}
-          onAddBot={() => engineRef.current?.addBot()}
-          onClearBots={() => engineRef.current?.clearBots()}
-          onOpenKeybinds={handleOpenKeybinds}
-        />
+        <>
+          {!editingMobileLayout && (
+            <LobbyOverlay
+              hud={hud}
+              playerName={playerName}
+              roomId={roomId}
+              mapId={mapId}
+              gameMode={gameMode}
+              teamChoice={teamChoice}
+              quality={quality}
+              sensitivity={sensitivity}
+              muted={muted}
+              isIOS={isIOS}
+              isStandalone={isStandalone}
+              onChangeName={setPlayerName}
+              onChangeRoom={setRoomId}
+              onChangeMap={handleMapChange}
+              onChangeGameMode={handleGameModeChange}
+              onChangeTeamChoice={setTeamChoice}
+              onChangeQuality={handleQualityChange}
+              onChangeSensitivity={handleSensitivityChange}
+              onChangeCrouchBinding={(mode: CrouchBinding) => engineRef.current?.setCrouchBinding(mode)}
+              onChangeTouchMode={handleTouchModeChange}
+              onToggleMute={handleToggleMute}
+              onDeploy={handleDeploy}
+              onAddBot={() => engineRef.current?.addBot()}
+              onClearBots={() => engineRef.current?.clearBots()}
+              onOpenKeybinds={handleOpenKeybinds}
+              onRequestFullscreen={handleSmartFullscreen}
+              onOpenMobileLayoutEditor={() => handleToggleEditLayout(true)}
+            />
+          )}
+          {editingMobileLayout && (
+            <MobileControls
+              hud={hud}
+              layout={mobileLayout}
+              editingLayout
+              previewOnly
+              scoreboardOpen={false}
+              fullMapOpen={false}
+              onChangeLayout={handleChangeMobileLayout}
+              onResetLayout={handleResetMobileLayout}
+              onToggleEditLayout={handleToggleEditLayout}
+              onRequestFullscreen={handleSmartFullscreen}
+              onTouchMove={handleTouchMove}
+              onTouchLook={handleTouchLook}
+              onTouchFire={handleTouchFire}
+              onTouchSecondary={handleTouchSecondary}
+              onTouchJump={handleTouchJump}
+              onToggleCrouch={handleToggleCrouch}
+              onTouchRoll={handleTouchRoll}
+              onTouchReload={handleTouchReload}
+              onToggleBuyMenu={handleToggleBuyMenu}
+              onToggleScoreboard={handleToggleMobileScoreboard}
+              onToggleFullMap={() => handleToggleFullMap()}
+              onReturnToLobby={handleReturnToLobby}
+            />
+          )}
+        </>
       ) : (
         <>
           <GameHud
             hud={hud}
             showScoreboard={showScoreboard || mobileScoreboardOpen}
             fullMapOpen={fullMapOpen}
+            editingMobileLayout={editingMobileLayout}
+            compactIosHud={compactIosHud}
             onToggleFullMap={handleToggleFullMap}
             onCloseScoreboard={() => setMobileScoreboardOpen(false)}
             onSelectSlot={handleSelectSlot}
@@ -338,8 +550,14 @@ export default function App() {
           {hud.touchControlsActive && !hud.buyMenuOpen && !hud.extractionSummary && (
             <MobileControls
               hud={hud}
+              layout={mobileLayout}
+              editingLayout={editingMobileLayout}
               scoreboardOpen={mobileScoreboardOpen}
               fullMapOpen={fullMapOpen}
+              onChangeLayout={handleChangeMobileLayout}
+              onResetLayout={handleResetMobileLayout}
+              onToggleEditLayout={handleToggleEditLayout}
+              onRequestFullscreen={handleSmartFullscreen}
               onTouchMove={handleTouchMove}
               onTouchLook={handleTouchLook}
               onTouchFire={handleTouchFire}
@@ -370,6 +588,16 @@ export default function App() {
           onChange={handleChangeKeybinds}
           onReset={handleResetKeybinds}
           onClose={handleCloseKeybinds}
+        />
+      )}
+
+      {iosGuideOpen && (
+        <IosFullscreenModal
+          isStandalone={isStandalone}
+          compactHud={compactIosHud}
+          onToggleCompactHud={handleToggleCompactIosHud}
+          onOpenLayoutEditor={() => handleToggleEditLayout(true)}
+          onClose={() => setIosGuideOpen(false)}
         />
       )}
     </main>

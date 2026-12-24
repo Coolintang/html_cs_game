@@ -169,6 +169,7 @@ interface LootCrateVisual {
   beamMat?: THREE.MeshBasicMaterial;
   openAnim: number;
   beamLife: number;
+  vanishTimer: number;
 }
 
 interface ShellCasing {
@@ -269,6 +270,7 @@ export class CSGameEngine {
   private colliders: AabbCollider[] = [];
   private destructibleMap = new Map<string, DestructibleObstacleEntry>();
   private destroyedObstacleIds = new Set<string>();
+  private lastLocalLaserAt = 0;
   private ramps: RampSurface[] = [];
   private jumpPads: JumpPad[] = [];
   private portals: PortalNode[] = [];
@@ -330,6 +332,8 @@ export class CSGameEngine {
   private nukeDropAltitude = 0;
   private nearbyNukeDrop = false;
   private offlineNextNukeAt = 0;
+  private offlineNextCrateRespawnAt = 0;
+  private crateRespawnSeq = 1;
   private globalBroadcast: { text: string; tone: 'nuke' | 'claimed' } | null = null;
   private globalBroadcastTimer = 0;
 
@@ -343,6 +347,10 @@ export class CSGameEngine {
   private scopeSwayPhase = 0;
 
   // Mobile & touchscreen adaptation state
+  private isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   private isTouchDevice =
     typeof window !== 'undefined' &&
     (navigator.maxTouchPoints > 0 ||
@@ -781,7 +789,54 @@ export class CSGameEngine {
     }
   }
 
+  private pickSafeExtractionPosition(maxRadius: number): { pos: THREE.Vector3; yaw: number } {
+    const safeR = Math.max(5.5, maxRadius);
+    // 1. Prefer preset map spawns that are safely inside the active storm radius
+    const insideSpawns = this.spawnPoints.filter((s) => Math.hypot(s.pos.x, s.pos.z) <= safeR);
+    if (insideSpawns.length > 0) {
+      const chosen = insideSpawns[Math.floor(Math.random() * insideSpawns.length)];
+      const safe = this.findSafePosition(chosen.pos.x, chosen.pos.y, chosen.pos.z, 0.72);
+      if (Math.hypot(safe.x, safe.z) <= safeR + 1.5) {
+        return { pos: safe, yaw: Math.atan2(-safe.x, -safe.z) };
+      }
+    }
+
+    // 2. Otherwise probe sites, goals, and concentric safe-zone rings
+    const m = field(this.mapId);
+    const probes: Array<[number, number]> = [];
+    for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? [])]) {
+      if (Math.hypot(gx, gz) <= safeR) probes.push([gx, gz]);
+    }
+    for (let i = 0; i < 20; i++) {
+      const ang = (i / 20) * Math.PI * 2 + Math.random() * 0.35;
+      const rad = safeR * (0.18 + (i % 4) * 0.2);
+      probes.push([Math.cos(ang) * rad, Math.sin(ang) * rad]);
+    }
+    probes.push([0, 0]);
+
+    for (let i = probes.length - 2; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [probes[i], probes[j]] = [probes[j], probes[i]];
+    }
+
+    for (const [px, pz] of probes) {
+      const safe = this.findSafePosition(px, 0, pz, 0.72);
+      if (
+        Math.hypot(safe.x, safe.z) <= safeR + 0.5 &&
+        !this.checkAabb(safe.x, safe.y + 0.08, safe.z, 1.75)
+      ) {
+        return { pos: safe, yaw: Math.atan2(-safe.x, -safe.z) };
+      }
+    }
+
+    const fallback = this.findSafePosition(0, 0, 0, 0.72);
+    return { pos: fallback, yaw: 0 };
+  }
+
   private pickSpawnForTeam(team?: TeamId | 'BOT'): { pos: THREE.Vector3; yaw: number } {
+    if (this.gameMode === 'extraction') {
+      return this.pickSafeExtractionPosition(Math.max(6, this.stormRadius - 4.5));
+    }
     const pool =
       this.gameMode === 'tdm' && (team === 'CT' || team === 'T')
         ? this.spawnPoints.filter((s) => s.team === team)
@@ -938,10 +993,14 @@ export class CSGameEngine {
       beamMat,
       openAnim: state.opened ? 1 : 0,
       beamLife: 0,
+      vanishTimer: state.opened ? 0.01 : -1,
     };
   }
 
-  private rebuildExtractionObjects(openedIds?: string[]) {
+  private rebuildExtractionObjects(
+    openedIds?: string[],
+    dynamicCrates?: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>
+  ) {
     this.clearExtractionObjects();
     if (this.gameMode !== 'extraction' || !this.scene || !this.mats) return;
 
@@ -956,9 +1015,29 @@ export class CSGameEngine {
 
     const initialCrates = createInitialLootStates(this.mapId);
     for (const c of initialCrates) {
-      if (openedSet.has(c.id)) c.opened = true;
+      if (openedSet.has(c.id)) continue; // Already opened crates are vanished
       this.lootCrates.push(this.buildLootCrateMesh(c));
     }
+
+    if (Array.isArray(dynamicCrates) && dynamicCrates.length > 0) {
+      for (const dc of dynamicCrates) {
+        if (openedSet.has(dc.id)) continue;
+        const safe = this.findSafePosition(dc.x, dc.y, dc.z, 0.72);
+        this.lootCrates.push(
+          this.buildLootCrateMesh({
+            id: dc.id,
+            x: safe.x,
+            y: safe.y,
+            z: safe.z,
+            tier: dc.tier,
+            opened: false,
+            label: dc.label,
+          })
+        );
+      }
+    }
+
+    this.offlineNextCrateRespawnAt = performance.now() + 15000;
 
     // Glowing emerald Ghibli extraction beacon pillars
     const pillarGeo = new THREE.CylinderGeometry(2.7, 3.1, 24, 18, 1, true);
@@ -998,6 +1077,88 @@ export class CSGameEngine {
     this.stormMesh = storm;
   }
 
+  private spawnReplenishedCrates(
+    crates: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>,
+    announce = true
+  ) {
+    if (this.gameMode !== 'extraction' || !this.extractionRoot || !this.mats) return;
+    let added = 0;
+    for (const c of crates) {
+      if (this.lootCrates.length >= 26) break;
+      if (this.lootCrates.some((existing) => existing.state.id === c.id)) continue;
+      const safe = this.findSafePosition(c.x, c.y, c.z, 0.72);
+      const vis = this.buildLootCrateMesh({
+        id: c.id,
+        x: safe.x,
+        y: safe.y,
+        z: safe.z,
+        tier: c.tier,
+        opened: false,
+        label: c.label,
+      });
+      vis.beamLife = 1.1;
+      if (vis.beamMesh) vis.beamMesh.visible = true;
+      this.lootCrates.push(vis);
+      added++;
+    }
+    if (added > 0 && announce) {
+      this.showBuyMessage(`新一批战术补给箱（+${added}）已刷新至安全区！`);
+    }
+  }
+
+  private spawnOfflineReplenishCrates(count: number) {
+    if (this.gameMode !== 'extraction' || !this.extractionRoot) return;
+    const safeR = Math.max(7.5, this.stormRadius - 4.5);
+    const bp = MAP_EXTRACTION_BLUEPRINTS[this.mapId] ?? MAP_EXTRACTION_BLUEPRINTS.dust2;
+    const m = field(this.mapId);
+    const candidates: Array<{ x: number; y: number; z: number; tier?: LootTier; label?: string }> = [];
+
+    for (const c of bp.crates) {
+      if (Math.hypot(c.x, c.z) <= safeR) {
+        candidates.push({ x: c.x, y: c.y, z: c.z, tier: c.tier, label: c.label });
+      }
+    }
+    for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? [])]) {
+      if (Math.hypot(gx, gz) <= safeR) candidates.push({ x: gx, y: 0, z: gz });
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.min(safeR * 0.82, 3.2 + Math.random() * Math.max(2, safeR * 0.75));
+      candidates.push({ x: Math.cos(ang) * rad, y: 0, z: Math.sin(ang) * rad });
+    }
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+
+    const fresh: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }> = [];
+    for (const cand of candidates) {
+      if (fresh.length >= count) break;
+      const safe = this.findSafePosition(cand.x, cand.y, cand.z, 0.72);
+      if (Math.hypot(safe.x, safe.z) > safeR + 0.5) continue;
+      const tooClose =
+        this.lootCrates.some((lc) => Math.hypot(lc.state.x - safe.x, lc.state.z - safe.z) < 4.2) ||
+        fresh.some((fc) => Math.hypot(fc.x - safe.x, fc.z - safe.z) < 4.2);
+      if (tooClose) continue;
+      const roll = Math.random();
+      const tier: LootTier = cand.tier ?? (roll < 0.22 ? 3 : roll < 0.6 ? 2 : 1);
+      const label =
+        cand.label ??
+        (tier === 3 ? '空投黄金军备箱' : tier === 2 ? '安全区战术补给箱' : '空降战地物资箱');
+      fresh.push({
+        id: `local-refill-${Date.now()}-${this.crateRespawnSeq++}`,
+        x: safe.x,
+        y: safe.y,
+        z: safe.z,
+        tier,
+        label,
+      });
+    }
+    if (fresh.length > 0) {
+      this.spawnReplenishedCrates(fresh, true);
+    }
+  }
+
   private spawnDropBagAt(pos: THREE.Vector3, label: string, tier: LootTier = 2) {
     if (this.gameMode !== 'extraction' || !this.extractionRoot || !this.mats) return;
     if (this.lootCrates.length >= 26) return;
@@ -1019,7 +1180,8 @@ export class CSGameEngine {
     if (!found || found.state.opened) return;
     found.state.opened = true;
     found.marker.visible = false;
-    found.beamLife = 1.25;
+    found.beamLife = 1.1;
+    found.vanishTimer = 1.15;
     if (found.beamMesh) found.beamMesh.visible = true;
 
     const burstCol = found.state.tier === 3 ? 0xfbbf24 : found.state.tier === 2 ? 0x60a5fa : 0x6ee7b7;
@@ -1218,7 +1380,7 @@ export class CSGameEngine {
     this.showBuyMessage('☢ 已装备【核能轨道激光炮】· 1发贯穿击杀并摧毁沿途障碍物！');
   }
 
-  private destroyObstacles(ids: string[]) {
+  private destroyObstacles(ids: string[], silent = false) {
     if (!ids.length) return;
     const destroyedBoxes: AabbCollider[] = [];
     const removedSet = new Set<string>();
@@ -1236,13 +1398,15 @@ export class CSGameEngine {
         obj.removeFromParent();
       }
 
-      // Dramatic shatter debris burst at destroyed obstacle center
-      const cx = (entry.box.minX + entry.box.maxX) * 0.5;
-      const cy = Math.max(0.8, (entry.box.minY + entry.box.maxY) * 0.5);
-      const cz = (entry.box.minZ + entry.box.maxZ) * 0.5;
-      const center = new THREE.Vector3(cx, cy, cz);
-      this.spawnRadialBurst(center, 0xff4d79, 2, 14, 3.6, 8.5);
-      this.spawnRadialBurst(center, 0xffc857, 2, 10, 2.8, 7.2);
+      if (!silent) {
+        // Dramatic shatter debris burst at destroyed obstacle center
+        const cx = (entry.box.minX + entry.box.maxX) * 0.5;
+        const cy = Math.max(0.8, (entry.box.minY + entry.box.maxY) * 0.5);
+        const cz = (entry.box.minZ + entry.box.maxZ) * 0.5;
+        const center = new THREE.Vector3(cx, cy, cz);
+        this.spawnRadialBurst(center, 0xff4d79, 2, 14, 3.6, 8.5);
+        this.spawnRadialBurst(center, 0xffc857, 2, 10, 2.8, 7.2);
+      }
     }
 
     if (removedSet.size === 0) return;
@@ -1293,6 +1457,48 @@ export class CSGameEngine {
     // Refresh bot ground navigation planner so bots immediately route through blasted gaps!
     this.planner08 = groundPlanner(this.mapId, this.colliders, this.ramps);
     this.emitHud(true);
+  }
+
+  private reconcileDestroyedObstacles(
+    serverIds: string[],
+    allowVfx = false,
+    allowReset = true
+  ) {
+    const serverSet = new Set(serverIds);
+    let hasStaleLocal = false;
+    if (allowReset) {
+      for (const localId of this.destroyedObstacleIds) {
+        if (!serverSet.has(localId)) {
+          hasStaleLocal = true;
+          break;
+        }
+      }
+    }
+
+    if (hasStaleLocal) {
+      // Room reset or switched into a fresh room on the same map -> restore intact geometry first
+      const prevNuke = this.activeNukeDrop;
+      const savedPos = this.player.pos.clone();
+      const savedYaw = this.player.yaw;
+      const savedVel = this.player.vel.clone();
+      this.buildCurrentMap(this.mapId);
+      this.player.pos.copy(savedPos);
+      this.player.yaw = savedYaw;
+      this.player.vel.copy(savedVel);
+      if (prevNuke && !prevNuke.claimedBy && this.gameMode === 'extraction') {
+        this.spawnNukeDropVisual(prevNuke, false);
+      }
+    }
+
+    const missing: string[] = [];
+    for (const id of serverIds) {
+      if (!this.destroyedObstacleIds.has(id)) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      this.destroyObstacles(missing, !allowVfx || missing.length > 10);
+    }
   }
 
   private spawnLaserBeamEffect(from: THREE.Vector3, to: THREE.Vector3) {
@@ -1413,12 +1619,12 @@ export class CSGameEngine {
       const swScale08 = preset === 'auto' ? Math.min(1,800/vw,480/vh) : 1;
       this.renderer.setSize(Math.round(vw*swScale08),Math.round(vh*swScale08),false);
     } else if (preset === 'auto') {
-      // Auto quality: mobile caps at 1280x720 + 512px shadows for cool 60fps; desktop caps at 1920x1080 + 1024px
-      const maxDpr = this.isTouchDevice ? 1.25 : 1.5;
-      const maxW = this.isTouchDevice ? 1280 : 1920;
-      const maxH = this.isTouchDevice ? 720 : 1080;
-      const minW = this.isTouchDevice ? 480 : 640;
-      const minH = this.isTouchDevice ? 300 : 360;
+      // Auto quality: iOS caps <=1024x640, other touch <=1280x720, desktop <=1920x1080
+      const maxDpr = this.isIOS ? 1.15 : this.isTouchDevice ? 1.25 : 1.5;
+      const maxW = this.isIOS ? 1024 : this.isTouchDevice ? 1280 : 1920;
+      const maxH = this.isIOS ? 640 : this.isTouchDevice ? 720 : 1080;
+      const minW = this.isTouchDevice ? 420 : 640;
+      const minH = this.isTouchDevice ? 280 : 360;
       const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const rawW = Math.round(vw * dpr);
       const rawH = Math.round(vh * dpr);
@@ -1659,7 +1865,7 @@ export class CSGameEngine {
       this.player.team = teamChoice;
     }
 
-    if (mapId !== this.mapId) {
+    if (mapId !== this.mapId || this.destroyedObstacleIds.size > 0) {
       this.buildCurrentMap(mapId);
     }
     if (quality !== this.quality) {
@@ -1742,7 +1948,12 @@ export class CSGameEngine {
   }
 
   public returnToLobby() {
+    if (this.playMode === 'playing' || this.player.roomId) {
+      this.sendWs({ type: 'leave' });
+    }
     this.playMode = 'lobby';
+    this.player.roomId = '';
+    this.roomPlayerCount = 0;
     this.buyMenuOpen = false;
     this.toggleCrouched = false;
     this.clearTouchInputs();
@@ -1763,6 +1974,15 @@ export class CSGameEngine {
     }
     if (this.weaponRig) {
       this.weaponRig.pivot.visible = false;
+    }
+    // Remove remote human players from previous room immediately
+    const remoteIds: string[] = [];
+    this.entities.forEach((ent, id) => {
+      if (!ent.isBot) remoteIds.push(id);
+    });
+    remoteIds.forEach((id) => this.removeEntity(id));
+    if (this.destroyedObstacleIds.size > 0) {
+      this.buildCurrentMap(this.mapId);
     }
     this.emitHud(true);
   }
@@ -2201,6 +2421,9 @@ export class CSGameEngine {
         this.pingMs = Math.max(1, Math.round(performance.now() - sentAt));
         if (msg.stats) this.lobbyStats = msg.stats as LobbyStats;
         this.emitHud(true);
+      } else if (msg.type === 'lobbyStats' || msg.type === 'left') {
+        if (msg.stats) this.lobbyStats = msg.stats as LobbyStats;
+        this.emitHud(true);
       } else if (msg.type === 'error') {
         this.serverError = String(msg.message || 'Server error');
         this.emitHud(true);
@@ -2231,11 +2454,24 @@ export class CSGameEngine {
           this.syncRoomBotCount(msg.botCount);
         }
         if (this.gameMode === 'extraction') {
-          const opened = Array.isArray(msg.openedCrates) ? (msg.openedCrates as string[]) : [];
-          this.rebuildExtractionObjects(opened);
-          if (Array.isArray(msg.destroyedObstacles) && msg.destroyedObstacles.length > 0) {
-            this.destroyObstacles(msg.destroyedObstacles as string[]);
+          // Recompute current storm radius immediately from synced raidTimeLeft before spawn checks
+          const elapsedJoin = EXTRACTION_CONFIG.RAID_DURATION_SEC - this.raidTimeLeft;
+          if (elapsedJoin <= EXTRACTION_CONFIG.STORM_START_DELAY_SEC) {
+            this.stormRadius = field(this.mapId).storm;
+          } else {
+            const span = Math.max(1, EXTRACTION_CONFIG.RAID_DURATION_SEC - EXTRACTION_CONFIG.STORM_START_DELAY_SEC);
+            const frac = THREE.MathUtils.clamp((elapsedJoin - EXTRACTION_CONFIG.STORM_START_DELAY_SEC) / span, 0, 1);
+            this.stormRadius = THREE.MathUtils.lerp(field(this.mapId).storm, EXTRACTION_CONFIG.STORM_MIN_RADIUS, frac);
           }
+          const opened = Array.isArray(msg.openedCrates) ? (msg.openedCrates as string[]) : [];
+          const dynCrates = Array.isArray(msg.dynamicCrates)
+            ? (msg.dynamicCrates as Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>)
+            : [];
+          const serverDestroyed = Array.isArray(msg.destroyedObstacles)
+            ? (msg.destroyedObstacles as string[])
+            : [];
+          this.reconcileDestroyedObstacles(serverDestroyed, false);
+          this.rebuildExtractionObjects(opened, dynCrates);
           if (msg.activeNukeDrop && typeof msg.activeNukeDrop === 'object') {
             const drop = msg.activeNukeDrop as NukeDropInfo;
             if (!drop.claimedBy) {
@@ -2244,14 +2480,24 @@ export class CSGameEngine {
               this.activeNukeDrop = drop;
             }
           }
-        } else if (Array.isArray(msg.destroyedObstacles) && msg.destroyedObstacles.length > 0) {
-          this.destroyObstacles(msg.destroyedObstacles as string[]);
+        } else {
+          const serverDestroyed = Array.isArray(msg.destroyedObstacles)
+            ? (msg.destroyedObstacles as string[])
+            : [];
+          this.reconcileDestroyedObstacles(serverDestroyed, false);
         }
         if (msg.spawn && typeof msg.spawn === 'object') {
           const sp = msg.spawn as { x: number; y: number; z: number; yaw?: number };
-          this.player.pos.copy(this.findSafePosition(sp.x, sp.y, sp.z));
+          const safeR = Math.max(6, this.stormRadius - 3.5);
+          if (this.gameMode === 'extraction' && Math.hypot(sp.x, sp.z) > safeR) {
+            const safeSp = this.pickSafeExtractionPosition(Math.max(6, this.stormRadius - 4.5));
+            this.player.pos.copy(safeSp.pos);
+            this.player.yaw = safeSp.yaw;
+          } else {
+            this.player.pos.copy(this.findSafePosition(sp.x, sp.y, sp.z));
+            this.player.yaw = sp.yaw || 0;
+          }
           this.player.vel.set(0, 0, 0);
-          this.player.yaw = sp.yaw || 0;
         }
         if (msg.stats) this.lobbyStats = msg.stats as LobbyStats;
         const stale: string[] = [];
@@ -2319,6 +2565,13 @@ export class CSGameEngine {
         if (typeof msg.crateId === 'string') {
           this.markCrateOpenedVisual(msg.crateId);
         }
+      } else if (msg.type === 'cratesSpawned') {
+        if (this.gameMode === 'extraction' && Array.isArray(msg.crates)) {
+          this.spawnReplenishedCrates(
+            msg.crates as Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>,
+            true
+          );
+        }
       } else if (msg.type === 'raidReset') {
         if (this.gameMode === 'extraction') {
           this.raidTimeLeft = typeof msg.raidTimeLeft === 'number' ? msg.raidTimeLeft : EXTRACTION_CONFIG.RAID_DURATION_SEC;
@@ -2357,8 +2610,17 @@ export class CSGameEngine {
           const to = new THREE.Vector3(Number(msg.to[0]), Number(msg.to[1]), Number(msg.to[2]));
           audioEngine.playLaserCannon();
           this.spawnLaserBeamEffect(from, to);
-          if (Array.isArray(msg.destroyedIds) && msg.destroyedIds.length > 0) {
-            this.destroyObstacles(msg.destroyedIds as string[]);
+          const destroyedIds = Array.isArray(msg.destroyedIds) ? (msg.destroyedIds as string[]) : [];
+          if (destroyedIds.length > 0) {
+            this.destroyObstacles(destroyedIds, false);
+            this.triggerGlobalBroadcast(
+              `☢ 核能激光炮已轰击！沿途 ${destroyedIds.length} 处掩体已被彻底摧毁！`,
+              'nuke',
+              4500
+            );
+          }
+          if (Array.isArray(msg.allDestroyedObstacles)) {
+            this.reconcileDestroyedObstacles(msg.allDestroyedObstacles as string[], false);
           }
         }
       } else if (msg.type === 'extracted') {
@@ -2376,23 +2638,30 @@ export class CSGameEngine {
         if (!msg.ok && msg.reason) this.showBuyMessage(String(msg.reason));
         this.emitHud(true);
       } else if (msg.type === 'snapshot' && Array.isArray(msg.players)) {
+        if (this.playMode !== 'playing') return;
         const snapMap = msg.mapId as MapId | undefined;
-        if (snapMap && snapMap !== this.mapId && this.playMode === 'playing') {
+        if (snapMap && snapMap !== this.mapId) {
           this.buildCurrentMap(snapMap);
         }
         if (msg.gameMode === 'tdm' || msg.gameMode === 'ffa' || msg.gameMode === 'extraction') {
           this.gameMode = msg.gameMode;
         }
-        if (
-          typeof msg.botCount === 'number' &&
-          this.playMode === 'playing' &&
-          msg.botCount !== this.getBotCount()
-        ) {
+        if (typeof msg.botCount === 'number' && msg.botCount !== this.getBotCount()) {
           this.syncRoomBotCount(msg.botCount);
         }
         if (typeof msg.ctScore === 'number') this.ctScore = msg.ctScore;
         if (typeof msg.tScore === 'number') this.tScore = msg.tScore;
         this.teamWinner = msg.teamWinner === 'CT' || msg.teamWinner === 'T' ? msg.teamWinner : null;
+        const canResetObstacles = performance.now() - this.lastLocalLaserAt > 1200;
+        if (Array.isArray(msg.destroyedObstacles)) {
+          this.reconcileDestroyedObstacles(
+            msg.destroyedObstacles as string[],
+            true,
+            canResetObstacles
+          );
+        } else if (this.destroyedObstacleIds.size > 0 && canResetObstacles) {
+          this.reconcileDestroyedObstacles([], false, true);
+        }
         if (this.gameMode === 'extraction') {
           if (typeof msg.raidTimeLeft === 'number') this.raidTimeLeft = msg.raidTimeLeft;
           if (Array.isArray(msg.openedCrates)) {
@@ -2601,8 +2870,15 @@ export class CSGameEngine {
       } else if (msg.type === 'respawn') {
         if (msg.spawn && typeof msg.spawn === 'object') {
           const sp = msg.spawn as { x: number; y: number; z: number; yaw?: number };
-          this.player.pos.set(sp.x, sp.y, sp.z);
-          this.player.yaw = sp.yaw || 0;
+          const safeR = Math.max(6, this.stormRadius - 3.5);
+          if (this.gameMode === 'extraction' && Math.hypot(sp.x, sp.z) > safeR) {
+            const safeSp = this.pickSafeExtractionPosition(Math.max(6, this.stormRadius - 4.5));
+            this.player.pos.copy(safeSp.pos);
+            this.player.yaw = safeSp.yaw;
+          } else {
+            this.player.pos.copy(this.findSafePosition(sp.x, sp.y, sp.z));
+            this.player.yaw = sp.yaw || 0;
+          }
         }
         if (typeof msg.score === 'number') this.player.score = msg.score;
         this.resetLocalVitals();
@@ -2843,9 +3119,9 @@ export class CSGameEngine {
       }
     }
 
-    // Animate unopened Extraction loot markers & smooth AAA lid-open / light-pillar flair
+    // Animate unopened Extraction loot markers & smooth AAA lid-open / light-pillar / vanish flair
     if (this.gameMode === 'extraction') {
-      for (let i = 0; i < this.lootCrates.length; i++) {
+      for (let i = this.lootCrates.length - 1; i >= 0; i--) {
         const c = this.lootCrates[i];
         const baseH = c.state.isDropBag ? 0.42 : 0.56;
         const baseD = c.state.isDropBag ? 0.56 : 0.72;
@@ -2861,11 +3137,23 @@ export class CSGameEngine {
         }
         if (c.beamLife > 0 && c.beamMesh && c.beamMat) {
           c.beamLife = Math.max(0, c.beamLife - dt);
-          const frac = c.beamLife / 1.25;
+          const frac = c.beamLife / 1.1;
           c.beamMat.opacity = frac * frac * 0.52;
           c.beamMesh.scale.set(0.8 + (1 - frac) * 0.65, 0.45 + Math.sin(frac * Math.PI) * 0.85, 0.8 + (1 - frac) * 0.65);
           c.beamMesh.rotation.y += dt * 3.4;
           if (c.beamLife <= 0) c.beamMesh.visible = false;
+        }
+        if (c.state.opened) {
+          c.vanishTimer -= dt;
+          if (c.vanishTimer > 0 && c.vanishTimer < 0.45) {
+            const sc = Math.max(0.02, c.vanishTimer / 0.45);
+            c.group.scale.setScalar(sc);
+            c.group.position.y += dt * 0.45;
+          } else if (c.vanishTimer <= 0) {
+            this.extractionRoot?.remove(c.group);
+            if (this.nearbyCrate === c) this.nearbyCrate = null;
+            this.lootCrates.splice(i, 1);
+          }
         }
       }
     }
@@ -3448,6 +3736,20 @@ export class CSGameEngine {
       }
     } else {
       this.stormTickAccum = 0;
+    }
+
+    // Offline periodic supply crate replenishment inside the active safe zone
+    if (!this.connected && this.raidTimeLeft > 12 && performance.now() >= this.offlineNextCrateRespawnAt) {
+      this.offlineNextCrateRespawnAt = performance.now() + 15000;
+      const safeR = Math.max(7.5, this.stormRadius - 4.5);
+      let safeUnopened = 0;
+      for (let i = 0; i < this.lootCrates.length; i++) {
+        const lc = this.lootCrates[i];
+        if (!lc.state.opened && Math.hypot(lc.state.x, lc.state.z) <= safeR) safeUnopened++;
+      }
+      if (safeUnopened < 6) {
+        this.spawnOfflineReplenishCrates(Math.min(2, 6 - safeUnopened));
+      }
     }
 
     // Offline random Nuclear Laser Cannon airdrop scheduler (online rooms receive server broadcast)
@@ -4229,6 +4531,7 @@ export class CSGameEngine {
     const beamEnd = _eyeOrigin.clone().addScaledVector(_aimDir, beamLength);
     const destroyedIds = Array.from(destroyedIdSet);
     if (destroyedIds.length > 0) {
+      this.lastLocalLaserAt = performance.now();
       this.destroyObstacles(destroyedIds);
     }
 
@@ -4999,7 +5302,7 @@ export class CSGameEngine {
         if (this.disposed) return;
         if (!this.player.alive) {
           const sp = this.pickSpawnForTeam(this.player.team);
-          this.player.pos.copy(sp.pos);
+          this.player.pos.copy(this.findSafePosition(sp.pos.x, sp.pos.y, sp.pos.z));
           this.player.yaw = sp.yaw;
           this.resetLocalVitals();
         }
@@ -6391,6 +6694,19 @@ export class CSGameEngine {
     }
   };
 
+  private handlePageHide = () => {
+    this.sendWs({ type: 'leave' });
+    if (this.ws) {
+      this.ws.onclose = null;
+      try {
+        this.ws.close(1000, 'page_unload');
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  };
+
   private handleWindowBlur = () => {
     this.keys = {};
     this.clearTouchInputs();
@@ -6430,6 +6746,16 @@ export class CSGameEngine {
     this.emitHud(true);
   };
 
+  private handleOrientationResize = () => {
+    this.handleResize();
+    window.setTimeout(() => {
+      if (!this.disposed) this.handleResize();
+    }, 180);
+    window.setTimeout(() => {
+      if (!this.disposed) this.handleResize();
+    }, 420);
+  };
+
   private bindEvents() {
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     window.addEventListener('mousemove', this.handleMouseMove);
@@ -6441,8 +6767,11 @@ export class CSGameEngine {
     window.addEventListener('keypress', this.handleKeyPress, { capture: true });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('beforeunload', this.handleBeforeUnload);
+    window.addEventListener('pagehide', this.handlePageHide);
     window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
   }
 
   public dispose() {
@@ -6470,12 +6799,16 @@ export class CSGameEngine {
     window.removeEventListener('keypress', this.handleKeyPress, { capture: true });
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    window.removeEventListener('pagehide', this.handlePageHide);
     window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
 
     if (this.ws) {
+      this.sendWs({ type: 'leave' });
       this.ws.onclose = null;
-      this.ws.close();
+      this.ws.close(1000, 'dispose');
       this.ws = null;
     }
 

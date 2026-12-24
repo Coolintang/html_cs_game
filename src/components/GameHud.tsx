@@ -37,16 +37,20 @@ interface GameHudProps {
   onRequestPointerLock: () => void;
   onReturnToLobby: () => void;
   onOpenKeybinds: () => void;
+  editingMobileLayout?: boolean;
+  compactIosHud?: boolean;
 }
 
 function TacticalRadar({
   hud,
   externalOpen,
   onToggleExternal,
+  compactHud = false,
 }: {
   hud: HudSnapshot;
   externalOpen: boolean;
   onToggleExternal: (next?: boolean) => void;
+  compactHud?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const displaySize = 156;
@@ -481,7 +485,9 @@ function TacticalRadar({
         }}
         className={`relative rounded-full border-[2.5px] border-[#ffcf6b]/75 bg-[#092534] p-[2px] shadow-[0_10px_28px_rgba(6,24,34,0.55)] ${
           isTouch
-            ? 'pointer-events-auto h-[90px] w-[90px] sm:h-[108px] sm:w-[108px] cursor-pointer active:scale-95 transition-transform'
+            ? compactHud
+              ? 'pointer-events-auto h-[74px] w-[74px] sm:h-[86px] sm:w-[86px] cursor-pointer active:scale-95 transition-transform'
+              : 'pointer-events-auto h-[90px] w-[90px] sm:h-[108px] sm:w-[108px] cursor-pointer active:scale-95 transition-transform'
             : 'h-[156px] w-[156px]'
         }`}
       >
@@ -560,6 +566,8 @@ export function GameHud({
   onRequestPointerLock,
   onReturnToLobby,
   onOpenKeybinds,
+  editingMobileLayout = false,
+  compactIosHud = false,
 }: GameHudProps) {
   const isTouch = hud.touchControlsActive;
   const activeWeapon = hud.activeWeaponKey ? WEAPONS[hud.activeWeaponKey] : null;
@@ -1077,6 +1085,7 @@ export function GameHud({
           hud={hud}
           externalOpen={fullMapOpen}
           onToggleExternal={onToggleFullMap}
+          compactHud={compactIosHud}
         />
         <div
           className={`flex items-center rounded-[8px] border border-[#fff6d7]/30 bg-[#092534]/80 text-[#d8e6dc] ${
@@ -1240,6 +1249,7 @@ export function GameHud({
 
       {/* Mobile Touch Mode: Compact Non-Overlapping Center Vitals + Weapon Switcher Dock */}
       {isTouch ? (
+        !editingMobileLayout ? (
         <div
           className="pointer-events-none fixed bottom-[224px] sm:bottom-2.5 left-1/2 z-26 flex w-[min(92vw,356px)] sm:w-auto -translate-x-1/2 flex-col items-center gap-1.5"
           style={{
@@ -1381,6 +1391,7 @@ export function GameHud({
             </button>
           </div>
         </div>
+        ) : null
       ) : (
       <>
       {/* Bottom-Left: Windpost Compact Rounded Vitals Card with Mint-Jade HP Bar */}
