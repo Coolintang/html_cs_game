@@ -334,6 +334,9 @@ export function LobbyOverlay({
                       {room.count}/{room.max}
                     </span>
                   )}
+                  <span className="font-mono-num text-[11px] text-[#83ebc1]">
+                    · {room.botCount > 0 ? `AI ${room.botCount}` : '无AI'}
+                  </span>
                 </button>
               );
             })}
@@ -442,9 +445,10 @@ export function LobbyOverlay({
           {/* Quality Preset */}
           <div>
             <span className="block text-xs font-medium text-[#d8e6dc] mb-1">画面清晰度</span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
+            <div className="grid grid-cols-4 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {(
                 [
+                  { id: 'auto', label: '自动推荐', sub: '≤1080p 流畅' },
                   { id: '4k', label: '4K 超清', sub: '3840×2160' },
                   { id: '1080p', label: '1080p', sub: '1920×1080' },
                   { id: 'native', label: '原生流畅', sub: '自适应 DPR' },

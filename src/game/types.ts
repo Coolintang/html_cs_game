@@ -1,4 +1,4 @@
-export type QualityPreset = '4k' | '1080p' | 'native';
+export type QualityPreset = 'auto' | '4k' | '1080p' | 'native';
 
 export type CrouchBinding = 'c-toggle' | 'c-hold' | 'ctrl-hold';
 
@@ -559,6 +559,7 @@ export interface RoomSummary {
   roomId: string;
   mapId: MapId;
   gameMode: GameMode;
+  botCount: number;
   ctCount: number;
   tCount: number;
   count: number;
@@ -615,6 +616,7 @@ export interface DamagePopup {
   x: number; // viewport % (0..100)
   y: number; // viewport % (0..100)
   amount: number;
+  armorAbsorbed?: number;
   isHead: boolean;
   isKill: boolean;
   alpha: number; // 0..1

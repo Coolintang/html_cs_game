@@ -1,8 +1,12 @@
+import type { SurfaceMaterial } from '../shared/combat';
 import type { WeaponKey } from './types';
 
 class TacticalAudioEngine {
   private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private activeVoices = 0;
+  private readonly maxVoices = 20;
 
   public unlock() {
     if (typeof window === 'undefined') return;
@@ -16,37 +20,63 @@ class TacticalAudioEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    if (!this.noiseBuffer && this.ctx) {
+      // Pre-generate 1.5s reusable white noise buffer to eliminate per-shot buffer allocations
+      const len = Math.floor(this.ctx.sampleRate * 1.5);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buf;
+    }
   }
 
   public setMuted(muted: boolean) {
     this.muted = muted;
   }
 
-  public playShot(weaponKey: WeaponKey, volume = 0.48) {
+  private acquireVoice(durationSec: number, priority = false): boolean {
+    if (!priority && this.activeVoices >= this.maxVoices) return false;
+    this.activeVoices++;
+    window.setTimeout(() => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    }, Math.max(40, Math.round(durationSec * 1000) + 20));
+    return true;
+  }
+
+  public playShot(weaponKey: WeaponKey, volume = 0.48, pan = 0) {
     if (this.muted || !this.ctx || volume <= 0.015) return;
+    const isLocal = volume >= 0.4;
+    if (!this.acquireVoice(0.32, isLocal)) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
 
+    // Optional lightweight stereo panning for remote spatial positioning
+    let dest: AudioNode = ctx.destination;
+    if (Math.abs(pan) > 0.04 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.92, Math.min(0.92, pan)), t);
+      panner.connect(ctx.destination);
+      dest = panner;
+    }
+
     if (weaponKey === 'knife') {
       const dur = 0.085;
-      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI) * 0.6;
-      }
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = this.noiseBuffer;
+      if (!src.buffer) return;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
       filter.frequency.setValueAtTime(1900, t);
       filter.frequency.exponentialRampToValueAtTime(620, t + dur);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(volume * 0.6, t);
+      g.gain.setValueAtTime(volume * 0.55, t);
       g.gain.exponentialRampToValueAtTime(0.005, t + dur);
       src.connect(filter);
       filter.connect(g);
-      g.connect(ctx.destination);
-      src.start(t);
+      g.connect(dest);
+      src.start(t, Math.random() * 0.8, dur);
       return;
     }
 
@@ -71,41 +101,37 @@ class TacticalAudioEngine {
               : isLmg
                 ? 0.14
                 : 0.16;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    const decayFactor = isAwp ? 0.34 : isShotgun ? 0.3 : isSilenced ? 0.18 : 0.24;
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * decayFactor));
+
+    if (this.noiseBuffer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(
+        isSilenced ? 1600 : isAwp ? 4200 : isShotgun ? 2900 : isSmg ? 3900 : 3200,
+        t
+      );
+      lp.frequency.exponentialRampToValueAtTime(isSilenced ? 360 : 180, t + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(
+        isSilenced
+          ? volume * 0.55
+          : isAwp
+            ? Math.min(0.85, volume * 1.45)
+            : isShotgun
+              ? Math.min(0.82, volume * 1.32)
+              : volume,
+        t
+      );
+      g.gain.exponentialRampToValueAtTime(0.006, t + dur);
+
+      noise.connect(lp);
+      lp.connect(g);
+      g.connect(dest);
+      noise.start(t, Math.random() * 0.7, dur);
     }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf;
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(
-      isSilenced ? 1600 : isAwp ? 4200 : isShotgun ? 2900 : isSmg ? 3900 : 3200,
-      t
-    );
-    lp.frequency.exponentialRampToValueAtTime(isSilenced ? 360 : 180, t + dur);
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(
-      isSilenced
-        ? volume * 0.55
-        : isAwp
-          ? Math.min(0.85, volume * 1.45)
-          : isShotgun
-            ? Math.min(0.82, volume * 1.32)
-            : volume,
-      t
-    );
-    g.gain.exponentialRampToValueAtTime(0.006, t + dur);
-
-    noise.connect(lp);
-    lp.connect(g);
-    g.connect(ctx.destination);
-    noise.start(t);
 
     // Breech punch / AWP thunderous boom / Shotgun thump
     const osc = ctx.createOscillator();
@@ -156,7 +182,66 @@ class TacticalAudioEngine {
     osc.stop(t + 0.06);
   }
 
-  public playHit(isHeadshot: boolean) {
+  public playSurfaceImpact(surface: SurfaceMaterial, volume = 0.16) {
+    if (this.muted || !this.ctx || volume <= 0.02) return;
+    if (!this.acquireVoice(0.14, false)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    if (surface === 'metal') {
+      // Bright brass/steel ricochet ping + short metallic harmonic
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const base = 1850 + Math.random() * 520;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.68, t + 0.11);
+      g.gain.setValueAtTime(volume * 0.85, t);
+      g.gain.exponentialRampToValueAtTime(0.004, t + 0.12);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.125);
+      return;
+    }
+
+    if (surface === 'wood') {
+      // Warm hollow wooden crate thwack
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(290 + Math.random() * 70, t);
+      osc.frequency.exponentialRampToValueAtTime(115, t + 0.065);
+      g.gain.setValueAtTime(volume * 0.95, t);
+      g.gain.exponentialRampToValueAtTime(0.005, t + 0.075);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    }
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filt = ctx.createBiquadFilter();
+      filt.type = surface === 'grass' ? 'lowpass' : 'bandpass';
+      filt.frequency.setValueAtTime(
+        surface === 'stone' ? 1650 + Math.random() * 420 : surface === 'wood' ? 780 : 420,
+        t
+      );
+      filt.Q.value = surface === 'stone' ? 1.4 : 0.9;
+      const dur = surface === 'stone' ? 0.065 : surface === 'wood' ? 0.055 : 0.07;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(volume * (surface === 'grass' ? 0.65 : 0.85), t);
+      g.gain.exponentialRampToValueAtTime(0.004, t + dur);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(ctx.destination);
+      src.start(t, Math.random() * 0.9, dur);
+    }
+  }
+
+  public playHit(isHeadshot: boolean, armorAbsorbed = 0, isKill = false) {
     if (this.muted || !this.ctx) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -171,17 +256,32 @@ class TacticalAudioEngine {
     osc.start(t);
     osc.stop(t + 0.095);
 
-    if (isHeadshot) {
+    if (armorAbsorbed > 0) {
+      // Crisp metallic armor impact clink so player hears vest/helmet absorption
+      const arm = this.ctx.createOscillator();
+      const ag = this.ctx.createGain();
+      arm.type = 'square';
+      arm.frequency.setValueAtTime(1320, t);
+      arm.frequency.exponentialRampToValueAtTime(640, t + 0.055);
+      ag.gain.setValueAtTime(0.11, t);
+      ag.gain.exponentialRampToValueAtTime(0.004, t + 0.06);
+      arm.connect(ag);
+      ag.connect(this.ctx.destination);
+      arm.start(t);
+      arm.stop(t + 0.065);
+    }
+
+    if (isHeadshot || isKill) {
       const dink = this.ctx.createOscillator();
       const dg = this.ctx.createGain();
       dink.type = 'sine';
-      dink.frequency.setValueAtTime(2950, t);
-      dg.gain.setValueAtTime(0.22, t);
-      dg.gain.exponentialRampToValueAtTime(0.005, t + 0.065);
+      dink.frequency.setValueAtTime(isHeadshot ? 2950 : 2150, t);
+      dg.gain.setValueAtTime(isHeadshot ? 0.22 : 0.16, t);
+      dg.gain.exponentialRampToValueAtTime(0.005, t + (isKill ? 0.1 : 0.065));
       dink.connect(dg);
       dg.connect(this.ctx.destination);
       dink.start(t);
-      dink.stop(t + 0.07);
+      dink.stop(t + (isKill ? 0.11 : 0.07));
     }
   }
 

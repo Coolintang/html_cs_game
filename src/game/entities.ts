@@ -6,7 +6,11 @@ export interface CombatEntity {
   name: string;
   team: 'CT' | 'T' | 'BOT';
   isBot: boolean;
+  lifeId: number;
+  crouching: boolean;
+  crouchBlend: number;
   group: THREE.Group;
+  upperBody: THREE.Group;
   bodyMesh: THREE.Mesh;
   headMesh: THREE.Mesh;
   leftLeg: THREE.Object3D;
@@ -29,6 +33,7 @@ export interface CombatEntity {
   burnTickAccum: number;
   walkPhase: number;
   hitFlashTimer: number;
+  updatePosture: (dt: number) => void;
   triggerHitFlash: () => void;
   updateHitFlash: (dt: number) => void;
   dispose: () => void;
@@ -346,9 +351,9 @@ export function createCombatEntity(
   labelSprite.scale.set(1.68, 0.36, 1);
   labelSprite.position.set(0, 2.42, 0);
 
-  group.add(
-    leftLeg,
-    rightLeg,
+  // Upper torso + head + arms pivot inside upperBody so crouching lowers both visuals & hitboxes accurately
+  const upperBody = new THREE.Group();
+  upperBody.add(
     pelvis,
     beltRing,
     bodyMesh,
@@ -374,9 +379,10 @@ export function createCombatEntity(
     lEar,
     rEar,
     antennaMast,
-    antennaOrb,
-    labelSprite
+    antennaOrb
   );
+
+  group.add(leftLeg, rightLeg, upperBody, labelSprite);
   scene.add(group);
 
   const entity: CombatEntity = {
@@ -384,7 +390,11 @@ export function createCombatEntity(
     name,
     team,
     isBot,
+    lifeId: 1,
+    crouching: false,
+    crouchBlend: 0,
     group,
+    upperBody,
     bodyMesh,
     headMesh,
     leftLeg,
@@ -407,6 +417,19 @@ export function createCombatEntity(
     burnTickAccum: 0,
     walkPhase: 0,
     hitFlashTimer: 0,
+    updatePosture: (dt: number) => {
+      const target = entity.crouching ? 1 : 0;
+      entity.crouchBlend = THREE.MathUtils.damp(entity.crouchBlend, target, 14, dt);
+      const dropY = -0.46 * entity.crouchBlend;
+      upperBody.position.y = dropY;
+      // Slight forward combat tuck while crouching (visually clear, keeps hitboxes aligned)
+      upperBody.rotation.x = entity.crouchBlend * 0.14 + (entity.hitFlashTimer > 0 ? -0.1 * (entity.hitFlashTimer / 0.11) : 0);
+      leftLeg.scale.y = 1 - entity.crouchBlend * 0.32;
+      rightLeg.scale.y = 1 - entity.crouchBlend * 0.32;
+      leftLeg.position.y = 0.72 * (1 - entity.crouchBlend * 0.32);
+      rightLeg.position.y = 0.72 * (1 - entity.crouchBlend * 0.32);
+      labelSprite.position.y = 2.42 + dropY;
+    },
     triggerHitFlash: () => {
       entity.hitFlashTimer = 0.11;
       shellMat.emissive.setHex(0xffe093);

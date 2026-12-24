@@ -676,7 +676,12 @@ export function GameHud({
                   '0 2px 0 #3a201b, 1px 0 0 #3a201b, -1px 0 0 #3a201b, 0 -1px 0 #3a201b, 0 3px 10px rgba(0,0,0,0.45)',
               }}
             >
-              {dp.isHead ? `爆头 -${dp.amount}` : `-${dp.amount}`}
+              <span>{dp.isHead ? `爆头 -${dp.amount}` : `-${dp.amount}`}</span>
+              {dp.armorAbsorbed && dp.armorAbsorbed > 0 ? (
+                <span className="ml-1 text-[12px] font-bold text-[#78d2f2]">
+                  甲-{dp.armorAbsorbed}
+                </span>
+              ) : null}
             </div>
           ))}
         </div>

@@ -225,6 +225,7 @@ export function buildArenaMap(
     main.position.set(x, y + h / 2, z);
     main.castShadow = true;
     main.receiveShadow = true;
+    main.userData.surface = 'stone';
     arenaRoot.add(main);
     wallMeshes.push(main);
 
@@ -237,6 +238,7 @@ export function buildArenaMap(
       cap.position.set(x, y + h + 0.14, z);
       cap.castShadow = true;
       cap.receiveShadow = true;
+      cap.userData.surface = 'stone';
       arenaRoot.add(cap);
       wallMeshes.push(cap);
     }
@@ -294,6 +296,7 @@ export function buildArenaMap(
     core.position.set(x, y + h / 2, z);
     core.castShadow = true;
     core.receiveShadow = true;
+    core.userData.surface = 'wood';
     addInkEdges(core);
     arenaRoot.add(core);
     wallMeshes.push(core);
@@ -328,6 +331,7 @@ export function buildArenaMap(
     body.position.set(x, y + h / 2, z);
     body.castShadow = true;
     body.receiveShadow = true;
+    body.userData.surface = 'metal';
     addInkEdges(body);
     arenaRoot.add(body);
     wallMeshes.push(body);
@@ -354,6 +358,7 @@ export function buildArenaMap(
     base.position.set(x, 0.225, z);
     base.castShadow = true;
     base.receiveShadow = true;
+    base.userData.surface = 'stone';
     addInkEdges(base);
     const upper = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(rotY === 0 ? len - 0.04 : 0.48, 0.8, rotY === 0 ? 0.48 : len - 0.04)),
@@ -362,6 +367,7 @@ export function buildArenaMap(
     upper.position.set(x, 0.85, z);
     upper.castShadow = true;
     upper.receiveShadow = true;
+    upper.userData.surface = 'stone';
     addInkEdges(upper);
     arenaRoot.add(base, upper);
     wallMeshes.push(base, upper);
@@ -396,6 +402,7 @@ export function buildArenaMap(
     else deck.rotation.x = -angle;
     deck.castShadow = true;
     deck.receiveShadow = true;
+    deck.userData.surface = 'metal';
     addInkEdges(deck);
     arenaRoot.add(deck);
     wallMeshes.push(deck);
@@ -434,6 +441,7 @@ export function buildArenaMap(
     deck.position.set(x, y - deckH / 2, z);
     deck.castShadow = true;
     deck.receiveShadow = true;
+    deck.userData.surface = 'stone';
     addInkEdges(deck);
     arenaRoot.add(deck);
     wallMeshes.push(deck);
@@ -443,8 +451,10 @@ export function buildArenaMap(
       const railH = 0.92;
       const bar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, 0.14, rd)), mats.crateTrim);
       bar.position.set(rx, y + railH, rz);
+      bar.userData.surface = 'wood';
       const skirt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw, 0.44, rd)), mats.steelBridge);
       skirt.position.set(rx, y + 0.22, rz);
+      skirt.userData.surface = 'stone';
       addInkEdges(skirt);
       arenaRoot.add(bar, skirt);
       wallMeshes.push(skirt, bar);
@@ -490,6 +500,7 @@ export function buildArenaMap(
       const col = new THREE.Mesh(colGeo, mats.crateTrim);
       col.position.set(x + ox, colH / 2, z + oz);
       col.castShadow = true;
+      col.userData.surface = 'wood';
       addInkEdges(col);
       arenaRoot.add(col);
       wallMeshes.push(col);
@@ -516,6 +527,7 @@ export function buildArenaMap(
     else cyl.rotation.x = Math.PI / 2;
     cyl.castShadow = true;
     cyl.receiveShadow = true;
+    cyl.userData.surface = 'metal';
     arenaRoot.add(cyl);
     wallMeshes.push(cyl);
 
@@ -538,6 +550,7 @@ export function buildArenaMap(
     const catD = axis === 'z' ? length : catWidth;
     const catwalk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(catW, 0.12, catD)), mats.steelBridge);
     catwalk.position.set(x, y + radius - 0.02, z);
+    catwalk.userData.surface = 'metal';
     addInkEdges(catwalk);
     arenaRoot.add(catwalk);
     wallMeshes.push(catwalk);
@@ -576,6 +589,7 @@ export function buildArenaMap(
     roof.position.set(x, clearance + thick / 2, z);
     roof.castShadow = true;
     roof.receiveShadow = true;
+    roof.userData.surface = 'metal';
     addInkEdges(roof);
     arenaRoot.add(roof);
     wallMeshes.push(roof);
@@ -593,6 +607,7 @@ export function buildArenaMap(
       sideWall.position.set(sx, clearance / 2, sz);
       sideWall.castShadow = true;
       sideWall.receiveShadow = true;
+      sideWall.userData.surface = 'metal';
       addInkEdges(sideWall);
       arenaRoot.add(sideWall);
       wallMeshes.push(sideWall);
@@ -755,6 +770,7 @@ export function buildArenaMap(
   innerGround.rotation.x = -Math.PI / 2;
   innerGround.position.y = 0;
   innerGround.receiveShadow = true;
+  innerGround.userData.surface = mapId === 'warehouse' ? 'stone' : 'grass';
   arenaRoot.add(innerGround);
   wallMeshes.push(innerGround);
 

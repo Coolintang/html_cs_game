@@ -42,8 +42,8 @@ const INITIAL_HUD: HudSnapshot = {
   buyMenuOpen: false,
   buyMessage: null,
   fps: 60,
-  resolutionLabel: '4K UHD (3840×2160)',
-  quality: '4k',
+  resolutionLabel: '自动流畅 (≤1080p)',
+  quality: 'auto',
   mapId: 'dust2',
   gameMode: 'tdm',
   playerTeam: 'CT',
@@ -76,6 +76,7 @@ const INITIAL_HUD: HudSnapshot = {
         roomId: 'dust2-public',
         mapId: 'dust2',
         gameMode: 'tdm',
+        botCount: 3,
         ctCount: 0,
         tCount: 0,
         count: 0,
@@ -114,7 +115,7 @@ export default function App() {
   const [mapId, setMapId] = useState<MapId>('dust2');
   const [gameMode, setGameMode] = useState<GameMode>('tdm');
   const [teamChoice, setTeamChoice] = useState<TeamChoice>('auto');
-  const [quality, setQuality] = useState<QualityPreset>('4k');
+  const [quality, setQuality] = useState<QualityPreset>('auto');
   const [sensitivity, setSensitivity] = useState(0.0022);
   const [muted, setMuted] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);

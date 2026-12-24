@@ -3,12 +3,14 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
+import { COMBAT_PROTOCOL_VERSION, resolveArmorDamage } from './src/shared/combat';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const MAX_WS_BUFFERED_BYTES = 65536;
 
 type MapId = 'dust2' | 'warehouse' | 'mirage';
 type GameMode = 'tdm' | 'ffa' | 'extraction';
@@ -28,6 +30,7 @@ interface ServerPlayer {
   roomId: string | null;
   name: string;
   team: TeamId;
+  lifeId: number;
   x: number;
   y: number;
   z: number;
@@ -48,10 +51,14 @@ interface ServerPlayer {
 interface RoomState {
   mapId: MapId;
   gameMode: GameMode;
+  botCount: number;
+  roomEpoch: number;
+  tick: number;
   ctScore: number;
   tScore: number;
   teamWinner: TeamId | null;
   openedCrates: Set<string>;
+  processedShots: Map<string, number>;
   raidStartedAt: number;
   players: Map<string, ServerPlayer>;
 }
@@ -119,16 +126,30 @@ function normalizeGameMode(raw: unknown): GameMode {
   return 'tdm';
 }
 
-function getOrCreateRoom(roomId: string, preferredMap: MapId, preferredMode: GameMode): RoomState {
+function getOrCreateRoom(
+  roomId: string,
+  preferredMap: MapId,
+  preferredMode: GameMode,
+  preferredBotCount?: number
+): RoomState {
   let room = rooms.get(roomId);
   if (!room) {
+    const defaultBots = preferredMode === 'extraction' ? 4 : 3;
+    const initialBots =
+      typeof preferredBotCount === 'number' && Number.isFinite(preferredBotCount)
+        ? Math.max(0, Math.min(12, Math.round(preferredBotCount)))
+        : defaultBots;
     room = {
       mapId: preferredMap,
       gameMode: preferredMode,
+      botCount: initialBots,
+      roomEpoch: 1,
+      tick: 0,
       ctScore: 0,
       tScore: 0,
       teamWinner: null,
       openedCrates: new Set<string>(),
+      processedShots: new Map<string, number>(),
       raidStartedAt: Date.now(),
       players: new Map<string, ServerPlayer>(),
     };
@@ -182,6 +203,7 @@ function getLobbyStats() {
     roomId: string;
     mapId: MapId;
     gameMode: GameMode;
+    botCount: number;
     ctCount: number;
     tCount: number;
     count: number;
@@ -195,6 +217,7 @@ function getLobbyStats() {
         roomId,
         mapId: room.mapId,
         gameMode: room.gameMode,
+        botCount: room.botCount,
         ctCount,
         tCount,
         count: room.players.size,
@@ -207,6 +230,7 @@ function getLobbyStats() {
       roomId: 'dust2-public',
       mapId: 'dust2',
       gameMode: 'tdm',
+      botCount: 3,
       ctCount: 0,
       tCount: 0,
       count: 0,
@@ -314,6 +338,7 @@ async function startServer() {
       roomId: null,
       name: `Operator_${id.split('-')[1]}`,
       team: nextPlayerSeq % 2 === 0 ? 'CT' : 'T',
+      lifeId: 1,
       x: sp.x,
       y: sp.y,
       z: sp.z,
@@ -367,6 +392,7 @@ async function startServer() {
             JSON.stringify({
               type: 'pong',
               t: typeof msg.t === 'number' ? msg.t : Date.now(),
+              serverTime: Date.now(),
               stats: getLobbyStats(),
             })
           );
@@ -380,9 +406,13 @@ async function startServer() {
         const requestedMap = normalizeMapId(msg.mapId);
         const requestedMode = normalizeGameMode(msg.gameMode);
         const preferredTeam = msg.team === 'CT' || msg.team === 'T' ? (msg.team as TeamId) : 'auto';
+        const hasRequestedBotCount = typeof msg.botCount === 'number' && Number.isFinite(msg.botCount);
+        const requestedBotCount = hasRequestedBotCount
+          ? Math.max(0, Math.min(12, Math.round(msg.botCount as number)))
+          : undefined;
         player.name = cleanName;
 
-        const room = getOrCreateRoom(targetRoom, requestedMap, requestedMode);
+        const room = getOrCreateRoom(targetRoom, requestedMap, requestedMode, requestedBotCount);
         if (player.roomId !== targetRoom && room.players.size >= 16) {
           ws.send(
             JSON.stringify({
@@ -393,14 +423,19 @@ async function startServer() {
           return;
         }
 
-        // If room is empty or only has this player, allow configuring map & game mode
+        // Only room creator (empty room or sole occupant) configures map, game mode, and AI bot count.
+        // Subsequent joiners inherit the room's authoritative settings (so clearing AI persists for all joiners!).
         if (room.players.size === 0 || (room.players.size === 1 && room.players.has(player.id))) {
           if (room.mapId !== requestedMap || room.gameMode !== requestedMode) {
             room.openedCrates.clear();
             room.raidStartedAt = Date.now();
+            room.roomEpoch += 1;
           }
           room.mapId = requestedMap;
           room.gameMode = requestedMode;
+          if (requestedBotCount !== undefined) {
+            room.botCount = requestedBotCount;
+          }
         }
 
         const { ctCount, tCount } = countRoomTeams(room, player.id);
@@ -430,6 +465,7 @@ async function startServer() {
           player.yaw = respawnPt.yaw;
           player.hp = 100;
           player.alive = true;
+          player.lifeId += 1;
         }
 
         const raidElapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
@@ -438,9 +474,13 @@ async function startServer() {
         ws.send(
           JSON.stringify({
             type: 'joined',
+            protocolVersion: COMBAT_PROTOCOL_VERSION,
+            roomEpoch: room.roomEpoch,
+            lifeId: player.lifeId,
             roomId: targetRoom,
             mapId: room.mapId,
             gameMode: room.gameMode,
+            botCount: room.botCount,
             team: player.team,
             score: player.score,
             ctScore: room.ctScore,
@@ -499,8 +539,19 @@ async function startServer() {
             hasHelmet: player.hasHelmet,
           })
         );
+      } else if (msg.type === 'setBots') {
+        const room = rooms.get(player.roomId);
+        if (!room) return;
+        const nextCount = Math.max(0, Math.min(12, Math.round(clampNum(msg.count, 0, 12, room.botCount))));
+        room.botCount = nextCount;
+        broadcastRoom(player.roomId, {
+          type: 'roomBots',
+          botCount: room.botCount,
+        });
       } else if (msg.type === 'botScore') {
         const room = rooms.get(player.roomId);
+        // Reject stray local bot score if room AI has been cleared to 0
+        if (room && room.botCount <= 0) return;
         const delta = clampNum(msg.delta, -200, 400, 0);
         player.score = clampNum(player.score + delta, -5000, 99999, player.score);
         if (delta > 0) {
@@ -568,6 +619,8 @@ async function startServer() {
           {
             type: 'shoot',
             shooterId: player.id,
+            shotId: typeof msg.shotId === 'string' ? msg.shotId.slice(0, 32) : undefined,
+            seed: typeof msg.seed === 'number' ? msg.seed >>> 0 : undefined,
             from: [
               clampNum(msg.from[0], -60, 60),
               clampNum(msg.from[1], -5, 28),
@@ -613,12 +666,56 @@ async function startServer() {
         const room = rooms.get(player.roomId);
         if (!room || !player.alive) return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
+        const shotId = typeof msg.shotId === 'string' ? msg.shotId.slice(0, 40) : '';
         const target = room.players.get(targetId);
-        if (!target || !target.alive) return;
-        if (target.id === player.id && msg.weaponKey !== 'molotov') return;
+
+        const rejectReceipt = (reason: string) => {
+          if (shotId && ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'fireResult',
+                shotId,
+                accepted: false,
+                reason,
+                targetId,
+              })
+            );
+          }
+        };
+
+        if (!target || !target.alive) {
+          rejectReceipt('target_dead');
+          return;
+        }
+        if (target.id === player.id && msg.weaponKey !== 'molotov') {
+          rejectReceipt('self_hit');
+          return;
+        }
+        // Reject stale hit packets intended for a previous life before respawn
+        if (typeof msg.targetLifeId === 'number' && msg.targetLifeId !== target.lifeId) {
+          rejectReceipt('stale_life');
+          return;
+        }
         // Disable friendly fire in Team Deathmatch mode
         if (room.gameMode === 'tdm' && target.id !== player.id && target.team === player.team) {
+          rejectReceipt('friendly_fire');
           return;
+        }
+
+        // Deduplicate by (shooterId, shotId, targetId) so duplicate packets never double-damage
+        if (shotId) {
+          const dedupKey = `${player.id}:${shotId}:${target.id}`;
+          const nowMs = Date.now();
+          if (room.processedShots.has(dedupKey)) {
+            rejectReceipt('duplicate');
+            return;
+          }
+          room.processedShots.set(dedupKey, nowMs);
+          if (room.processedShots.size > 400) {
+            for (const [k, ts] of room.processedShots) {
+              if (nowMs - ts > 10000) room.processedShots.delete(k);
+            }
+          }
         }
 
         const wKey =
@@ -626,31 +723,57 @@ async function startServer() {
             ? msg.weaponKey
             : 'usps';
         const spec = WEAPON_MAX_DMG[wKey];
-        const isHead = Boolean(msg.isHead) && wKey !== 'molotov';
-        const maxAllowed = isHead ? spec.head : spec.body;
-        const rawDmg = clampNum(msg.dmg, 1, maxAllowed, 25);
 
-        let appliedHpDmg = rawDmg;
-        if (target.armor > 0 && wKey !== 'molotov') {
-          if (isHead && target.hasHelmet && wKey !== 'awp' && wKey !== 'ak47' && wKey !== 'deagle') {
-            const absorbed = Math.round(rawDmg * 0.25);
-            target.armor = Math.max(0, target.armor - absorbed);
-            appliedHpDmg = Math.max(1, rawDmg - Math.round(absorbed * 0.7));
-          } else if (!isHead) {
-            const absorbed = Math.round(rawDmg * 0.24);
-            target.armor = Math.max(0, target.armor - absorbed);
-            appliedHpDmg = Math.max(1, rawDmg - Math.round(absorbed * 0.65));
+        // Support split bodyDmg / headDmg (fixes Nova mixed-pellet inflation!) with legacy dmg fallback
+        let bodyDmg = 0;
+        let headDmg = 0;
+        if (typeof msg.bodyDmg === 'number' || typeof msg.headDmg === 'number') {
+          bodyDmg = clampNum(msg.bodyDmg ?? 0, 0, spec.body, 0);
+          headDmg = wKey === 'molotov' ? 0 : clampNum(msg.headDmg ?? 0, 0, spec.head, 0);
+          // Clamp total combined damage for multi-pellet weapons (Nova max 8 pellets)
+          if (bodyDmg + headDmg > spec.head) {
+            const scale = spec.head / Math.max(1, bodyDmg + headDmg);
+            bodyDmg = Math.round(bodyDmg * scale);
+            headDmg = Math.round(headDmg * scale);
           }
+        } else {
+          const isHeadLegacy = Boolean(msg.isHead) && wKey !== 'molotov';
+          const rawLegacy = clampNum(msg.dmg, 1, isHeadLegacy ? spec.head : spec.body, 25);
+          if (isHeadLegacy) headDmg = rawLegacy;
+          else bodyDmg = rawLegacy;
         }
 
-        target.hp = Math.max(0, target.hp - appliedHpDmg);
+        if (bodyDmg + headDmg <= 0) {
+          rejectReceipt('zero_dmg');
+          return;
+        }
 
+        const isHead = headDmg > 0;
+        const settled = resolveArmorDamage({
+          weaponKey: wKey,
+          bodyDmg,
+          headDmg,
+          armor: target.armor,
+          hasHelmet: target.hasHelmet,
+        });
+
+        target.armor = settled.armorAfter;
+        target.hasHelmet = settled.hasHelmetAfter;
+        const hpBefore = target.hp;
+        target.hp = Math.max(0, target.hp - settled.appliedHp);
+        const killed = target.hp <= 0;
+
+        // Send authoritative damage update to victim
         if (target.ws.readyState === WebSocket.OPEN) {
           target.ws.send(
             JSON.stringify({
               type: 'damage',
+              shotId: shotId || undefined,
               hp: target.hp,
               armor: target.armor,
+              appliedHp: settled.appliedHp,
+              armorAbsorbed: settled.armorAbsorbed,
+              attackerId: player.id,
               attackerName: player.name,
               isHead,
               burning: wKey === 'molotov',
@@ -658,7 +781,27 @@ async function startServer() {
           );
         }
 
-        if (target.hp <= 0) {
+        // Send authoritative fireResult receipt to shooter so HUD damage numbers match server 100%!
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'fireResult',
+              shotId: shotId || undefined,
+              accepted: true,
+              targetId: target.id,
+              targetLifeId: target.lifeId,
+              appliedHp: settled.appliedHp,
+              actualHpLost: hpBefore - target.hp,
+              armorAbsorbed: settled.armorAbsorbed,
+              isHead,
+              killed,
+              remainingHp: target.hp,
+              serverTick: room.tick,
+            })
+          );
+        }
+
+        if (killed) {
           target.alive = false;
           target.deaths += 1;
           target.armor = 0;
@@ -680,6 +823,7 @@ async function startServer() {
 
           broadcastRoom(player.roomId, {
             type: 'kill',
+            shotId: shotId || undefined,
             killerId: player.id,
             killerName: player.name,
             killerTeam: player.team,
@@ -705,10 +849,12 @@ async function startServer() {
             target.armor = 0;
             target.hasHelmet = false;
             target.alive = true;
+            target.lifeId += 1;
             if (target.ws.readyState === WebSocket.OPEN) {
               target.ws.send(
                 JSON.stringify({
                   type: 'respawn',
+                  lifeId: target.lifeId,
                   spawn: pt,
                   score: target.score,
                 })
@@ -724,16 +870,19 @@ async function startServer() {
     });
   });
 
-  // 25Hz lightweight authoritative room snapshot (keeps CPU usage low on 2-core servers)
+  // 25Hz lightweight authoritative room snapshot with WS backpressure guard (keeps CPU & RSS low on 2c2g ECS)
   setInterval(() => {
+    const serverTime = Date.now();
     rooms.forEach((room) => {
       if (room.players.size === 0) return;
+      room.tick += 1;
       const players: Array<Record<string, unknown>> = [];
       room.players.forEach((p) => {
         players.push({
           id: p.id,
           name: p.name,
           team: p.team,
+          lifeId: p.lifeId,
           x: Math.round(p.x * 100) / 100,
           y: Math.round(p.y * 100) / 100,
           z: Math.round(p.z * 100) / 100,
@@ -752,20 +901,23 @@ async function startServer() {
         });
       });
       if (room.gameMode === 'extraction') {
-        const elapsed = Math.floor((Date.now() - room.raidStartedAt) / 1000);
+        const elapsed = Math.floor((serverTime - room.raidStartedAt) / 1000);
         if (elapsed >= EXTRACTION_RAID_SEC) {
           room.openedCrates.clear();
-          room.raidStartedAt = Date.now();
+          room.raidStartedAt = serverTime;
         }
       }
       const raidTimeLeft =
         room.gameMode === 'extraction'
-          ? Math.max(0, EXTRACTION_RAID_SEC - Math.floor((Date.now() - room.raidStartedAt) / 1000))
+          ? Math.max(0, EXTRACTION_RAID_SEC - Math.floor((serverTime - room.raidStartedAt) / 1000))
           : 0;
       const payload = JSON.stringify({
         type: 'snapshot',
+        tick: room.tick,
+        serverTime,
         mapId: room.mapId,
         gameMode: room.gameMode,
+        botCount: room.botCount,
         ctScore: room.ctScore,
         tScore: room.tScore,
         teamWinner: room.teamWinner,
@@ -774,7 +926,8 @@ async function startServer() {
         players,
       });
       room.players.forEach((p) => {
-        if (p.ws.readyState === WebSocket.OPEN) {
+        // Skip non-critical snapshot if socket send buffer is backed up (>64KB)
+        if (p.ws.readyState === WebSocket.OPEN && p.ws.bufferedAmount < MAX_WS_BUFFERED_BYTES) {
           p.ws.send(payload);
         }
       });

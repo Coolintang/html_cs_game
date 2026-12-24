@@ -44,6 +44,17 @@ import {
   type WeaponKey,
   type WeaponSlot,
 } from './types';
+import { WeaponController, type WeaponStepCallbacks } from './combat/WeaponController';
+import {
+  computeMoveInaccuracyFactor,
+  createSeededRng,
+  legacySpreadToRadians,
+  ndcOffsetToRadians,
+  resolveArmorDamage,
+  sampleAngularDiskSpread,
+  spreadRadToScreenPx,
+  type SurfaceMaterial,
+} from '../shared/combat';
 import { createWeaponRig, type HeldViewItem } from './weapons';
 
 // Pre-allocated math scratch objects for zero-GC animation loop
@@ -53,13 +64,20 @@ const _moveDir = new THREE.Vector3();
 const _tmpVecA = new THREE.Vector3();
 const _tmpVecB = new THREE.Vector3();
 const _tmpVecC = new THREE.Vector3();
-const _rayNdc = new THREE.Vector2();
+const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _aimDir = new THREE.Vector3();
+const _eyeOrigin = new THREE.Vector3();
+const _muzzleLogic = new THREE.Vector3();
+const _muzzleProj = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _trajDummy = new THREE.Object3D();
 
 const GRENADE_GRAVITY = 19.5;
 const TRAJ_STEPS = 34;
 const TRAJ_BEADS = 28;
+const MAX_TRACERS = 16;
+const MAX_TRANSIENT_IMPACTS = 128;
+const MAX_DECAL_IMPACTS = 48;
 
 interface TracerEffect {
   mesh: THREE.Mesh;
@@ -72,6 +90,7 @@ interface ImpactEffect {
   mesh: THREE.Mesh;
   life: number;
   maxLife: number;
+  isDecal?: boolean;
   vel?: THREE.Vector3;
   gravity?: number;
   expandRate?: number;
@@ -84,6 +103,7 @@ interface WorldDamagePopup {
   id: number;
   pos: THREE.Vector3;
   amount: number;
+  armorAbsorbed?: number;
   isHead: boolean;
   isKill: boolean;
   life: number;
@@ -405,10 +425,20 @@ export class CSGameEngine {
   private streakBanner: string | null = null;
   private streakBannerTimer = 0;
   private dragLookFallback = false;
-  private quality: QualityPreset = '4k';
+  private quality: QualityPreset = 'auto';
   private sensitivity = 0.0022;
+  private weaponCtrl = new WeaponController();
+  private shotSeq = 1;
+  private pendingShots = new Map<
+    string,
+    { targetId: string; hitPos: THREE.Vector3; isHead: boolean; sentAt: number }
+  >();
+  private userAdjustedBots = false;
   private recoilPitch = 0;
   private recoilYaw = 0;
+  private visualPunchPitch = 0;
+  private visualPunchYaw = 0;
+  private currentSpreadRad = 0.005;
   private crosshairSpreadPx = 6;
   private hitmarker: 'none' | 'body' | 'head' | 'kill' = 'none';
   private hitmarkerTimer = 0;
@@ -435,6 +465,7 @@ export class CSGameEngine {
         roomId: 'dust2-public',
         mapId: 'dust2',
         gameMode: 'tdm',
+        botCount: 3,
         ctCount: 0,
         tCount: 0,
         count: 0,
@@ -467,10 +498,10 @@ export class CSGameEngine {
     this.initRendererAndScene();
     this.bindEvents();
     this.connectWebSocket();
-    // Spawn 2 enemy bots + 1 allied bot by default for immediate action
-    this.addBot('T');
-    this.addBot('T');
-    this.addBot('CT');
+    // Spawn 2 enemy bots + 1 allied bot by default for immediate action (not a manual override)
+    this.addBot('T', false);
+    this.addBot('T', false);
+    this.addBot('CT', false);
     this.emitHud(true);
     this.startLoop();
   }
@@ -967,6 +998,15 @@ export class CSGameEngine {
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(vw, vh, false);
+    } else if (preset === 'auto') {
+      // Auto quality: native aspect capped at 1920x1080 with lightweight 1024^2 shadows for smooth 60fps
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const rawW = Math.round(vw * dpr);
+      const rawH = Math.round(vh * dpr);
+      const scale = Math.min(1, 1920 / Math.max(1, rawW), 1080 / Math.max(1, rawH));
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(Math.max(640, Math.round(rawW * scale)), Math.max(360, Math.round(rawH * scale)), false);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
     } else if (preset === '4k') {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(3840, 2160, false);
@@ -1081,7 +1121,7 @@ export class CSGameEngine {
       this.applyQuality(quality);
     }
 
-    // Prepare Extraction mode fresh raid state & ensure active AI raiders
+    // Prepare Extraction mode fresh raid state (respect user's explicit bot count choice!)
     this.extractionSummary = null;
     this.extractProgress = 0;
     this.extractZoneName = null;
@@ -1093,13 +1133,11 @@ export class CSGameEngine {
       this.stormRadius = EXTRACTION_CONFIG.STORM_MAX_RADIUS;
       this.inStorm = false;
       this.rebuildExtractionObjects();
-      let botCount = 0;
-      this.entities.forEach((e) => {
-        if (e.isBot) botCount++;
-      });
-      while (botCount < 4) {
-        this.addBot();
-        botCount++;
+      if (!this.userAdjustedBots) {
+        const curBots = this.getBotCount();
+        if (curBots < 4) {
+          this.syncRoomBotCount(4);
+        }
       }
     } else {
       this.clearExtractionObjects();
@@ -1118,10 +1156,12 @@ export class CSGameEngine {
       mapId: this.mapId,
       gameMode: this.gameMode,
       team: teamChoice,
+      botCount: this.getBotCount(),
     });
 
     this.playMode = 'playing';
     this.toggleCrouched = false;
+    this.weaponCtrl.clearInputs(false);
     this.syncHeldViewModel();
     this.renderer?.domElement.focus({ preventScroll: true });
 
@@ -1151,6 +1191,8 @@ export class CSGameEngine {
     this.toggleCrouched = false;
     this.mouseDown = false;
     this.dragLooking = false;
+    this.weaponCtrl.clearInputs(true);
+    this.loadout.reloading = false;
     this.loadout.grenadeCharging = 'none';
     this.hideTrajectory();
     this.setScopeLevel(0, false);
@@ -1174,6 +1216,7 @@ export class CSGameEngine {
     this.buyMenuOpen = true;
     this.mouseDown = false;
     this.dragLooking = false;
+    this.weaponCtrl.clearInputs(false);
     this.loadout.grenadeCharging = 'none';
     this.hideTrajectory();
     this.setScopeLevel(0, false);
@@ -1396,6 +1439,7 @@ export class CSGameEngine {
     this.loadout.grenadeCharging = 'none';
     this.loadout.inspectTimer = 0;
     this.loadout.sprayIndex = 0;
+    this.weaponCtrl.onWeaponSwitch();
     this.hideTrajectory();
     this.setScopeLevel(0, false);
     window.clearTimeout(this.loadout.reloadTimer);
@@ -1439,9 +1483,17 @@ export class CSGameEngine {
     this.emitHud(true);
   }
 
-  // ==================== Team-Aware AI Bots ====================
-  public addBot(forcedTeam?: TeamId) {
-    audioEngine.unlock();
+  // ==================== Team-Aware AI Bots (Room-Synchronized) ====================
+  private getBotCount(): number {
+    let count = 0;
+    this.entities.forEach((e) => {
+      if (e.isBot) count++;
+    });
+    return count;
+  }
+
+  private spawnBotLocal(forcedTeam?: TeamId) {
+    if (!this.mats) return;
     const id = `bot-${this.botSeq++}`;
     const callsigns = ['Viper', 'Kestrel', 'Mantis', 'Ghost', 'Apex', 'Raptor', 'Hawk', 'Cobalt'];
     const name = `Bot_${callsigns[(this.botSeq - 2) % callsigns.length]}_${this.botSeq - 1}`;
@@ -1451,7 +1503,6 @@ export class CSGameEngine {
       if (forcedTeam) {
         botTeam = forcedTeam;
       } else {
-        // Balance CT vs T bots (favoring opposite team slightly so player always has targets)
         let ctBots = this.player.team === 'CT' ? 1 : 0;
         let tBots = this.player.team === 'T' ? 1 : 0;
         this.entities.forEach((e) => {
@@ -1462,7 +1513,6 @@ export class CSGameEngine {
       }
     }
 
-    if (!this.mats) return;
     const ent = createCombatEntity(this.scene, this.mats, id, name, botTeam, true);
     const sp = this.pickSpawnForTeam(botTeam);
     const safe = this.findSafePosition(
@@ -1476,15 +1526,45 @@ export class CSGameEngine {
     ent.group.position.copy(ent.pos);
     this.entities.set(id, ent);
     this.hitboxes.push(ent.bodyMesh, ent.headMesh);
+  }
+
+  /** Reconcile local bot count strictly to the server room's authoritative botCount */
+  private syncRoomBotCount(targetCount: number) {
+    const clamped = Math.max(0, Math.min(12, Math.round(targetCount)));
+    const botIds: string[] = [];
+    this.entities.forEach((ent, id) => {
+      if (ent.isBot) botIds.push(id);
+    });
+    while (botIds.length > clamped) {
+      const rm = botIds.pop();
+      if (rm) this.removeEntity(rm);
+    }
+    while (botIds.length < clamped) {
+      this.spawnBotLocal();
+      botIds.push('added');
+    }
+  }
+
+  public addBot(forcedTeam?: TeamId, fromUser = true) {
+    audioEngine.unlock();
+    if (fromUser) this.userAdjustedBots = true;
+    this.spawnBotLocal(forcedTeam);
+    if (fromUser && this.connected) {
+      this.sendWs({ type: 'setBots', count: this.getBotCount() });
+    }
     this.emitHud(true);
   }
 
-  public clearBots() {
+  public clearBots(fromUser = true) {
+    if (fromUser) this.userAdjustedBots = true;
     const toRemove: string[] = [];
     this.entities.forEach((ent, id) => {
       if (ent.isBot) toRemove.push(id);
     });
     toRemove.forEach((id) => this.removeEntity(id));
+    if (fromUser && this.connected) {
+      this.sendWs({ type: 'setBots', count: 0 });
+    }
     this.emitHud(true);
   }
 
@@ -1525,6 +1605,7 @@ export class CSGameEngine {
           mapId: this.mapId,
           gameMode: this.gameMode,
           team: this.player.preferredTeam,
+          botCount: this.getBotCount(),
         });
       }
       this.emitHud(true);
@@ -1556,6 +1637,11 @@ export class CSGameEngine {
       } else if (msg.type === 'error') {
         this.serverError = String(msg.message || 'Server error');
         this.emitHud(true);
+      } else if (msg.type === 'roomBots') {
+        if (typeof msg.botCount === 'number') {
+          this.syncRoomBotCount(msg.botCount);
+          this.emitHud(true);
+        }
       } else if (msg.type === 'joined') {
         this.player.roomId = String(msg.roomId || 'dust2-public');
         this.player.team = msg.team === 'T' ? 'T' : 'CT';
@@ -1573,6 +1659,10 @@ export class CSGameEngine {
         if (roomMap && roomMap !== this.mapId) {
           this.buildCurrentMap(roomMap);
         }
+        // Authoritatively sync local AI bots to room's botCount (if host cleared AI, joiners also have 0 bots!)
+        if (typeof msg.botCount === 'number') {
+          this.syncRoomBotCount(msg.botCount);
+        }
         if (this.gameMode === 'extraction') {
           const opened = Array.isArray(msg.openedCrates) ? (msg.openedCrates as string[]) : [];
           this.rebuildExtractionObjects(opened);
@@ -1589,6 +1679,53 @@ export class CSGameEngine {
           if (!ent.isBot) stale.push(id);
         });
         stale.forEach((id) => this.removeEntity(id));
+        this.emitHud(true);
+      } else if (msg.type === 'fireResult') {
+        const shotId = typeof msg.shotId === 'string' ? msg.shotId : '';
+        const pending = shotId ? this.pendingShots.get(shotId) : undefined;
+        if (shotId) this.pendingShots.delete(shotId);
+        if (!msg.accepted) return;
+
+        const targetId = typeof msg.targetId === 'string' ? msg.targetId : pending?.targetId || '';
+        const appliedHp = Math.max(0, Number(msg.appliedHp) || 0);
+        const armorAbsorbed = Math.max(0, Number(msg.armorAbsorbed) || 0);
+        const isHead = Boolean(msg.isHead);
+        const killed = Boolean(msg.killed);
+        const ent = this.entities.get(targetId);
+
+        if (ent) ent.triggerHitFlash();
+
+        const popupPos = ent
+          ? new THREE.Vector3(
+              ent.pos.x,
+              ent.pos.y + (ent.crouching ? 1.45 : isHead ? 2.25 : 1.75),
+              ent.pos.z
+            )
+          : pending
+            ? pending.hitPos.clone().add(new THREE.Vector3(0, 0.35, 0))
+            : null;
+
+        if (popupPos && appliedHp > 0) {
+          this.worldPopups.push({
+            id: this.popupSeq++,
+            pos: popupPos,
+            amount: appliedHp,
+            armorAbsorbed: armorAbsorbed > 0 ? armorAbsorbed : undefined,
+            isHead,
+            isKill: killed,
+            life: 0.7,
+            maxLife: 0.7,
+          });
+          if (this.worldPopups.length > 10) this.worldPopups.shift();
+        }
+
+        audioEngine.playHit(isHead, armorAbsorbed, killed);
+        this.hitmarker = killed ? 'kill' : isHead ? 'head' : 'body';
+        window.clearTimeout(this.hitmarkerTimer);
+        this.hitmarkerTimer = window.setTimeout(() => {
+          this.hitmarker = 'none';
+          this.emitHud(true);
+        }, killed ? 195 : 145);
         this.emitHud(true);
       } else if (msg.type === 'crateOpened') {
         if (typeof msg.crateId === 'string') {
@@ -1621,6 +1758,13 @@ export class CSGameEngine {
         if (msg.gameMode === 'tdm' || msg.gameMode === 'ffa' || msg.gameMode === 'extraction') {
           this.gameMode = msg.gameMode;
         }
+        if (
+          typeof msg.botCount === 'number' &&
+          this.playMode === 'playing' &&
+          msg.botCount !== this.getBotCount()
+        ) {
+          this.syncRoomBotCount(msg.botCount);
+        }
         if (typeof msg.ctScore === 'number') this.ctScore = msg.ctScore;
         if (typeof msg.tScore === 'number') this.tScore = msg.tScore;
         this.teamWinner = msg.teamWinner === 'CT' || msg.teamWinner === 'T' ? msg.teamWinner : null;
@@ -1638,10 +1782,12 @@ export class CSGameEngine {
           id: string;
           name: string;
           team: TeamId;
+          lifeId?: number;
           x: number;
           y: number;
           z: number;
           yaw: number;
+          crouching?: boolean;
           hp: number;
           armor: number;
           hasHelmet?: boolean;
@@ -1679,8 +1825,18 @@ export class CSGameEngine {
             this.hitboxes.push(ent.bodyMesh, ent.headMesh);
           }
           if (!ent) continue;
+
+          const prevAlive = ent.alive;
+          const prevLife = ent.lifeId;
+          if (typeof p.lifeId === 'number') ent.lifeId = p.lifeId;
           ent.targetPos.set(p.x, p.y, p.z);
+          // Snap position cleanly on respawn or portal teleport so remote player never slides through walls!
+          if ((!prevAlive && p.alive) || prevLife !== ent.lifeId || ent.pos.distanceTo(ent.targetPos) > 8.5) {
+            ent.pos.copy(ent.targetPos);
+            ent.group.position.copy(ent.pos);
+          }
           ent.targetYaw = p.yaw;
+          ent.crouching = Boolean(p.crouching);
           ent.hp = p.hp;
           ent.alive = p.alive;
           ent.score = typeof p.score === 'number' ? p.score : ent.score;
@@ -1704,10 +1860,40 @@ export class CSGameEngine {
           const wKey = (typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPONS
             ? msg.weaponKey
             : 'usps') as WeaponKey;
-          this.spawnTracer(from, to, WEAPONS[wKey].tracerColor);
+          const spec = WEAPONS[wKey];
+          this.spawnTracer(from, to, spec.tracerColor);
+
+          // Reproduce seeded decorative pellet fan for remote Nova shotgun blasts
+          if (wKey === 'nova' && typeof msg.seed === 'number') {
+            const rng = createSeededRng(msg.seed);
+            const mainDir = _tmpVecA.subVectors(to, from);
+            const distLen = Math.min(spec.range, mainDir.length());
+            if (distLen > 0.5) {
+              mainDir.normalize();
+              for (let k = 0; k < 4; k++) {
+                const spread = sampleAngularDiskSpread(legacySpreadToRadians(spec.baseSpread), rng);
+                const subEnd = from
+                  .clone()
+                  .addScaledVector(
+                    mainDir
+                      .clone()
+                      .add(new THREE.Vector3(spread.yawRad, spread.pitchRad, (rng() - 0.5) * 0.04))
+                      .normalize(),
+                    distLen
+                  );
+                this.spawnTracer(from, subEnd, spec.tracerColor);
+              }
+            }
+          }
+
           const dist = from.distanceTo(this.player.pos);
           const vol = Math.max(0, 0.42 * (1 - dist / 65));
-          audioEngine.playShot(wKey, vol);
+          // Lightweight stereo pan based on shooter bearing relative to player's right axis
+          _right.set(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+          _tmpVecB.subVectors(from, this.player.pos);
+          _tmpVecB.y = 0;
+          const pan = _tmpVecB.lengthSq() > 0.25 ? THREE.MathUtils.clamp(_tmpVecB.normalize().dot(_right), -0.9, 0.9) : 0;
+          audioEngine.playShot(wKey, vol, pan);
         }
       } else if (msg.type === 'grenade') {
         if (Array.isArray(msg.origin) && Array.isArray(msg.vel)) {
@@ -1807,8 +1993,13 @@ export class CSGameEngine {
     this.toggleCrouched = false;
     this.mouseDown = false;
     this.buyMenuOpen = false;
+    this.weaponCtrl.clearInputs(true);
     this.loadout.grenadeCharging = 'none';
     this.loadout.sprayIndex = 0;
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this.visualPunchPitch = 0;
+    this.visualPunchYaw = 0;
     this.hideTrajectory();
     this.setScopeLevel(0, false);
 
@@ -1842,6 +2033,12 @@ export class CSGameEngine {
     this.player.hasHelmet = false;
     this.player.alive = true;
     this.player.respawnEndsAt = 0;
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this.visualPunchPitch = 0;
+    this.visualPunchYaw = 0;
+    this.weaponCtrl.resetAll();
+    this.loadout.reloading = false;
     this.loadout.ammo = createInitialAmmo();
     this.loadout.reserve = createInitialReserve();
     this.loadout.reloading = false;
@@ -1994,11 +2191,12 @@ export class CSGameEngine {
     }
 
     if (this.playMode === 'lobby') {
-      this.lobbyAngle += dt * 0.14;
-      const radius = 34;
+      // Gentle, cinema-slow valley vista drift (~1.37 deg/s) — eliminates lobby motion sickness
+      this.lobbyAngle += dt * 0.024;
+      const radius = 38;
       this.camera.position.set(
         Math.cos(this.lobbyAngle) * radius,
-        15.5 + Math.sin(this.lobbyAngle * 0.7) * 1.5,
+        16.2 + Math.sin(this.lobbyAngle * 0.5) * 0.45,
         Math.sin(this.lobbyAngle) * radius
       );
       this.camera.lookAt(0, 2.2, 0);
@@ -2273,13 +2471,18 @@ export class CSGameEngine {
       this.updateExtractionGameplay(dt);
     }
 
-    // Weapon-specific recoil recovery rate & spray index reset
+    // Separated angular recoil recovery (only decays recoil residual; never fights player mouse aim!)
     const resetRate = activeSpec ? activeSpec.recoilResetRate : 11;
-    this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, resetRate, dt);
-    this.recoilYaw = THREE.MathUtils.damp(this.recoilYaw, 0, resetRate, dt);
-    if (this.loadout.sprayIndex > 0 && performance.now() - this.loadout.lastShotAt > 360) {
-      this.loadout.sprayIndex = Math.max(0, this.loadout.sprayIndex - dt * resetRate * 2.2);
+    const recoveryDelayMs = activeWeaponKey === 'ak47' ? 150 : activeWeaponKey === 'm4a1s' ? 115 : 135;
+    const sinceShotMs = this.weaponCtrl.getLogicTimeMs() - this.weaponCtrl.getLastShotTimeMs();
+    if (sinceShotMs > recoveryDelayMs) {
+      this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, resetRate, dt);
+      this.recoilYaw = THREE.MathUtils.damp(this.recoilYaw, 0, resetRate, dt);
     }
+    // Fast cosmetic camera punch decay (separate from ballistic recoil so scope center stays rock steady)
+    this.visualPunchPitch = THREE.MathUtils.damp(this.visualPunchPitch, 0, 24, dt);
+    this.visualPunchYaw = THREE.MathUtils.damp(this.visualPunchYaw, 0, 24, dt);
+    this.loadout.sprayIndex = this.weaponCtrl.getSprayIndex();
     this.loadout.equipOffset = THREE.MathUtils.damp(this.loadout.equipOffset, 0, 12, dt);
 
     this.camera.position.set(
@@ -2287,8 +2490,13 @@ export class CSGameEngine {
       this.player.pos.y + this.player.eyeHeight,
       this.player.pos.z
     );
-    this.camera.rotation.y = this.player.yaw + this.recoilYaw;
-    this.camera.rotation.x = THREE.MathUtils.clamp(this.player.pitch + this.recoilPitch, -1.48, 1.48);
+    const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
+    this.camera.rotation.y = this.player.yaw + this.recoilYaw * 0.45 + this.visualPunchYaw * scopePunchScale;
+    this.camera.rotation.x = THREE.MathUtils.clamp(
+      this.player.pitch + this.recoilPitch * 0.48 + this.visualPunchPitch * scopePunchScale,
+      -1.48,
+      1.48
+    );
 
     // Weapon walk sway & footsteps
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
@@ -2320,7 +2528,7 @@ export class CSGameEngine {
 
       const inspectPhase =
         this.loadout.inspectTimer > 0 ? Math.sin((this.loadout.inspectTimer / 1.65) * Math.PI) : 0;
-      const targetRotX = this.loadout.reloading ? -0.58 : inspectPhase * 0.24;
+      const targetRotX = this.weaponCtrl.isReloading() ? -0.58 : inspectPhase * 0.24;
       const targetRotY = inspectPhase * -0.52;
       const targetRotZ = inspectPhase * 0.36;
       this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX, 12, dt);
@@ -2339,16 +2547,11 @@ export class CSGameEngine {
       this.hideTrajectory();
     }
 
-    // Dynamic crosshair expansion reflecting weapon-specific move inaccuracy & Negev laser tightening
-    const moveScale = activeSpec ? activeSpec.moveInaccuracyScale : 1;
-    const isNegevLaser = activeWeaponKey === 'negev' && this.loadout.sprayIndex >= 10;
-    const basePx = activeWeaponKey === 'nova' ? 14 : isNegevLaser ? 3 : 5;
-    const targetSpread =
-      basePx +
-      (isMoving ? (wantCrouch ? 3 : 9) * moveScale : 0) +
-      (!this.player.onGround ? 15 : 0) +
-      this.recoilPitch * (isNegevLaser ? 45 : 195);
-    this.crosshairSpreadPx = THREE.MathUtils.damp(this.crosshairSpreadPx, targetSpread, 18, dt);
+    // Dynamic crosshair projected directly from real angular spread half-cone & camera FOV
+    const spreadRad = this.computeWeaponSpreadRad(activeWeaponKey, this.weaponCtrl.getSprayIndex());
+    this.currentSpreadRad = THREE.MathUtils.damp(this.currentSpreadRad, spreadRad, 18, dt);
+    const vh = this.container.clientHeight || window.innerHeight || 720;
+    this.crosshairSpreadPx = spreadRadToScreenPx(this.currentSpreadRad, this.camera.fov, vh);
   }
 
   private updateExtractionGameplay(dt: number) {
@@ -2867,17 +3070,73 @@ export class CSGameEngine {
     return false;
   }
 
-  // ==================== Weapon-Specific Ballistics & Shooting ====================
-  private triggerShoot() {
-    if (!this.player.alive || !this.isControlActive() || this.loadout.reloading) return;
-    if (this.loadout.activeSlot === 4) return;
-    const weaponKey = this.getActiveWeaponKey();
-    if (!weaponKey) return;
-
+  // ==================== 120Hz Angular Ballistics, Dual-Ray Cover Check & Hit Receipts ====================
+  private computeWeaponSpreadRad(weaponKey: WeaponKey | null, sprayIdx: number): number {
+    if (!weaponKey) return 0.004;
     const spec = WEAPONS[weaponKey];
-    const now = performance.now();
-    if (now - this.loadout.lastShotAt < spec.fireRateMs) return;
+    if (spec.kind === 'knife') return 0;
 
+    const isNegevLaser = weaponKey === 'negev' && sprayIdx >= 10;
+    const baseLegacy =
+      spec.canScope && this.loadout.scopeLevel > 0 && spec.scopedSpread !== undefined
+        ? spec.scopedSpread
+        : isNegevLaser
+          ? spec.baseSpread * 0.22
+          : spec.baseSpread;
+
+    const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
+    const moveFactor = computeMoveInaccuracyFactor(horizSpeed, this.player.crouching);
+    const movePen = moveFactor * 0.017 * spec.moveInaccuracyScale;
+    const airPen = !this.player.onGround ? 0.044 * Math.max(0.5, spec.moveInaccuracyScale) : 0;
+    const crouchBonus = this.player.crouching ? 0.65 : 1;
+    const recoilBloom = isNegevLaser ? this.recoilPitch * 0.08 : this.recoilPitch * 0.22;
+
+    return legacySpreadToRadians((baseLegacy + movePen + airPen) * crouchBonus) + recoilBloom;
+  }
+
+  private getVisualMuzzleWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    if (this.loadout.scopeLevel > 0 || !this.weaponRig || !this.viewmodelCamera) {
+      out.set(0, -0.06, -0.62).applyMatrix4(this.camera.matrixWorld);
+      return out;
+    }
+    this.viewmodelScene.updateMatrixWorld();
+    this.weaponRig.muzzleFlash.getWorldPosition(_muzzleProj);
+    // Project 58° viewmodel muzzle tip into screen NDC, then unproject through 75° world camera at near distance
+    _muzzleProj.project(this.viewmodelCamera);
+    _muzzleProj.z = 0.5;
+    _muzzleProj.unproject(this.camera);
+    _muzzleProj.sub(this.camera.position).normalize();
+    out.copy(this.camera.position).addScaledVector(_muzzleProj, 0.72);
+    return out;
+  }
+
+  private buildWeaponCallbacks(): WeaponStepCallbacks {
+    return {
+      getActiveWeapon: () =>
+        this.loadout.activeSlot === 4 ? null : this.getActiveWeaponKey(),
+      canFireNow: () =>
+        this.player.alive &&
+        this.isControlActive() &&
+        this.loadout.activeSlot !== 4 &&
+        !this.buyMenuOpen,
+      getAmmo: (key) => this.loadout.ammo[key],
+      getReserve: (key) => this.loadout.reserve[key],
+      onStartAutoReload: () => this.startReload(),
+      onExecuteShot: (key, shotIdx, logicTimeMs) => this.executeShot(key, shotIdx, logicTimeMs),
+      onCompleteReload: (key) => {
+        const spec = WEAPONS[key];
+        const needed = spec.magSize - this.loadout.ammo[key];
+        const taken = Math.min(needed, this.loadout.reserve[key]);
+        this.loadout.ammo[key] += taken;
+        this.loadout.reserve[key] -= taken;
+        this.loadout.reloading = false;
+        this.emitHud(true);
+      },
+    };
+  }
+
+  private executeShot(weaponKey: WeaponKey, shotIdx: number, logicTimeMs: number) {
+    const spec = WEAPONS[weaponKey];
     if (spec.kind !== 'knife') {
       if (this.loadout.ammo[weaponKey] <= 0) {
         this.startReload();
@@ -2886,127 +3145,157 @@ export class CSGameEngine {
       this.loadout.ammo[weaponKey] -= 1;
     }
 
-    // Track continuous spray index for weapon-specific recoil patterns
-    if (now - this.loadout.lastShotAt > 420) {
-      this.loadout.sprayIndex = 0;
-    }
-    const shotIdx = Math.floor(this.loadout.sprayIndex);
-    this.loadout.sprayIndex += 1;
-    this.loadout.lastShotAt = now;
+    this.loadout.sprayIndex = shotIdx + 1;
+    this.loadout.lastShotAt = logicTimeMs;
     this.loadout.inspectTimer = 0;
+
+    const shotSeq = this.shotSeq++;
+    const shotId = `${this.player.id || 'local'}-${shotSeq}`;
+    const shotSeed = ((shotSeq * 2654435761) ^ Math.floor(logicTimeMs)) >>> 0;
+    const rng = createSeededRng(shotSeed);
 
     audioEngine.playShot(weaponKey);
     if (this.weaponRig) {
-      this.weaponRig.pivot.position.z = spec.kind === 'knife' ? -0.14 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.13 : 0.085;
-      this.weaponRig.pivot.rotation.x = spec.kind === 'knife' ? -0.28 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.2 : 0.13;
+      this.weaponRig.pivot.position.z =
+        spec.kind === 'knife' ? -0.14 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.13 : 0.085;
+      this.weaponRig.pivot.rotation.x =
+        spec.kind === 'knife' ? -0.28 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.2 : 0.13;
       if (spec.kind !== 'knife') {
         this.weaponRig.triggerMuzzleFlash(Boolean(spec.silenced));
       }
     }
 
-    // Deterministic spray pattern offset + Negev laser-suppression mode
-    let patternUp = 0;
-    let patternSide = 0;
+    // 1. Compute deterministic angular spray offset from pre-shot pattern (aspect-ratio independent!)
+    let patternPitchRad = 0;
+    let patternYawRad = 0;
     if (spec.sprayPattern && spec.sprayPattern.length > 0) {
       const idx = Math.min(shotIdx, spec.sprayPattern.length - 1);
-      patternUp = spec.sprayPattern[idx][0];
-      patternSide = spec.sprayPattern[idx][1];
+      let upNdc = spec.sprayPattern[idx][0];
+      let sideNdc = spec.sprayPattern[idx][1];
       if (shotIdx >= spec.sprayPattern.length && weaponKey !== 'negev') {
-        // Long sustained spray oscillates horizontally along top of T-curve
-        patternSide += Math.sin(shotIdx * 0.9) * 0.018;
+        sideNdc += Math.sin(shotIdx * 0.9) * 0.018;
       }
+      [patternPitchRad, patternYawRad] = ndcOffsetToRadians(upNdc, sideNdc);
     }
 
-    const isNegevLaser = weaponKey === 'negev' && shotIdx >= 10;
+    // Use ALREADY-ACCUMULATED recoil for this shot (first shot fires cleanly at clicked aim!)
+    const baseYaw = this.player.yaw + this.recoilYaw * 0.45 + patternYawRad;
+    const basePitch = THREE.MathUtils.clamp(
+      this.player.pitch + this.recoilPitch * 0.48 + patternPitchRad,
+      -1.48,
+      1.48
+    );
 
-    if (spec.kind !== 'knife') {
-      const pitchMul = isNegevLaser ? 0.28 : 1;
-      const yawPull = spec.sprayPattern ? patternSide * 0.22 : (Math.random() - 0.5) * spec.recoilYaw * 2;
-      this.recoilPitch = Math.min(0.28, this.recoilPitch + spec.recoilPitch * pitchMul);
-      this.recoilYaw = THREE.MathUtils.clamp(
-        this.recoilYaw + yawPull + (Math.random() - 0.5) * spec.recoilYaw * (isNegevLaser ? 0.25 : 0.7),
-        -0.14,
-        0.14
-      );
-    }
+    const spreadRad = this.computeWeaponSpreadRad(weaponKey, shotIdx);
 
-    // Tactical accuracy calculation
-    const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
-    const movePen =
-      horizSpeed > 1.2
-        ? (this.player.crouching ? 0.004 : 0.017) * spec.moveInaccuracyScale
-        : 0;
-    const airPen = !this.player.onGround ? 0.044 * Math.max(0.5, spec.moveInaccuracyScale) : 0;
-    const crouchBonus = this.player.crouching ? 0.65 : 1;
-    const base =
-      spec.canScope && this.loadout.scopeLevel > 0 && spec.scopedSpread !== undefined
-        ? spec.scopedSpread
-        : isNegevLaser
-          ? spec.baseSpread * 0.22
-          : spec.baseSpread;
-    const totalSpread = (base + movePen + airPen) * crouchBonus;
+    // 2. Build logical eye origin and logical barrel muzzle (independent of previous frame camera matrix!)
+    _eyeOrigin.set(
+      this.player.pos.x,
+      this.player.pos.y + this.player.eyeHeight,
+      this.player.pos.z
+    );
+    _aimEuler.set(basePitch, baseYaw, 0, 'YXZ');
+    _forward.set(0, 0, -1).applyEuler(_aimEuler).normalize();
+    _right.set(1, 0, 0).applyEuler(_aimEuler).normalize();
+    _muzzleLogic
+      .copy(_eyeOrigin)
+      .addScaledVector(_right, this.loadout.scopeLevel > 0 ? 0 : 0.12)
+      .addScaledVector(_upAxis, -0.09)
+      .addScaledVector(_forward, 0.38);
 
+    // Sync world camera matrix for accurate dual-camera visual tracer origin
+    this.camera.position.copy(_eyeOrigin);
+    this.camera.rotation.y = this.player.yaw + this.recoilYaw * 0.45;
+    this.camera.rotation.x = THREE.MathUtils.clamp(this.player.pitch + this.recoilPitch * 0.48, -1.48, 1.48);
+    this.camera.updateMatrixWorld();
     this.scene.updateMatrixWorld();
+
     const activeHitboxes = this.hitboxes.filter((h) => h.visible);
     const pellets = spec.pellets ?? 1;
-    const muzzleWorld = new THREE.Vector3(
-      this.loadout.scopeLevel > 0 ? 0 : 0.21,
-      this.loadout.scopeLevel > 0 ? -0.06 : -0.15,
-      -0.62
-    ).applyMatrix4(this.camera.matrixWorld);
+    const visualMuzzle = this.getVisualMuzzleWorldPos(new THREE.Vector3());
 
-    // Aggregate multi-pellet hits per entity (e.g. Nova 8-pellet shotgun)
-    const hitAgg = new Map<string, { dmg: number; isHead: boolean; hitPos: THREE.Vector3 }>();
+    // Split per-target body vs head damage aggregation (fixes Nova mixed-pellet inflation!)
+    const hitAgg = new Map<
+      string,
+      { bodyDmg: number; headDmg: number; hitPos: THREE.Vector3 }
+    >();
     let anyHit: 'none' | 'body' | 'head' | 'kill' = 'none';
+    let surfaceAudioPlayed = false;
 
     for (let p = 0; p < pellets; p++) {
-      const randX = (Math.random() - 0.5) * totalSpread * 2;
-      const randY = (Math.random() - 0.5) * totalSpread * 2;
-      _rayNdc.set(patternSide + randX, patternUp + randY);
-      this.raycaster.setFromCamera(_rayNdc, this.camera);
-      this.raycaster.far = spec.range;
+      const disk = sampleAngularDiskSpread(spreadRad, rng);
+      _aimEuler.set(
+        THREE.MathUtils.clamp(basePitch + disk.pitchRad, -1.48, 1.48),
+        baseYaw + disk.yawRad,
+        0,
+        'YXZ'
+      );
+      _aimDir.set(0, 0, -1).applyEuler(_aimEuler).normalize();
 
+      // Ray 1: Logical eye -> world + active hitboxes
+      this.raycaster.set(_eyeOrigin, _aimDir);
+      this.raycaster.far = spec.range;
       const hits = this.raycaster.intersectObjects([...this.wallMeshes, ...activeHitboxes], false);
 
-      _tmpVecA
-        .copy(this.raycaster.ray.origin)
-        .addScaledVector(this.raycaster.ray.direction, Math.min(spec.range, 95));
+      _tmpVecA.copy(_eyeOrigin).addScaledVector(_aimDir, Math.min(spec.range, 95));
+      let primaryHit = hits.length > 0 ? hits[0] : null;
+      if (primaryHit) {
+        _tmpVecA.copy(primaryHit.point);
+      }
 
-      if (hits.length > 0) {
-        const hit = hits[0];
-        _tmpVecA.copy(hit.point);
-        const entId = hit.object.userData?.entityId as string | undefined;
-        const hitIsHead = hit.object.userData?.part === 'head';
+      // Ray 2: Near-wall barrel check (only if not melee and eye-ray isn't already point-blank)
+      if (spec.kind !== 'knife' && (!primaryHit || primaryHit.distance > 1.25)) {
+        _tmpVecB.subVectors(_tmpVecA, _muzzleLogic);
+        const segLen = _tmpVecB.length();
+        if (segLen > 0.25) {
+          _tmpVecB.divideScalar(segLen);
+          this.raycaster.set(_muzzleLogic, _tmpVecB);
+          this.raycaster.far = Math.min(segLen - 0.12, 2.2);
+          const nearWalls = this.raycaster.intersectObjects(this.wallMeshes, false);
+          if (nearWalls.length > 0 && nearWalls[0].distance < 1.65) {
+            primaryHit = nearWalls[0];
+            _tmpVecA.copy(primaryHit.point);
+          }
+        }
+      }
+
+      if (primaryHit) {
+        const entId = primaryHit.object.userData?.entityId as string | undefined;
+        const hitIsHead = primaryHit.object.userData?.part === 'head';
+        const surface = (primaryHit.object.userData?.surface as SurfaceMaterial | undefined) || 'stone';
 
         if (p < 3) {
           let worldNormal: THREE.Vector3 | undefined;
-          if (hit.face) {
-            worldNormal = hit.face.normal
+          if (primaryHit.face) {
+            worldNormal = primaryHit.face.normal
               .clone()
-              .transformDirection(hit.object.matrixWorld)
+              .transformDirection(primaryHit.object.matrixWorld)
               .normalize();
           }
           this.spawnImpact(
-            hit.point,
+            primaryHit.point,
             !entId,
             worldNormal,
-            entId ? (hitIsHead ? 'head' : 'body') : 'wall'
+            entId ? (hitIsHead ? 'head' : 'body') : 'wall',
+            surface
           );
+          if (!entId && !surfaceAudioPlayed) {
+            surfaceAudioPlayed = true;
+            const dVol = Math.max(0.03, 0.18 * (1 - primaryHit.distance / 48));
+            audioEngine.playSurfaceImpact(surface, dVol);
+          }
         }
 
         if (entId) {
           const ent = this.entities.get(entId);
-          // Skip friendly-fire damage in TDM mode
           if (ent && this.isFriendlyEntity(ent)) {
             continue;
           }
-          const isHead = hitIsHead;
-          let dmg = isHead ? spec.headshotDamage : spec.damage;
+          let dmg = hitIsHead ? spec.headshotDamage : spec.damage;
 
-          // Distance damage falloff for shotguns / SMGs
-          if (spec.falloffStart && hit.distance > spec.falloffStart) {
+          if (spec.falloffStart && primaryHit.distance > spec.falloffStart) {
             const fallFrac = THREE.MathUtils.clamp(
-              1 - ((hit.distance - spec.falloffStart) / Math.max(1, spec.range - spec.falloffStart)) * 0.65,
+              1 - ((primaryHit.distance - spec.falloffStart) / Math.max(1, spec.range - spec.falloffStart)) * 0.65,
               0.35,
               1
             );
@@ -3015,23 +3304,29 @@ export class CSGameEngine {
 
           const prev = hitAgg.get(entId);
           if (prev) {
-            prev.dmg += dmg;
-            if (isHead) prev.isHead = true;
+            if (hitIsHead) prev.headDmg += dmg;
+            else prev.bodyDmg += dmg;
           } else {
-            hitAgg.set(entId, { dmg, isHead, hitPos: hit.point.clone() });
+            hitAgg.set(entId, {
+              bodyDmg: hitIsHead ? 0 : dmg,
+              headDmg: hitIsHead ? dmg : 0,
+              hitPos: primaryHit.point.clone(),
+            });
           }
-          if (isHead) anyHit = 'head';
+          if (hitIsHead) anyHit = 'head';
           else if (anyHit === 'none') anyHit = 'body';
         }
       }
 
       if (spec.kind !== 'knife') {
         const endPoint = _tmpVecA.clone();
-        this.spawnTracer(muzzleWorld, endPoint, spec.tracerColor);
+        this.spawnTracer(visualMuzzle, endPoint, spec.tracerColor);
         if (p === 0) {
           this.sendWs({
             type: 'shoot',
-            from: muzzleWorld.toArray(),
+            shotId,
+            seed: shotSeed,
+            from: visualMuzzle.toArray(),
             to: endPoint.toArray(),
             weaponKey,
           });
@@ -3039,43 +3334,100 @@ export class CSGameEngine {
       }
     }
 
+    // 3. Apply recoil impulse AFTER this shot's rays have been resolved!
+    const isNegevLaser = weaponKey === 'negev' && shotIdx >= 10;
+    if (spec.kind !== 'knife') {
+      const pitchMul = isNegevLaser ? 0.25 : 1;
+      const yawStep = spec.sprayPattern ? patternYawRad * 0.18 : (rng() - 0.5) * spec.recoilYaw * 2;
+      this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilPitch * pitchMul);
+      this.recoilYaw = THREE.MathUtils.clamp(
+        this.recoilYaw + yawStep + (rng() - 0.5) * spec.recoilYaw * (isNegevLaser ? 0.2 : 0.55),
+        -0.12,
+        0.12
+      );
+      // Short decorative camera punch (never displaces player base yaw/pitch)
+      this.visualPunchPitch = Math.min(0.06, this.visualPunchPitch + spec.recoilPitch * 0.42 * pitchMul);
+      this.visualPunchYaw = THREE.MathUtils.clamp(
+        this.visualPunchYaw + (rng() - 0.5) * spec.recoilYaw * 0.5,
+        -0.03,
+        0.03
+      );
+    }
+
+    // 4. Settle hits: local bots resolve immediately; remote players await authoritative fireResult receipt
     if (anyHit !== 'none') {
-      let scoredKill = false;
+      let botKill = false;
+      let hitLocalBot = false;
       hitAgg.forEach((info, entId) => {
         const ent = this.entities.get(entId);
-        const wouldKill = Boolean(ent && ent.isBot && ent.alive && ent.hp <= info.dmg);
-        if (wouldKill) scoredKill = true;
+        const totalRaw = info.bodyDmg + info.headDmg;
+        const isHead = info.headDmg > 0;
         if (ent) ent.triggerHitFlash();
 
-        // Spawn Windpost floating projected damage popup above target
-        const popupPos = ent
-          ? new THREE.Vector3(ent.pos.x, ent.pos.y + (info.isHead ? 2.25 : 1.75), ent.pos.z)
-          : info.hitPos.clone().add(new THREE.Vector3(0, 0.35, 0));
-        this.worldPopups.push({
-          id: this.popupSeq++,
-          pos: popupPos,
-          amount: info.dmg,
-          isHead: info.isHead,
-          isKill: wouldKill,
-          life: 0.65,
-          maxLife: 0.65,
-        });
-        if (this.worldPopups.length > 10) this.worldPopups.shift();
-
         if (ent && ent.isBot) {
-          this.applyDamageToBot(ent, info.dmg, info.isHead, spec.shortName, 'player');
+          hitLocalBot = true;
+          const settled = resolveArmorDamage({
+            weaponKey,
+            bodyDmg: info.bodyDmg,
+            headDmg: info.headDmg,
+            armor: 0,
+            hasHelmet: false,
+          });
+          const wouldKill = ent.alive && ent.hp <= settled.appliedHp;
+          if (wouldKill) botKill = true;
+
+          const popupPos = new THREE.Vector3(
+            ent.pos.x,
+            ent.pos.y + (isHead ? 2.25 : 1.75),
+            ent.pos.z
+          );
+          this.worldPopups.push({
+            id: this.popupSeq++,
+            pos: popupPos,
+            amount: settled.appliedHp,
+            isHead,
+            isKill: wouldKill,
+            life: 0.65,
+            maxLife: 0.65,
+          });
+          if (this.worldPopups.length > 10) this.worldPopups.shift();
+          this.applyDamageToBot(ent, settled.appliedHp, isHead, spec.shortName, 'player');
         } else {
-          this.sendWs({ type: 'hit', targetId: entId, dmg: info.dmg, isHead: info.isHead, weaponKey });
+          // Remote human player: record pending shotId & send split body/head hit for authoritative fireResult!
+          const perTargetShotId = `${shotId}:${entId}`;
+          this.pendingShots.set(perTargetShotId, {
+            targetId: entId,
+            hitPos: info.hitPos.clone(),
+            isHead,
+            sentAt: performance.now(),
+          });
+          if (this.pendingShots.size > 48) {
+            const oldestKey = this.pendingShots.keys().next().value;
+            if (oldestKey) this.pendingShots.delete(oldestKey);
+          }
+          this.sendWs({
+            type: 'hit',
+            shotId: perTargetShotId,
+            targetId: entId,
+            targetLifeId: ent?.lifeId,
+            bodyDmg: info.bodyDmg,
+            headDmg: info.headDmg,
+            dmg: totalRaw,
+            isHead,
+            weaponKey,
+          });
         }
       });
 
-      audioEngine.playHit(anyHit === 'head' || scoredKill);
-      this.hitmarker = scoredKill ? 'kill' : anyHit;
-      window.clearTimeout(this.hitmarkerTimer);
-      this.hitmarkerTimer = window.setTimeout(() => {
-        this.hitmarker = 'none';
-        this.emitHud(true);
-      }, scoredKill ? 185 : 145);
+      if (hitLocalBot) {
+        audioEngine.playHit(anyHit === 'head', 0, botKill);
+        this.hitmarker = botKill ? 'kill' : anyHit;
+        window.clearTimeout(this.hitmarkerTimer);
+        this.hitmarkerTimer = window.setTimeout(() => {
+          this.hitmarker = 'none';
+          this.emitHud(true);
+        }, botKill ? 185 : 145);
+      }
     }
 
     if (spec.canScope && this.loadout.scopeLevel > 0) {
@@ -3091,7 +3443,7 @@ export class CSGameEngine {
     const spec = WEAPONS[weaponKey];
     if (
       spec.kind === 'knife' ||
-      this.loadout.reloading ||
+      this.weaponCtrl.isReloading() ||
       this.loadout.ammo[weaponKey] >= spec.magSize ||
       this.loadout.reserve[weaponKey] <= 0
     ) {
@@ -3103,18 +3455,9 @@ export class CSGameEngine {
     this.loadout.reloadStartAt = performance.now();
     this.loadout.reloadDurationMs = Math.max(1, spec.reloadMs);
     this.loadout.sprayIndex = 0;
+    this.weaponCtrl.startReload(weaponKey, spec.reloadMs);
     audioEngine.playReload();
     this.emitHud(true);
-
-    window.clearTimeout(this.loadout.reloadTimer);
-    this.loadout.reloadTimer = window.setTimeout(() => {
-      const needed = spec.magSize - this.loadout.ammo[weaponKey];
-      const taken = Math.min(needed, this.loadout.reserve[weaponKey]);
-      this.loadout.ammo[weaponKey] += taken;
-      this.loadout.reserve[weaponKey] -= taken;
-      this.loadout.reloading = false;
-      this.emitHud(true);
-    }, spec.reloadMs);
   }
 
   private applyDamageToBot(
@@ -3268,6 +3611,7 @@ export class CSGameEngine {
   private updateEntities(dt: number) {
     this.entities.forEach((ent) => {
       ent.updateHitFlash(dt);
+      ent.updatePosture(dt);
       if (!ent.isBot) {
         const prevX = ent.pos.x;
         const prevZ = ent.pos.z;
@@ -3278,9 +3622,9 @@ export class CSGameEngine {
 
         const moved = Math.hypot(ent.pos.x - prevX, ent.pos.z - prevZ);
         if (moved > 0.01) {
-          ent.walkPhase += dt * 11;
-          ent.leftLeg.rotation.x = Math.sin(ent.walkPhase) * 0.55;
-          ent.rightLeg.rotation.x = -Math.sin(ent.walkPhase) * 0.55;
+          ent.walkPhase += dt * (ent.crouching ? 7.5 : 11);
+          ent.leftLeg.rotation.x = Math.sin(ent.walkPhase) * (ent.crouching ? 0.35 : 0.55);
+          ent.rightLeg.rotation.x = -Math.sin(ent.walkPhase) * (ent.crouching ? 0.35 : 0.55);
         } else {
           ent.leftLeg.rotation.x = THREE.MathUtils.damp(ent.leftLeg.rotation.x, 0, 10, dt);
           ent.rightLeg.rotation.x = THREE.MathUtils.damp(ent.rightLeg.rotation.x, 0, 10, dt);
@@ -3429,6 +3773,15 @@ export class CSGameEngine {
     const len = dir.length();
     if (len < 0.2) return;
 
+    // Enforce tracer quota so rapid-fire Negev/P90 never bloat draw calls
+    if (this.tracers.length >= MAX_TRACERS) {
+      const old = this.tracers.shift();
+      if (old) {
+        this.scene.remove(old.mesh);
+        old.mat.dispose();
+      }
+    }
+
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -3444,23 +3797,59 @@ export class CSGameEngine {
     this.tracers.push({ mesh: beam, mat, life: 0.085, maxLife: 0.085 });
   }
 
+  private countImpacts(isDecal: boolean): number {
+    let n = 0;
+    for (let i = 0; i < this.impacts.length; i++) {
+      if (Boolean(this.impacts[i].isDecal) === isDecal) n++;
+    }
+    return n;
+  }
+
+  private evictOldestImpact(isDecal: boolean) {
+    for (let i = 0; i < this.impacts.length; i++) {
+      if (Boolean(this.impacts[i].isDecal) === isDecal) {
+        const old = this.impacts[i];
+        this.scene.remove(old.mesh);
+        if (old.disposeMat && old.fadeMat) old.fadeMat.dispose();
+        this.impacts.splice(i, 1);
+        return;
+      }
+    }
+  }
+
   private spawnImpact(
     point: THREE.Vector3,
     leaveDecal: boolean,
     normal?: THREE.Vector3,
-    kind: 'wall' | 'body' | 'head' = 'wall'
+    kind: 'wall' | 'body' | 'head' = 'wall',
+    surface: SurfaceMaterial = 'stone'
   ) {
     const nrm = normal ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
     const isHead = kind === 'head';
     const isEntity = kind === 'body' || kind === 'head';
 
-    // 1. Expanding luminous hit shockwave ring (vivid crimson-gold on headshot, golden on body, cream on wall)
-    const ringCol = isHead ? 0xff4f32 : isEntity ? 0xffd54f : 0xfff0c2;
+    // Separate transient particle quota vs persistent decal quota so decals NEVER starve new sparks
+    while (this.countImpacts(false) >= MAX_TRANSIENT_IMPACTS - 10) {
+      this.evictOldestImpact(false);
+    }
+
+    // 1. Expanding luminous hit shockwave ring (material-differentiated on walls!)
+    const ringCol = isHead
+      ? 0xff4f32
+      : isEntity
+        ? 0xffd54f
+        : surface === 'metal'
+          ? 0xffd25a
+          : surface === 'wood'
+            ? 0xe8b572
+            : surface === 'grass'
+              ? 0xa4c977
+              : 0xfff0c2;
     const ringMat = new THREE.MeshBasicMaterial({
       color: ringCol,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: isEntity ? 0.95 : 0.78,
+      opacity: isEntity ? 0.95 : surface === 'metal' ? 0.88 : 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -3471,42 +3860,53 @@ export class CSGameEngine {
     } else {
       ring.lookAt(point.x + nrm.x, point.y + nrm.y, point.z + nrm.z);
     }
-    ring.scale.setScalar(isHead ? 1.1 : 0.72);
+    ring.scale.setScalar(isHead ? 1.1 : surface === 'metal' ? 0.85 : 0.68);
     this.scene.add(ring);
     this.impacts.push({
       mesh: ring,
-      life: isHead ? 0.24 : 0.19,
-      maxLife: isHead ? 0.24 : 0.19,
-      expandRate: isHead ? 10.5 : isEntity ? 7.8 : 5.2,
+      life: isHead ? 0.24 : 0.18,
+      maxLife: isHead ? 0.24 : 0.18,
+      expandRate: isHead ? 10.5 : isEntity ? 7.8 : surface === 'metal' ? 6.4 : 4.8,
       fadeMat: ringMat,
       disposeMat: true,
       faceCamera: isEntity,
     });
 
-    // 2. Directional flying spark streaks bursting outward along surface normal
-    const sparkCount = isHead ? 9 : isEntity ? 7 : 5;
-    const sparkHex = isHead ? 0xff6e38 : isEntity ? 0xffe266 : 0xffd27a;
+    // 2. Directional flying sparks / wood splinters / stone chips along surface normal
+    const sparkCount = isHead ? 9 : isEntity ? 7 : surface === 'metal' ? 7 : surface === 'wood' ? 5 : surface === 'grass' ? 3 : 4;
+    const sparkHex = isHead
+      ? 0xff6e38
+      : isEntity
+        ? 0xffe266
+        : surface === 'metal'
+          ? 0xffb833
+          : surface === 'wood'
+            ? 0xd69648
+            : surface === 'grass'
+              ? 0x8bb858
+              : 0xede2c4;
+    const useAdditiveSparks = isEntity || surface === 'metal';
     for (let i = 0; i < sparkCount; i++) {
-      if (this.impacts.length > 96) break;
       const sm = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xfff8cf : sparkHex,
+        color: i % 2 === 0 && useAdditiveSparks ? 0xfff8cf : sparkHex,
         transparent: true,
         opacity: 0.95,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: useAdditiveSparks ? THREE.AdditiveBlending : THREE.NormalBlending,
       });
       const sp = new THREE.Mesh(this.sparkGeo, sm);
       sp.position.copy(point).addScaledVector(nrm, 0.04);
 
+      const speedBase = isHead ? 6.4 : surface === 'metal' ? 5.8 : surface === 'wood' ? 4.2 : 3.8;
       const vel = new THREE.Vector3(
         nrm.x + (Math.random() - 0.5) * 1.65,
         nrm.y + (Math.random() - 0.25) * 1.45,
         nrm.z + (Math.random() - 0.5) * 1.65
       )
         .normalize()
-        .multiplyScalar((isHead ? 6.4 : 4.6) + Math.random() * 3.8);
+        .multiplyScalar(speedBase + Math.random() * 3.5);
       sp.quaternion.setFromUnitVectors(_upAxis, vel.clone().normalize());
-      sp.scale.setScalar(isHead ? 1.25 : 0.95);
+      sp.scale.setScalar(isHead ? 1.25 : surface === 'wood' ? 1.15 : 0.92);
       this.scene.add(sp);
       const life = 0.2 + Math.random() * 0.1;
       this.impacts.push({
@@ -3520,12 +3920,20 @@ export class CSGameEngine {
       });
     }
 
-    // 3. Wall impact: soft sunlit dust puff + crisp circular bullet hole decal
-    if (leaveDecal && this.impacts.length < 96) {
+    // 3. Wall impact: surface-tinted dust puff + separate-quota bullet hole decal
+    if (leaveDecal) {
+      const puffCol =
+        surface === 'wood'
+          ? 0xdcb47a
+          : surface === 'grass'
+            ? 0x97a86b
+            : surface === 'metal'
+              ? 0xffe4a8
+              : 0xf4e3be;
       const puffMat = new THREE.MeshBasicMaterial({
-        color: 0xf4e3be,
+        color: puffCol,
         transparent: true,
-        opacity: 0.52,
+        opacity: surface === 'metal' ? 0.35 : 0.54,
         depthWrite: false,
       });
       const puff = new THREE.Mesh(this.dustPuffGeo, puffMat);
@@ -3541,6 +3949,9 @@ export class CSGameEngine {
         disposeMat: true,
       });
 
+      if (this.countImpacts(true) >= MAX_DECAL_IMPACTS) {
+        this.evictOldestImpact(true);
+      }
       const decal = new THREE.Mesh(this.decalGeo, this.decalMat);
       decal.position.copy(point);
       if (normal) {
@@ -3550,7 +3961,7 @@ export class CSGameEngine {
         decal.lookAt(this.camera.position);
       }
       this.scene.add(decal);
-      this.impacts.push({ mesh: decal, life: 6.5, maxLife: 6.5 });
+      this.impacts.push({ mesh: decal, life: 6.5, maxLife: 6.5, isDecal: true });
     }
   }
 
@@ -3852,6 +4263,7 @@ export class CSGameEngine {
         x,
         y,
         amount: wp.amount,
+        armorAbsorbed: wp.armorAbsorbed,
         isHead: wp.isHead,
         isKill: wp.isKill,
         alpha: Math.min(1, (wp.life / Math.max(0.01, wp.maxLife)) * 2.2),
@@ -3880,11 +4292,13 @@ export class CSGameEngine {
       : Math.max(0, Math.ceil((this.player.respawnEndsAt - now) / 1000));
 
     const resLabel =
-      this.quality === '4k'
-        ? '4K UHD (3840×2160)'
-        : this.quality === '1080p'
-          ? '1080p FHD'
-          : 'Native';
+      this.quality === 'auto'
+        ? '自动流畅 (≤1080p)'
+        : this.quality === '4k'
+          ? '4K UHD (3840×2160)'
+          : this.quality === '1080p'
+            ? '1080p FHD'
+            : 'Native';
 
     const activeWeaponKey = this.getActiveWeaponKey();
     const ammo = activeWeaponKey ? this.loadout.ammo[activeWeaponKey] : 0;
@@ -3908,14 +4322,8 @@ export class CSGameEngine {
       grenadeCharging: this.loadout.grenadeCharging,
       ammo,
       reserve,
-      reloading: this.loadout.reloading,
-      reloadProgress: this.loadout.reloading
-        ? THREE.MathUtils.clamp(
-            (performance.now() - this.loadout.reloadStartAt) / this.loadout.reloadDurationMs,
-            0,
-            1
-          )
-        : 0,
+      reloading: this.weaponCtrl.isReloading(),
+      reloadProgress: this.weaponCtrl.getReloadProgress(),
       scopeLevel: this.loadout.scopeLevel,
       flashBlind: this.flashBlind,
       portalFlash: this.portalFlash,
@@ -4018,18 +4426,18 @@ export class CSGameEngine {
       }
     }, 40);
 
+    const weaponCbs = this.buildWeaponCallbacks();
+
     const tick = () => {
       if (this.disposed || !this.renderer) return;
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTickMs) / 1000));
+      const rawDeltaMs = Math.max(1, now - this.lastTickMs);
+      const dt = Math.min(0.05, rawDeltaMs / 1000);
       this.lastTickMs = now;
 
-      const activeKey = this.getActiveWeaponKey();
-      if (this.mouseDown && activeKey && WEAPONS[activeKey].auto) {
-        this.triggerShoot();
-      }
-
+      // Update player pose & world physics FIRST, then run 120Hz weapon clock on fresh logical pose!
       this.updatePhysics(dt);
+      this.weaponCtrl.update(rawDeltaMs, weaponCbs);
       this.updateEntities(dt);
       this.updateEffects(dt);
 
@@ -4073,6 +4481,7 @@ export class CSGameEngine {
     ) {
       this.playMode = 'lobby';
       this.mouseDown = false;
+      this.weaponCtrl.clearInputs(false);
       this.loadout.grenadeCharging = 'none';
       this.hideTrajectory();
       this.setScopeLevel(0, false);
@@ -4116,7 +4525,8 @@ export class CSGameEngine {
     if (this.pointerLocked) {
       if (e.button === 0) {
         this.mouseDown = true;
-        this.triggerShoot();
+        this.weaponCtrl.pressTrigger();
+        this.weaponCtrl.flushImmediateClick(this.buildWeaponCallbacks());
       } else if (e.button === 2) {
         this.cycleScope();
       }
@@ -4131,7 +4541,8 @@ export class CSGameEngine {
       } else if (e.button === 0) {
         this.dragLooking = true;
         this.mouseDown = true;
-        this.triggerShoot();
+        this.weaponCtrl.pressTrigger();
+        this.weaponCtrl.flushImmediateClick(this.buildWeaponCallbacks());
       }
     }
   };
@@ -4140,7 +4551,10 @@ export class CSGameEngine {
     if (this.loadout.grenadeCharging !== 'none' && (e.button === 0 || e.button === 2)) {
       this.releaseGrenadeThrow();
     }
-    if (e.button === 0) this.mouseDown = false;
+    if (e.button === 0) {
+      this.mouseDown = false;
+      this.weaponCtrl.releaseTrigger();
+    }
     if (e.button === 0 || e.button === 2) this.dragLooking = false;
   };
 
@@ -4281,6 +4695,7 @@ export class CSGameEngine {
     this.keys = {};
     this.mouseDown = false;
     this.dragLooking = false;
+    this.weaponCtrl.clearInputs(false);
     this.loadout.grenadeCharging = 'none';
     this.hideTrajectory();
   };
@@ -4296,7 +4711,9 @@ export class CSGameEngine {
       this.viewmodelCamera.aspect = aspect;
       this.viewmodelCamera.updateProjectionMatrix();
     }
-    if (this.quality === 'native' || this.isSoftwareGl) {
+    if (this.quality === 'auto') {
+      this.applyQuality('auto');
+    } else if (this.quality === 'native' || this.isSoftwareGl) {
       this.renderer.setSize(w, h, false);
     }
   };
