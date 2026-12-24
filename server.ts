@@ -3,13 +3,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import { COMBAT_PROTOCOL_VERSION, resolveArmorDamage } from './src/shared/combat';
+import { COMBAT_PROTOCOL_VERSION, resolveArmorDamage } from './src/shared/combat.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 const MAX_WS_BUFFERED_BYTES = 65536;
 
 type MapId = 'dust2' | 'warehouse' | 'mirage';
@@ -94,7 +94,7 @@ const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string
   ak47: { body: 40, head: 120, label: 'AK-47' },
   negev: { body: 34, head: 92, label: 'Negev' },
   awp: { body: 125, head: 280, label: 'AWP' },
-  knife: { body: 65, head: 115, label: 'M9 Bayonet' },
+  knife: { body: 155, head: 185, label: 'M9 Bayonet' },
   molotov: { body: 22, head: 22, label: '燃烧弹' },
 };
 

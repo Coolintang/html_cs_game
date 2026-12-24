@@ -39,6 +39,163 @@ export interface CombatEntity {
   dispose: () => void;
 }
 
+// Shared cached resources across all anime operatives (minimal VRAM for 2c2g)
+let sharedShadowTex: THREE.CanvasTexture | null = null;
+let sharedToonGradient: THREE.DataTexture | null = null;
+let sharedFaceTexCT: THREE.CanvasTexture | null = null;
+let sharedFaceTexT: THREE.CanvasTexture | null = null;
+
+function getSharedToonGradient(): THREE.DataTexture {
+  if (sharedToonGradient) return sharedToonGradient;
+  // Crisp 4-step Miyazaki / Genshin anime cel-shading ramp
+  const bands = new Uint8Array([92, 152, 212, 255]);
+  const tex = new THREE.DataTexture(bands, 4, 1, THREE.RedFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  sharedToonGradient = tex;
+  return tex;
+}
+
+function getAnimeFaceTexture(isCT: boolean): THREE.CanvasTexture {
+  if (isCT && sharedFaceTexCT) return sharedFaceTexCT;
+  if (!isCT && sharedFaceTexT) return sharedFaceTexT;
+
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Smooth warm anime porcelain skin base (UV u=0.5 is front center of sphere)
+  const skinGrad = ctx.createLinearGradient(0, 0, 0, h);
+  skinGrad.addColorStop(0, '#ffe9d6');
+  skinGrad.addColorStop(0.65, '#ffdfc6');
+  skinGrad.addColorStop(1, '#f4c7ab');
+  ctx.fillStyle = skinGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  const cx = w * 0.5;
+  const eyeY = h * 0.53;
+  const eyeSep = 44;
+
+  // Soft anime cheek blush ovals
+  const drawBlush = (bx: number) => {
+    const bg = ctx.createRadialGradient(bx, eyeY + 26, 2, bx, eyeY + 26, 24);
+    bg.addColorStop(0, 'rgba(255, 134, 128, 0.36)');
+    bg.addColorStop(1, 'rgba(255, 134, 128, 0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.ellipse(bx, eyeY + 26, 24, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  drawBlush(cx - eyeSep - 8);
+  drawBlush(cx + eyeSep + 8);
+
+  // Expressive layered anime eyes (upper lash, sclera, gradient iris, pupil, star highlights)
+  const irisTop = isCT ? '#14588c' : '#9c2d19';
+  const irisMid = isCT ? '#38bdf8' : '#f59e0b';
+  const irisBot = isCT ? '#a5f3fc' : '#fef08a';
+  const browColor = isCT ? '#2d4660' : '#4a2117';
+
+  const drawAnimeEye = (ex: number, flip: number) => {
+    ctx.save();
+    ctx.translate(ex, eyeY);
+
+    // Sclera (white of eye)
+    ctx.fillStyle = '#fffdf9';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 22, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle cool upper sclera shadow
+    ctx.fillStyle = 'rgba(130, 155, 190, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(0, -6, 20, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rich vertical-gradient anime iris
+    const ig = ctx.createLinearGradient(0, -13, 0, 17);
+    ig.addColorStop(0, irisTop);
+    ig.addColorStop(0.55, irisMid);
+    ig.addColorStop(1, irisBot);
+    ctx.fillStyle = ig;
+    ctx.beginPath();
+    ctx.ellipse(flip * -1.5, 3, 13.5, 15.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Deep pupil
+    ctx.fillStyle = '#131d2c';
+    ctx.beginPath();
+    ctx.ellipse(flip * -1.5, 3.5, 6.2, 7.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright anime specular catchlights (big upper-left + tiny lower-right)
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(-5.5, -5.5, 5.2, 4.4, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(5.5, 8.5, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bold sweeping upper anime eyelash
+    ctx.strokeStyle = '#1b1d29';
+    ctx.lineWidth = 5.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-23 * flip, 2);
+    ctx.quadraticCurveTo(0, -21, 24 * flip, -4);
+    ctx.stroke();
+
+    // Delicate lower lash accent
+    ctx.strokeStyle = 'rgba(40, 34, 48, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-12, 18);
+    ctx.quadraticCurveTo(0, 21, 13, 17);
+    ctx.stroke();
+
+    // Confident angled anime eyebrow
+    ctx.strokeStyle = browColor;
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(-21 * flip, -26);
+    ctx.quadraticCurveTo(0, -33, 21 * flip, -22);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  drawAnimeEye(cx - eyeSep, -1);
+  drawAnimeEye(cx + eyeSep, 1);
+
+  // Subtle cel-shaded anime nose dot & confident mouth smile
+  ctx.fillStyle = 'rgba(186, 125, 98, 0.6)';
+  ctx.beginPath();
+  ctx.moveTo(cx - 2, eyeY + 26);
+  ctx.lineTo(cx + 3, eyeY + 32);
+  ctx.lineTo(cx - 1, eyeY + 33);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#9c524b';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 13, eyeY + 48);
+  ctx.quadraticCurveTo(cx, eyeY + 54, cx + 15, eyeY + 46);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (isCT) sharedFaceTexCT = tex;
+  else sharedFaceTexT = tex;
+  return tex;
+}
+
 function createCallsignTexture(
   name: string,
   team: 'CT' | 'T' | 'BOT',
@@ -49,7 +206,6 @@ function createCallsignTexture(
   c.height = 56;
   const ctx = c.getContext('2d')!;
 
-  // Windpost translucent coastal teal-slate plate with warm cream-gold hairline border
   ctx.fillStyle = 'rgba(9, 37, 52, 0.88)';
   ctx.beginPath();
   ctx.roundRect(10, 8, 236, 38, 8);
@@ -86,24 +242,23 @@ function createShadowDiscTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
   const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, 'rgba(62, 56, 38, 0.52)');
-  grad.addColorStop(0.7, 'rgba(62, 56, 38, 0.22)');
-  grad.addColorStop(1, 'rgba(62, 56, 38, 0)');
+  grad.addColorStop(0, 'rgba(32, 42, 44, 0.52)');
+  grad.addColorStop(0.7, 'rgba(32, 42, 44, 0.2)');
+  grad.addColorStop(1, 'rgba(32, 42, 44, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   return new THREE.CanvasTexture(c);
 }
 
-let sharedShadowTex: THREE.CanvasTexture | null = null;
-
 /**
- * Windpost-inspired Miyazaki Clockwork Mechanical Guard.
- * Preserves exact raycast hitboxes (bodyMesh, headMesh), hip-pivoted articulated legs,
- * and zero-clipping bottom-center grounding at y = 0.
+ * High-Craft Cel-Shaded Anime Tactical Operative (Miyazaki / Windpost / Valorant-inspired).
+ * Smooth sculpted humanoid proportions (Lathe/Capsule/Sphere), expressive painted anime face,
+ * dynamic layered anime hair, flowing tactical scarf & coat tails, and third-person carbine.
+ * Preserves exact bodyMesh & headMesh raycast hitboxes and bottom-center grounding at y = 0.
  */
 export function createCombatEntity(
   scene: THREE.Scene,
-  mats: ArenaMaterials,
+  _mats: ArenaMaterials,
   id: string,
   name: string,
   team: 'CT' | 'T' | 'BOT',
@@ -122,268 +277,437 @@ export function createCombatEntity(
     return m;
   };
 
-  // Clean sunlit Windpost shading (no thick black BackSide outlines!)
-  const addOutline = (_mesh: THREE.Mesh, _thickness = 1.06) => {
-    // Intentionally empty — clean PBR metallic/enamel silhouettes match Windpost
-  };
-
-  // Windpost Clockwork Guard faction color palettes (high-contrast against meadow & cream plaster)
+  const toonGrad = getSharedToonGradient();
   const isCT = team === 'CT';
-  const shellHex = isCT ? 0x2b7da8 : 0xdd3822; // Coastal sky-blue (CT) vs Windpost vermilion (T / BOT)
-  const collarHex = isCT ? 0x5bc0eb : 0xfe592b;
-  const brassHex = isCT ? 0xd9e4ec : 0xffb127; // Brushed silver-brass for CT, warm Windpost gold-brass for T/BOT
-  const brassRimHex = isCT ? 0x9bb3c4 : 0xe68e21;
-  const eyeOuterHex = isCT ? 0x38e8ff : 0xff3216;
-  const eyeCoreHex = isCT ? 0xe8ffff : 0xffffa6;
 
-  const pbr = (params: THREE.MeshStandardMaterialParameters) =>
-    trackMat(new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.25, ...params }));
+  // Cel-shaded anime material helper + crisp metallic accent helper
+  const toon = (params: THREE.MeshToonMaterialParameters) =>
+    trackMat(new THREE.MeshToonMaterial({ gradientMap: toonGrad, ...params }));
+  const metal = (params: THREE.MeshStandardMaterialParameters) =>
+    trackMat(new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.78, ...params }));
 
-  const chassisMat = pbr({ color: 0x213442, roughness: 0.45, metalness: 0.65 });
-  const steelMat = pbr({ color: 0x2f4859, roughness: 0.4, metalness: 0.72 });
-  const bootTrimMat = pbr({ color: 0x4f6d80, roughness: 0.5, metalness: 0.55 });
-  const bootSoleMat = pbr({ color: 0x182c39, roughness: 0.8, metalness: 0.2 });
-  const copperMat = pbr({ color: 0xc26e36, roughness: 0.35, metalness: 0.78 });
-  const copperBrightMat = pbr({ color: 0xf1ad43, roughness: 0.28, metalness: 0.85 });
-  const shellMat = pbr({ color: shellHex, roughness: 0.38, metalness: 0.22 });
-  const collarMat = pbr({ color: collarHex, roughness: 0.42, metalness: 0.18 });
-  const helmetMat = pbr({ color: brassHex, roughness: 0.28, metalness: 0.82 });
-  const rimMat = pbr({ color: brassRimHex, roughness: 0.32, metalness: 0.8 });
-  const visorMat = pbr({ color: 0x132539, roughness: 0.18, metalness: 0.65 });
-  const coreFrameMat = pbr({ color: 0xffbd18, emissive: 0xb36b00, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.75 });
-  const coreGlowMat = pbr({ color: 0xfff1af, emissive: 0xffd24d, emissiveIntensity: 1.0, roughness: 0.2 });
-  const eyeOuterMat = pbr({ color: eyeOuterHex, emissive: eyeOuterHex, emissiveIntensity: 1.0, roughness: 0.2 });
-  const eyeCoreMat = pbr({ color: eyeCoreHex, emissive: eyeCoreHex, emissiveIntensity: 1.3, roughness: 0.15 });
-  const muzzleMat = pbr({ color: 0xff9346, emissive: 0xff6b1a, emissiveIntensity: 0.9, roughness: 0.35 });
+  // Distinct high-readability Anime Faction Palettes:
+  // CT (蓝翼卫队): Sky-cerulean aviator coat, cream shirt, silver-azure hair, brass goggles
+  // T / BOT (赤铜突击): Vermilion-crimson tactical haori/jacket, charcoal undershirt, fiery chestnut-gold hair, crimson scarf
+  const coatMat = toon({ color: isCT ? 0x2675a8 : 0xc93829 });
+  const coatTrimMat = toon({ color: isCT ? 0xf5f2e6 : 0xffbe55 });
+  const innerShirtMat = toon({ color: isCT ? 0xeaf4fa : 0x2a2f3a });
+  const pantsMat = toon({ color: isCT ? 0x213647 : 0x2c2930 });
+  const bootMat = toon({ color: isCT ? 0x3b2c26 : 0x261f1e });
+  const hairMat = toon({ color: isCT ? 0x5c8ab5 : 0x5c2c24 });
+  const hairHighlightMat = toon({ color: isCT ? 0x9ad1f5 : 0xd96b38 });
+  const scarfMat = toon({ color: isCT ? 0x5bc0eb : 0xff7847 });
+  const skinMat = toon({ color: 0xffdfc6 });
+  const faceMat = toon({ map: getAnimeFaceTexture(isCT), color: 0xffffff });
+  const leatherMat = toon({ color: 0x4f3528 });
+  const brassMat = metal({ color: isCT ? 0xdbe6ef : 0xf4b942 });
+  const gunBodyMat = metal({ color: 0x2a3642, roughness: 0.42, metalness: 0.68 });
+  const gunWoodMat = toon({ color: isCT ? 0x3d556b : 0x8a5230 });
+  const emblemGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isCT ? 0x7ce8ff : 0xffd166,
+      emissive: isCT ? 0x38bdf8 : 0xff8c2b,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    })
+  );
+  const goggleGlassMat = metal({
+    color: isCT ? 0x6ce5ff : 0xffb347,
+    emissive: isCT ? 0x1d8eb8 : 0xb84c14,
+    emissiveIntensity: 0.45,
+    roughness: 0.12,
+    metalness: 0.85,
+  });
 
-  // Soft warm Windpost ground contact shadow disc (y = 0.025)
+  // Soft warm ground contact shadow disc (y = 0.025)
   if (!sharedShadowTex) sharedShadowTex = createShadowDiscTexture();
   const shadowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: sharedShadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.85,
+      opacity: 0.82,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     })
   );
-  const shadowDisc = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.24, 1.24)), shadowMat);
+  const shadowDisc = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.12, 1.12)), shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.025;
   group.add(shadowDisc);
 
-  // Articulated hip-pivoted mechanical stomping boots (pivoted at y = 0.72, sole bottom sits cleanly at y = 0)
-  const legCylGeo = trackGeo(new THREE.CylinderGeometry(0.1, 0.115, 0.52, 8));
-  const kneeCapGeo = trackGeo(new THREE.SphereGeometry(0.11, 8, 8));
-  const kneeRingGeo = trackGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.09, 8));
-  const bootUpperGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.14, 0.3));
-  const bootSoleGeo = trackGeo(new THREE.BoxGeometry(0.26, 0.08, 0.34));
+  // ==================== 1. Articulated Anime Legs & Tall Cuffed Boots (y = 0 -> 0.84) ====================
+  const thighGeo = trackGeo(new THREE.CapsuleGeometry(0.088, 0.26, 6, 12));
+  const kneeGeo = trackGeo(new THREE.SphereGeometry(0.082, 10, 8));
+  const bootShaftGeo = trackGeo(new THREE.CylinderGeometry(0.082, 0.07, 0.34, 12));
+  const bootCuffGeo = trackGeo(new THREE.TorusGeometry(0.084, 0.02, 6, 12));
+  const bootFootGeo = trackGeo(new THREE.CapsuleGeometry(0.068, 0.11, 6, 10));
 
-  const buildClockworkLeg = (hipX: number): THREE.Group => {
+  const buildAnimeLeg = (hipX: number): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
-    hip.position.set(hipX, 0.72, 0);
+    hip.position.set(hipX, 0.84, 0);
 
-    const shin = new THREE.Mesh(legCylGeo, steelMat);
-    shin.position.set(0, -0.28, 0);
-    shin.castShadow = true;
-    addOutline(shin, 1.07);
+    const thigh = new THREE.Mesh(thighGeo, pantsMat);
+    thigh.position.set(0, -0.2, 0);
+    thigh.castShadow = true;
 
-    const kneeRing = new THREE.Mesh(kneeRingGeo, copperMat);
-    kneeRing.position.set(0, -0.32, 0);
+    // Knee hinge for smooth natural anime stride bend
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.4, 0);
 
-    const kneeCap = new THREE.Mesh(kneeCapGeo, copperBrightMat);
-    kneeCap.scale.set(0.95, 0.85, 0.65);
-    kneeCap.position.set(0, -0.32, -0.1);
+    const kneeCap = new THREE.Mesh(kneeGeo, pantsMat);
+    const bootShaft = new THREE.Mesh(bootShaftGeo, bootMat);
+    bootShaft.position.set(0, -0.21, 0);
+    bootShaft.castShadow = true;
 
-    const bootUpper = new THREE.Mesh(bootUpperGeo, bootTrimMat);
-    bootUpper.position.set(0, -0.61, -0.03);
-    bootUpper.castShadow = true;
-    addOutline(bootUpper, 1.06);
+    const bootCuff = new THREE.Mesh(bootCuffGeo, coatTrimMat);
+    bootCuff.rotation.x = Math.PI / 2;
+    bootCuff.position.set(0, -0.06, 0);
 
-    const bootSole = new THREE.Mesh(bootSoleGeo, bootSoleMat);
-    bootSole.position.set(0, -0.68, -0.03);
+    const bootBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.028, 0.03)), brassMat);
+    bootBuckle.position.set(hipX < 0 ? -0.072 : 0.072, -0.1, -0.02);
 
-    hip.add(shin, kneeRing, kneeCap, bootUpper, bootSole);
-    return hip;
+    const foot = new THREE.Mesh(bootFootGeo, bootMat);
+    foot.rotation.x = Math.PI / 2;
+    foot.scale.set(1.05, 1.0, 0.72);
+    foot.position.set(0, -0.39, -0.055);
+    foot.castShadow = true;
+
+    knee.add(kneeCap, bootShaft, bootCuff, bootBuckle, foot);
+    hip.add(thigh, knee);
+    return { hip, knee };
   };
 
-  const leftLeg = buildClockworkLeg(-0.18);
-  const rightLeg = buildClockworkLeg(0.18);
+  const leftLegRig = buildAnimeLeg(-0.125);
+  const rightLegRig = buildAnimeLeg(0.125);
+  const leftLeg = leftLegRig.hip;
+  const rightLeg = rightLegRig.hip;
 
-  // Dark steel pelvis / waist chassis
-  const pelvis = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.24, 0.24, 10)), chassisMat);
-  pelvis.position.set(0, 0.78, 0);
-  pelvis.castShadow = true;
-  addOutline(pelvis, 1.055);
+  // ==================== 2. Upper Body (Sculpted Anime Torso, Jacket, Flowing Scarf & Coat Tails) ====================
+  const upperBody = new THREE.Group();
 
-  const beltRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.29, 0.04, 6, 14)), copperMat);
-  beltRing.rotation.x = Math.PI / 2;
-  beltRing.position.set(0, 0.86, 0);
-
-  // Domed Clockwork Torso Shell (bodyMesh — primary body hitbox!)
-  const bodyMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.41, 14, 12)), shellMat);
-  bodyMesh.scale.set(1.02, 1.06, 0.88);
-  bodyMesh.position.set(0, 1.18, 0);
+  // Sculpted Lathe torso silhouette (tapered anime waist -> athletic chest -> clean collar)
+  const torsoProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.21, 0.03),
+    new THREE.Vector2(0.19, 0.14),
+    new THREE.Vector2(0.17, 0.25),
+    new THREE.Vector2(0.23, 0.44),
+    new THREE.Vector2(0.245, 0.56),
+    new THREE.Vector2(0.14, 0.64),
+    new THREE.Vector2(0.0, 0.66),
+  ];
+  const bodyMesh = new THREE.Mesh(trackGeo(new THREE.LatheGeometry(torsoProfile, 16)), coatMat);
+  bodyMesh.scale.set(1.08, 1.0, 0.82);
+  bodyMesh.position.set(0, 0.82, 0);
   bodyMesh.castShadow = true;
   bodyMesh.userData = { entityId: id, part: 'body' };
-  addOutline(bodyMesh, 1.05);
 
-  // Bright armored shoulder collar ring
-  const collar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.32, 0.055, 8, 16)), collarMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.set(0, 1.46, 0);
+  // Front V-plastron inner tunic + gold lapel trim (-Z is forward!)
+  const chestFront = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.135, 0.105, 0.42, 12)), innerShirtMat);
+  chestFront.scale.set(0.95, 1, 0.55);
+  chestFront.position.set(0, 1.18, -0.145);
 
-  // Front glowing amber chest reactor emblem (-Z is forward!)
-  const chestPlate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.145, 0.16, 0.07, 12)), coreFrameMat);
-  chestPlate.rotation.x = Math.PI / 2;
-  chestPlate.position.set(0, 1.2, -0.34);
+  // Diagonal leather chest bandolier + glowing Windpost wing crest
+  const strap = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.255, 0.022, 6, 16)), leatherMat);
+  strap.position.set(0, 1.16, 0);
+  strap.rotation.set(0.45, 0.2, 0.72);
+  strap.scale.set(1.06, 1.25, 0.82);
 
-  const chestCore = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.1, 12)), coreGlowMat);
-  chestCore.rotation.y = Math.PI; // face -Z
-  chestCore.position.set(0, 1.2, -0.382);
+  const emblem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.052, 0)), emblemGlowMat);
+  emblem.scale.set(1.15, 1.25, 0.45);
+  emblem.position.set(0, 1.25, -0.205);
 
-  // Rear steampunk boiler pack (+Z back) with twin brass vents
-  const boilerPack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.42, 0.2)), chassisMat);
-  boilerPack.position.set(0, 1.2, 0.34);
-  boilerPack.castShadow = true;
-  addOutline(boilerPack, 1.06);
+  // Cinched waist belt + brass buckle + tactical side pouches
+  const waistBelt = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.205, 0.03, 8, 16)), leatherMat);
+  waistBelt.rotation.x = Math.PI / 2;
+  waistBelt.scale.set(1.06, 0.82, 1);
+  waistBelt.position.set(0, 0.94, 0);
 
-  const pipeGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.32, 8));
-  const lBoilerPipe = new THREE.Mesh(pipeGeo, copperMat);
-  lBoilerPipe.position.set(-0.11, 1.38, 0.36);
-  const rBoilerPipe = new THREE.Mesh(pipeGeo, copperMat);
-  rBoilerPipe.position.set(0.11, 1.38, 0.36);
+  const beltBuckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.055, 0.032)), brassMat);
+  beltBuckle.position.set(0, 0.94, -0.19);
 
-  // Rounded Brass Pauldrons (left & right shoulders)
-  const pauldronGeo = trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
-  const lPauldron = new THREE.Mesh(pauldronGeo, helmetMat);
-  lPauldron.scale.set(1.05, 0.85, 1.05);
-  lPauldron.position.set(-0.46, 1.36, 0);
-  lPauldron.castShadow = true;
-  addOutline(lPauldron, 1.065);
+  const pouchGeo = trackGeo(new THREE.CapsuleGeometry(0.042, 0.055, 5, 8));
+  const lPouch = new THREE.Mesh(pouchGeo, leatherMat);
+  lPouch.position.set(-0.21, 0.91, -0.02);
+  const rPouch = new THREE.Mesh(pouchGeo, leatherMat);
+  rPouch.position.set(0.21, 0.91, -0.02);
 
-  const rPauldron = new THREE.Mesh(pauldronGeo, helmetMat);
-  rPauldron.scale.set(1.05, 0.85, 1.05);
-  rPauldron.position.set(0.46, 1.36, 0);
-  rPauldron.castShadow = true;
-  addOutline(rPauldron, 1.065);
+  // Flowing pleated anime coat tails (+Z back & flanks, dynamically animated!)
+  const coatTailGroup = new THREE.Group();
+  coatTailGroup.position.set(0, 0.92, 0.14);
+  const backTail = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.27, 0.44, 12, 1, true, -Math.PI * 0.45, Math.PI * 0.9)), coatMat);
+  backTail.material = trackMat(
+    new THREE.MeshToonMaterial({ color: isCT ? 0x2675a8 : 0xc93829, gradientMap: toonGrad, side: THREE.DoubleSide })
+  );
+  backTail.position.set(0, -0.22, -0.12);
+  backTail.rotation.y = 0; // faces +Z back
+  backTail.castShadow = true;
+  const tailHem = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.265, 0.015, 6, 14, Math.PI * 0.88)),
+    coatTrimMat
+  );
+  tailHem.rotation.x = Math.PI / 2;
+  tailHem.rotation.z = Math.PI * 0.06;
+  tailHem.position.set(0, -0.43, -0.12);
+  coatTailGroup.add(backTail, tailHem);
 
-  // Left mechanical stabilizer arm
-  const armCylGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.075, 0.44, 8));
-  const cuffGeo = trackGeo(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 8));
+  // Flowing anime tactical scarf around neck + fluttering rear streamer!
+  const scarfCollar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.145, 0.046, 8, 16)), scarfMat);
+  scarfCollar.rotation.x = Math.PI / 2 + 0.12;
+  scarfCollar.position.set(0, 1.43, -0.01);
 
-  const leftArm = new THREE.Mesh(armCylGeo, steelMat);
-  leftArm.position.set(-0.46, 1.12, -0.14);
-  leftArm.rotation.x = 0.68;
-  leftArm.castShadow = true;
-  addOutline(leftArm, 1.065);
+  const scarfTailPivot = new THREE.Group();
+  scarfTailPivot.position.set(0.06, 1.42, 0.13);
+  const scarfSeg1 = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.048, 0.22, 5, 8)), scarfMat);
+  scarfSeg1.scale.set(1.25, 1, 0.42);
+  scarfSeg1.position.set(0, -0.13, 0.08);
+  scarfSeg1.rotation.x = 0.48;
+  const scarfTailTip = new THREE.Group();
+  scarfTailTip.position.set(0, -0.24, 0.16);
+  const scarfSeg2 = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.042, 0.2, 5, 8)), scarfMat);
+  scarfSeg2.scale.set(1.3, 1, 0.35);
+  scarfSeg2.position.set(0.02, -0.12, 0.08);
+  scarfSeg2.rotation.x = 0.65;
+  scarfTailTip.add(scarfSeg2);
+  scarfTailPivot.add(scarfSeg1, scarfTailTip);
 
-  const leftCuff = new THREE.Mesh(cuffGeo, copperBrightMat);
-  leftCuff.position.set(-0.46, 0.98, -0.26);
-  leftCuff.rotation.x = 0.68;
+  // Sculpted shoulder pads with golden epaulette trim
+  const shoulderGeo = trackGeo(new THREE.SphereGeometry(0.11, 12, 10));
+  const lShoulder = new THREE.Mesh(shoulderGeo, coatMat);
+  lShoulder.scale.set(1.1, 0.88, 1.0);
+  lShoulder.position.set(-0.28, 1.37, 0);
+  const rShoulder = new THREE.Mesh(shoulderGeo, coatMat);
+  rShoulder.scale.set(1.1, 0.88, 1.0);
+  rShoulder.position.set(0.28, 1.37, 0);
 
-  // Right mechanical arm with integrated Windpost steampunk barrel cannon!
-  const rightArm = new THREE.Mesh(armCylGeo, steelMat);
-  rightArm.position.set(0.46, 1.14, -0.14);
-  rightArm.rotation.x = 1.05;
-  rightArm.castShadow = true;
-  addOutline(rightArm, 1.065);
+  const epauletteGeo = trackGeo(new THREE.TorusGeometry(0.088, 0.014, 6, 12, Math.PI));
+  const lEp = new THREE.Mesh(epauletteGeo, brassMat);
+  lEp.position.set(-0.28, 1.41, 0);
+  lEp.rotation.y = Math.PI / 2;
+  const rEp = new THREE.Mesh(epauletteGeo, brassMat);
+  rEp.position.set(0.28, 1.41, 0);
+  rEp.rotation.y = Math.PI / 2;
 
-  const cannonBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.105, 0.52, 10)), chassisMat);
-  cannonBody.rotation.x = Math.PI / 2;
-  cannonBody.position.set(0.44, 1.12, -0.44);
-  cannonBody.castShadow = true;
-  addOutline(cannonBody, 1.065);
+  // ==================== 3. Articulated Anime Arms & Sleek Third-Person Carbine ====================
+  const armPivot = new THREE.Group();
+  armPivot.position.set(0, 1.34, 0);
 
-  const cannonBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 10)), copperBrightMat);
-  cannonBand.rotation.x = Math.PI / 2;
-  cannonBand.position.set(0.44, 1.12, -0.52);
+  const upperArmGeo = trackGeo(new THREE.CapsuleGeometry(0.056, 0.22, 6, 10));
+  const forearmGeo = trackGeo(new THREE.CapsuleGeometry(0.05, 0.2, 6, 10));
+  const gloveHandGeo = trackGeo(new THREE.SphereGeometry(0.054, 10, 8));
 
-  const cannonMuzzle = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.075, 0.025, 6, 12)), muzzleMat);
-  cannonMuzzle.position.set(0.44, 1.12, -0.71);
+  // Left support arm reaching forward to cradle carbine handguard
+  const lArmGroup = new THREE.Group();
+  lArmGroup.position.set(-0.29, 0, 0);
+  const lUpperArm = new THREE.Mesh(upperArmGeo, coatMat);
+  lUpperArm.position.set(0.03, -0.1, -0.1);
+  lUpperArm.rotation.set(0.82, 0, -0.25);
+  const lForearm = new THREE.Mesh(forearmGeo, innerShirtMat);
+  lForearm.position.set(0.14, -0.16, -0.29);
+  lForearm.rotation.set(1.38, -0.45, 0);
+  const lHand = new THREE.Mesh(gloveHandGeo, leatherMat);
+  lHand.position.set(0.24, -0.18, -0.42);
+  lArmGroup.add(lUpperArm, lForearm, lHand);
 
-  // Domed Brass Armored Helmet (headMesh — headshot hitbox!)
-  const headMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.255, 14, 12)), helmetMat);
-  headMesh.scale.set(1.06, 0.96, 1.08);
-  headMesh.position.set(0, 1.67, 0);
+  // Right trigger arm holding tactical rifle
+  const rArmGroup = new THREE.Group();
+  rArmGroup.position.set(0.29, 0, 0);
+  const rUpperArm = new THREE.Mesh(upperArmGeo, coatMat);
+  rUpperArm.position.set(-0.02, -0.11, -0.09);
+  rUpperArm.rotation.set(0.75, 0, 0.16);
+  const rForearm = new THREE.Mesh(forearmGeo, innerShirtMat);
+  rForearm.position.set(-0.06, -0.18, -0.24);
+  rForearm.rotation.set(1.42, 0.22, 0);
+  const rHand = new THREE.Mesh(gloveHandGeo, leatherMat);
+  rHand.position.set(-0.09, -0.19, -0.32);
+  rArmGroup.add(rUpperArm, rForearm, rHand);
+
+  // Sleek Third-Person Tactical Rifle held across chest/right shoulder
+  const gunGroup = new THREE.Group();
+  gunGroup.position.set(0.14, -0.16, -0.34);
+  gunGroup.rotation.y = 0.14;
+  const gunReceiver = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.085, 0.36)), gunBodyMat);
+  const gunHandguard = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.24, 10)), gunWoodMat);
+  gunHandguard.rotation.x = Math.PI / 2;
+  gunHandguard.position.set(0, 0.01, -0.28);
+  const gunBarrel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.016, 0.26, 8)), brassMat);
+  gunBarrel.rotation.x = Math.PI / 2;
+  gunBarrel.position.set(0, 0.018, -0.48);
+  const gunStock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.044, 0.088, 0.22)), gunWoodMat);
+  gunStock.position.set(0, -0.022, 0.25);
+  const gunMag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.15, 0.06)), gunBodyMat);
+  gunMag.position.set(0, -0.1, -0.09);
+  gunMag.rotation.x = -0.25;
+  const gunOptic = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.14, 10)), gunBodyMat);
+  gunOptic.rotation.x = Math.PI / 2;
+  gunOptic.position.set(0, 0.068, -0.04);
+  gunGroup.add(gunReceiver, gunHandguard, gunBarrel, gunStock, gunMag, gunOptic);
+
+  armPivot.add(lArmGroup, rArmGroup, gunGroup);
+
+  // ==================== 4. Expressive Sculpted Anime Head, Hair & Headgear (y = 1.48 -> 2.02) ====================
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.48, 0);
+
+  const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.062, 0.072, 0.12, 10)), skinMat);
+  neck.position.set(0, 0.04, 0);
+
+  // Smooth oval anime head with painted expressive eyes/face (headMesh — headshot hitbox!)
+  const headMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.205, 18, 16)), faceMat);
+  headMesh.scale.set(0.96, 1.08, 0.98);
+  // Rotate Y by -PI/2 so sphere texture u=0.5 faces directly toward -Z (forward)!
+  headMesh.rotation.y = -Math.PI / 2;
+  headMesh.position.set(0, 0.22, 0);
   headMesh.castShadow = true;
   headMesh.userData = { entityId: id, part: 'head' };
-  addOutline(headMesh, 1.06);
 
-  // Brass brow rim + dark naval visor band
-  const browRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.26, 0.032, 6, 16)), rimMat);
-  browRim.rotation.x = Math.PI / 2;
-  browRim.position.set(0, 1.72, -0.01);
+  // Delicate anime ears
+  const earGeo = trackGeo(new THREE.SphereGeometry(0.036, 8, 8));
+  const lEar = new THREE.Mesh(earGeo, skinMat);
+  lEar.scale.set(0.55, 1.15, 0.75);
+  lEar.position.set(-0.195, 0.21, 0.01);
+  const rEar = new THREE.Mesh(earGeo, skinMat);
+  rEar.scale.set(0.55, 1.15, 0.75);
+  rEar.position.set(0.195, 0.21, 0.01);
 
-  const visorBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.125, 0.14)), visorMat);
-  visorBand.position.set(0, 1.64, -0.2);
+  // Layered Anime Hair Crown (smooth outer dome covering top & back of skull)
+  const hairCrown = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.218, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.66)),
+    hairMat
+  );
+  hairCrown.scale.set(1.01, 1.07, 1.04);
+  hairCrown.position.set(0, 0.235, 0.015);
+  hairCrown.rotation.x = 0.22;
+  hairCrown.castShadow = true;
 
-  // Glowing Cyclops Optic Eye (-Z forward)
-  const opticOuter = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.065, 10, 8)), eyeOuterMat);
-  opticOuter.scale.set(1.15, 0.95, 0.55);
-  opticOuter.position.set(0, 1.64, -0.265);
+  // Swept Anime Bangs framing the forehead (zero boxy geometry!)
+  const bangGeo = trackGeo(new THREE.ConeGeometry(0.052, 0.17, 7));
+  const bangConfigs: Array<[number, number, number, number, number, number]> = [
+    [-0.1, 0.34, -0.175, 0.26, 0.1, -0.32],
+    [-0.035, 0.355, -0.195, 0.18, 0, -0.12],
+    [0.04, 0.352, -0.192, 0.18, 0, 0.16],
+    [0.105, 0.335, -0.17, 0.24, -0.1, 0.34],
+  ];
+  for (let i = 0; i < bangConfigs.length; i++) {
+    const [bx, by, bz, rx, ry, rz] = bangConfigs[i];
+    const bang = new THREE.Mesh(bangGeo, i === 1 ? hairHighlightMat : hairMat);
+    bang.scale.set(0.95, 1, 0.45);
+    bang.position.set(bx, by, bz);
+    bang.rotation.set(Math.PI + rx, ry, rz);
+    headPivot.add(bang);
+  }
 
-  const opticPupil = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 8, 6)), eyeCoreMat);
-  opticPupil.position.set(0, 1.64, -0.295);
+  // Cheek-framing anime side locks
+  const sideLockGeo = trackGeo(new THREE.CapsuleGeometry(0.036, 0.16, 5, 8));
+  const lSideLock = new THREE.Mesh(sideLockGeo, hairMat);
+  lSideLock.position.set(-0.185, 0.17, -0.065);
+  lSideLock.rotation.set(-0.12, 0, 0.16);
+  const rSideLock = new THREE.Mesh(sideLockGeo, hairMat);
+  rSideLock.position.set(0.185, 0.17, -0.065);
+  rSideLock.rotation.set(-0.12, 0, -0.16);
 
-  // Side brass ear pods
-  const earGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.08, 8));
-  const lEar = new THREE.Mesh(earGeo, rimMat);
-  lEar.rotation.z = Math.PI / 2;
-  lEar.position.set(-0.275, 1.65, 0);
-  const rEar = new THREE.Mesh(earGeo, rimMat);
-  rEar.rotation.z = Math.PI / 2;
-  rEar.position.set(0.275, 1.65, 0);
+  // Dynamic Back Hair Tail / Ponytail (sways when running!)
+  const hairTailPivot = new THREE.Group();
+  hairTailPivot.position.set(0, 0.27, 0.21);
+  if (isCT) {
+    // Sleek anime high ponytail + brass hair tie
+    const tie = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.055, 0.016, 6, 12)), brassMat);
+    tie.position.set(0, 0.02, 0.01);
+    const tailUpper = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.068, 0.22, 6, 10)), hairMat);
+    tailUpper.position.set(0, -0.12, 0.09);
+    tailUpper.rotation.x = 0.52;
+    const tailTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.062, 0.18, 8)), hairHighlightMat);
+    tailTip.position.set(0, -0.29, 0.16);
+    tailTip.rotation.x = Math.PI + 0.35;
+    hairTailPivot.add(tie, tailUpper, tailTip);
+  } else {
+    // Windswept anime spiky wolf-tail + crimson ribbon
+    const spikes: Array<[number, number, number, number, number]> = [
+      [0, -0.05, 0.08, 0.72, 0],
+      [-0.08, -0.02, 0.07, 0.65, -0.38],
+      [0.08, -0.02, 0.07, 0.65, 0.38],
+      [0, 0.09, 0.05, 1.08, 0],
+    ];
+    for (let i = 0; i < spikes.length; i++) {
+      const [sx, sy, sz, rx, rz] = spikes[i];
+      const sp = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.064, 0.24, 7)), i === 3 ? hairHighlightMat : hairMat);
+      sp.position.set(sx, sy, sz);
+      sp.rotation.set(Math.PI - rx, 0, rz);
+      hairTailPivot.add(sp);
+    }
+  }
 
-  // Top Clockwork Antenna + Glowing Beacon Orb
-  const antennaMast = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.022, 0.26, 6)), chassisMat);
-  antennaMast.position.set(0, 1.98, 0.02);
+  // Signature Windpost Anime Headgear: Aviator Goggles (CT) or Tactical Headband + Goggle Lens (T)
+  const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.214, 0.02, 6, 18)), isCT ? leatherMat : coatTrimMat);
+  band.rotation.x = Math.PI / 2 - 0.24;
+  band.position.set(0, 0.33, 0.0);
 
-  const antennaOrb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.052, 8, 8)), eyeOuterMat);
-  antennaOrb.position.set(0, 2.12, 0.02);
+  const goggleFrameGeo = trackGeo(new THREE.TorusGeometry(0.058, 0.015, 6, 14));
+  const goggleLensGeo = trackGeo(new THREE.CircleGeometry(0.05, 12));
+
+  const lGoggleFrame = new THREE.Mesh(goggleFrameGeo, brassMat);
+  lGoggleFrame.position.set(-0.078, 0.355, -0.188);
+  lGoggleFrame.rotation.set(-0.24, 0.24, 0);
+  const lGoggleLens = new THREE.Mesh(goggleLensGeo, goggleGlassMat);
+  lGoggleLens.position.set(-0.078, 0.355, -0.195);
+  lGoggleLens.rotation.set(-0.24, Math.PI + 0.24, 0);
+
+  const rGoggleFrame = new THREE.Mesh(goggleFrameGeo, brassMat);
+  rGoggleFrame.position.set(0.078, 0.355, -0.188);
+  rGoggleFrame.rotation.set(-0.24, -0.24, 0);
+  const rGoggleLens = new THREE.Mesh(goggleLensGeo, goggleGlassMat);
+  rGoggleLens.position.set(0.078, 0.355, -0.195);
+  rGoggleLens.rotation.set(-0.24, Math.PI - 0.24, 0);
+
+  headPivot.add(
+    neck,
+    headMesh,
+    lEar,
+    rEar,
+    hairCrown,
+    lSideLock,
+    rSideLock,
+    hairTailPivot,
+    band,
+    lGoggleFrame,
+    lGoggleLens,
+    rGoggleFrame,
+    rGoggleLens
+  );
 
   // Floating Windpost callsign plate
   const labelTex = createCallsignTexture(name, team, isBot);
   const spriteMat = trackMat(new THREE.SpriteMaterial({ map: labelTex, depthTest: false }));
   const labelSprite = new THREE.Sprite(spriteMat);
   labelSprite.scale.set(1.68, 0.36, 1);
-  labelSprite.position.set(0, 2.42, 0);
+  labelSprite.position.set(0, 2.34, 0);
 
-  // Upper torso + head + arms pivot inside upperBody so crouching lowers both visuals & hitboxes accurately
-  const upperBody = new THREE.Group();
   upperBody.add(
-    pelvis,
-    beltRing,
     bodyMesh,
-    collar,
-    chestPlate,
-    chestCore,
-    boilerPack,
-    lBoilerPipe,
-    rBoilerPipe,
-    lPauldron,
-    rPauldron,
-    leftArm,
-    leftCuff,
-    rightArm,
-    cannonBody,
-    cannonBand,
-    cannonMuzzle,
-    headMesh,
-    browRim,
-    visorBand,
-    opticOuter,
-    opticPupil,
-    lEar,
-    rEar,
-    antennaMast,
-    antennaOrb
+    chestFront,
+    strap,
+    emblem,
+    waistBelt,
+    beltBuckle,
+    lPouch,
+    rPouch,
+    coatTailGroup,
+    scarfCollar,
+    scarfTailPivot,
+    lShoulder,
+    rShoulder,
+    lEp,
+    rEp,
+    armPivot,
+    headPivot
   );
 
   group.add(leftLeg, rightLeg, upperBody, labelSprite);
   scene.add(group);
+
+  let animTime = Math.random() * 10;
 
   const entity: CombatEntity = {
     id,
@@ -418,33 +742,64 @@ export function createCombatEntity(
     walkPhase: 0,
     hitFlashTimer: 0,
     updatePosture: (dt: number) => {
+      animTime += dt;
       const target = entity.crouching ? 1 : 0;
       entity.crouchBlend = THREE.MathUtils.damp(entity.crouchBlend, target, 14, dt);
-      const dropY = -0.46 * entity.crouchBlend;
-      upperBody.position.y = dropY;
-      // Slight forward combat tuck while crouching (visually clear, keeps hitboxes aligned)
-      upperBody.rotation.x = entity.crouchBlend * 0.14 + (entity.hitFlashTimer > 0 ? -0.1 * (entity.hitFlashTimer / 0.11) : 0);
-      leftLeg.scale.y = 1 - entity.crouchBlend * 0.32;
-      rightLeg.scale.y = 1 - entity.crouchBlend * 0.32;
-      leftLeg.position.y = 0.72 * (1 - entity.crouchBlend * 0.32);
-      rightLeg.position.y = 0.72 * (1 - entity.crouchBlend * 0.32);
-      labelSprite.position.y = 2.42 + dropY;
+      const dropY = -0.45 * entity.crouchBlend;
+
+      // Subtle living anime idle breath + running bounce
+      const legSwing = Math.abs(leftLeg.rotation.x);
+      const runFactor = Math.min(1, legSwing * 2.1);
+      const breathY = Math.sin(animTime * 2.6) * 0.014 * (1 - runFactor);
+      const runBobY = Math.abs(Math.sin(entity.walkPhase)) * 0.045 * runFactor;
+
+      upperBody.position.y = dropY + breathY + runBobY;
+      // Forward combat lean + hit flinch
+      const flinchX = entity.hitFlashTimer > 0 ? -0.16 * (entity.hitFlashTimer / 0.13) : 0;
+      upperBody.rotation.x = entity.crouchBlend * 0.16 + runFactor * 0.07 + flinchX;
+      upperBody.rotation.z = Math.sin(entity.walkPhase) * 0.03 * runFactor;
+
+      // Natural knee bend during stride & crouch
+      const lFlex = Math.max(0, -leftLeg.rotation.x) * 0.85 + entity.crouchBlend * 0.55;
+      const rFlex = Math.max(0, -rightLeg.rotation.x) * 0.85 + entity.crouchBlend * 0.55;
+      leftLegRig.knee.rotation.x = THREE.MathUtils.damp(leftLegRig.knee.rotation.x, lFlex, 16, dt);
+      rightLegRig.knee.rotation.x = THREE.MathUtils.damp(rightLegRig.knee.rotation.x, rFlex, 16, dt);
+
+      leftLeg.scale.y = 1 - entity.crouchBlend * 0.3;
+      rightLeg.scale.y = 1 - entity.crouchBlend * 0.3;
+      leftLeg.position.y = 0.84 * (1 - entity.crouchBlend * 0.3);
+      rightLeg.position.y = 0.84 * (1 - entity.crouchBlend * 0.3);
+
+      // Flowing anime scarf, hair tail & pleated coat tail physics!
+      const windWave = Math.sin(animTime * 4.2 + entity.pos.x * 0.4) * 0.14;
+      const windFlutter = Math.sin(animTime * 7.8) * 0.1;
+      scarfTailPivot.rotation.x = 0.18 + runFactor * 0.52 + windWave;
+      scarfTailPivot.rotation.z = Math.cos(animTime * 3.1) * 0.12;
+      scarfTailTip.rotation.x = 0.14 + runFactor * 0.35 + windFlutter;
+
+      hairTailPivot.rotation.x = 0.1 + runFactor * 0.42 + windWave * 0.7;
+      hairTailPivot.rotation.z = -Math.sin(entity.walkPhase) * 0.12 * runFactor + windFlutter * 0.4;
+
+      coatTailGroup.rotation.x = 0.06 + runFactor * 0.36 + windWave * 0.45;
+      armPivot.rotation.x = Math.sin(animTime * 2.6) * 0.025 + Math.sin(entity.walkPhase * 2) * 0.04 * runFactor;
+
+      labelSprite.position.y = 2.34 + dropY;
     },
     triggerHitFlash: () => {
-      entity.hitFlashTimer = 0.11;
-      shellMat.emissive.setHex(0xffe093);
-      shellMat.emissiveIntensity = 0.72;
-      helmetMat.emissive.setHex(0xfff4c2);
-      helmetMat.emissiveIntensity = 0.65;
+      entity.hitFlashTimer = 0.13;
+      coatMat.emissive.setHex(0xffe093);
+      coatMat.emissiveIntensity = 0.72;
+      hairMat.emissive.setHex(0xfff4c2);
+      hairMat.emissiveIntensity = 0.5;
     },
     updateHitFlash: (dt: number) => {
       if (entity.hitFlashTimer > 0) {
         entity.hitFlashTimer = Math.max(0, entity.hitFlashTimer - dt);
         if (entity.hitFlashTimer === 0) {
-          shellMat.emissive.setHex(0x000000);
-          shellMat.emissiveIntensity = 0;
-          helmetMat.emissive.setHex(0x000000);
-          helmetMat.emissiveIntensity = 0;
+          coatMat.emissive.setHex(0x000000);
+          coatMat.emissiveIntensity = 0;
+          hairMat.emissive.setHex(0x000000);
+          hairMat.emissiveIntensity = 0;
         }
       }
     },

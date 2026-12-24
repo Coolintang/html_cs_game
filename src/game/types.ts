@@ -448,12 +448,12 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     slot: 3,
     name: 'M9 Bayonet',
     shortName: 'M9 刺刀',
-    subtitle: '近战战术匕首 · 移速加成',
+    subtitle: '左键轻斩 · 右键重刺 · 背刺瞬杀',
     kind: 'knife',
     cost: 0,
-    damage: 58,
-    headshotDamage: 105,
-    fireRateMs: 360,
+    damage: 55,
+    headshotDamage: 95,
+    fireRateMs: 340,
     magSize: 0,
     maxReserve: 0,
     baseSpread: 0,
@@ -462,10 +462,18 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     recoilResetRate: 20,
     moveInaccuracyScale: 0,
     auto: false,
-    range: 3.2,
+    range: 3.35,
     reloadMs: 0,
   },
 };
+
+export const KNIFE_HEAVY = {
+  damage: 95,
+  headshotDamage: 165,
+  backstabDamage: 155,
+  cooldownMs: 740,
+  range: 2.95,
+} as const;
 
 export interface GrenadeSpec {
   type: GrenadeType;

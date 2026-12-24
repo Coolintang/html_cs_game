@@ -4,6 +4,14 @@ import type { GrenadeType, WeaponKey } from './types';
 
 export type HeldViewItem = WeaponKey | `grenade_${GrenadeType}`;
 
+export type KnifeSwingMode = 'light-left' | 'light-right' | 'heavy';
+
+export interface KnifeCameraImpulse {
+  pitch: number;
+  yaw: number;
+  roll: number;
+}
+
 export interface WeaponRig {
   pivot: THREE.Group;
   muzzleLight: THREE.PointLight;
@@ -11,6 +19,9 @@ export interface WeaponRig {
   setHeldItem: (item: HeldViewItem) => void;
   triggerMuzzleFlash: (silenced?: boolean) => void;
   updateMuzzleFlash: (dt: number) => void;
+  triggerKnifeSwing: (mode: KnifeSwingMode) => void;
+  triggerKnifeDraw: () => void;
+  updateKnifeAnim: (dt: number, inspectPhase: number) => KnifeCameraImpulse;
   dispose: () => void;
 }
 
@@ -103,6 +114,46 @@ function createMuzzlePlumeTexture(): THREE.CanvasTexture {
   ctx.quadraticCurveTo(w * 0.25, h * 0.42, 0, 0);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Feathered anime crescent blade slash-trail texture (zero square edges, additive glow) */
+function createSlashArcTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Curved crescent blade sweep with bright razor edge & tapered wind wake
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(14, h * 0.78);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.04, w - 14, h * 0.72);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.34, 14, h * 0.78);
+  ctx.closePath();
+
+  const grad = ctx.createLinearGradient(14, 0, w - 14, 0);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  grad.addColorStop(0.28, 'rgba(200, 246, 255, 0.55)');
+  grad.addColorStop(0.72, 'rgba(255, 252, 232, 0.98)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Sharp specular leading edge highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(28, h * 0.7);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.1, w - 24, h * 0.68);
+  ctx.stroke();
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
@@ -781,30 +832,77 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     muzzleLocalPos.awp = new THREE.Vector3(0, 0.034, -0.95);
   }
 
-  // ==================== 11. Tactical Bayonet Knife ====================
+  // ==================== 11. Tactical M9 Bayonet Knife (Detailed Bowie Blade + Animated Two-Handed Stance) ====================
+  const knifeBladeRig = new THREE.Group();
+  const knifeLeftGuard = new THREE.Group();
   {
     const g = models.knife;
-    const bladeMain = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.036, 0.21)), mats.gunChrome);
-    bladeMain.position.set(0, 0.002, -0.13);
-    const fuller = new THREE.Mesh(track(new THREE.BoxGeometry(0.0075, 0.01, 0.14)), mats.gunDarkSteel);
-    fuller.position.set(0, 0.008, -0.115);
-    const bladeTip = new THREE.Mesh(track(new THREE.ConeGeometry(0.022, 0.07, 4)), mats.gunChrome);
+
+    // Right hand + M9 Bayonet sub-rig (pivots realistically for light slash, heavy stab, draw & spin inspect)
+    const bladeMain = new THREE.Mesh(track(new THREE.BoxGeometry(0.0055, 0.038, 0.22)), mats.gunChrome);
+    bladeMain.position.set(0, 0.003, -0.135);
+    // Razor lower cutting edge bevel
+    const bladeEdge = new THREE.Mesh(track(new THREE.BoxGeometry(0.0028, 0.009, 0.215)), mats.gunGold);
+    bladeEdge.position.set(0, -0.017, -0.135);
+    // Blood groove fuller
+    const fuller = new THREE.Mesh(track(new THREE.BoxGeometry(0.0072, 0.01, 0.15)), mats.gunDarkSteel);
+    fuller.position.set(0, 0.009, -0.12);
+    // Dorsal sawtooth serrations along M9 spine
+    const toothGeo = track(new THREE.BoxGeometry(0.006, 0.006, 0.011));
+    for (let tIdx = 0; tIdx < 6; tIdx++) {
+      const tooth = new THREE.Mesh(toothGeo, mats.gunDarkSteel);
+      tooth.position.set(0, 0.024, -0.06 - tIdx * 0.02);
+      knifeBladeRig.add(tooth);
+    }
+    // Sculpted Bowie clip-point tip
+    const bladeTip = new THREE.Mesh(track(new THREE.ConeGeometry(0.024, 0.078, 4)), mats.gunChrome);
     bladeTip.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
-    bladeTip.scale.set(0.28, 1, 1);
-    bladeTip.position.set(0, 0.002, -0.268);
-    const guard = new THREE.Mesh(track(new THREE.BoxGeometry(0.016, 0.072, 0.014)), mats.gunGold);
-    guard.position.set(0, 0, -0.02);
-    const handle = new THREE.Mesh(track(new THREE.CylinderGeometry(0.017, 0.019, 0.125, 10)), mats.gunWood);
+    bladeTip.scale.set(0.24, 1, 1);
+    bladeTip.position.set(0, 0.003, -0.282);
+    // Brass crossguard + tactical bayonet barrel ring
+    const guard = new THREE.Mesh(track(new THREE.BoxGeometry(0.018, 0.078, 0.014)), mats.gunGold);
+    guard.position.set(0, 0.002, -0.022);
+    const barrelRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.014, 0.0036, 6, 14)), mats.gunDarkSteel);
+    barrelRing.position.set(0, 0.044, -0.022);
+    // Ribbed tactical grip + brass bolster & pommel
+    const handle = new THREE.Mesh(track(new THREE.CylinderGeometry(0.017, 0.0195, 0.128, 12)), mats.gunWood);
     handle.rotation.x = Math.PI / 2;
     handle.position.set(0, 0, 0.048);
-    const pommel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.02, 0.02, 0.018, 10)), mats.gunGold);
+    for (let r = 0; r < 4; r++) {
+      const rib = new THREE.Mesh(track(new THREE.TorusGeometry(0.019, 0.0028, 6, 12)), mats.gunGrip);
+      rib.position.set(0, 0, 0.01 + r * 0.026);
+      knifeBladeRig.add(rib);
+    }
+    const pommel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.021, 0.021, 0.02, 12)), mats.gunGold);
     pommel.rotation.x = Math.PI / 2;
-    pommel.position.set(0, 0, 0.116);
+    pommel.position.set(0, 0, 0.118);
 
-    g.add(bladeMain, fuller, bladeTip, guard, handle, pommel);
-    addAviatorHands(g, [0.004, -0.012, 0.05], undefined, 'melee');
-    g.position.set(0.23, -0.2, -0.37);
-    g.rotation.set(0.08, 0.24, -0.12);
+    knifeBladeRig.add(bladeMain, bladeEdge, fuller, bladeTip, guard, barrelRing, handle, pommel);
+    addAviatorHands(knifeBladeRig, [0.004, -0.012, 0.05], undefined, 'melee');
+    knifeBladeRig.position.set(0.22, -0.19, -0.37);
+    knifeBladeRig.rotation.set(0.1, 0.28, -0.14);
+
+    // Left counter-balance combat guard hand (pulls back / extends authentically during knife strikes!)
+    const lgElbow: [number, number, number] = [-0.46, -0.44, 0.18];
+    const lgWrist: [number, number, number] = [-0.24, -0.24, -0.22];
+    addLimbSegment(knifeLeftGuard, lgElbow, lgWrist, 0.054, 0.037, mats.sleeveFabric);
+    addCuffRing(knifeLeftGuard, lgElbow, lgWrist, 0.85, 0.038);
+    addLimbSegment(knifeLeftGuard, lgWrist, [-0.19, -0.2, -0.31], 0.034, 0.028, mats.gloveFabric);
+    const lgPalm = new THREE.Mesh(palmGeo, mats.gloveFabric);
+    lgPalm.scale.set(0.88, 1.04, 1.1);
+    lgPalm.position.set(-0.185, -0.195, -0.325);
+    const lgThumb = new THREE.Mesh(thumbGeo, mats.gloveFabric);
+    lgThumb.position.set(-0.158, -0.168, -0.34);
+    lgThumb.rotation.set(0.95, -0.3, 0.45);
+    knifeLeftGuard.add(lgPalm, lgThumb);
+    for (let fi = 0; fi < 4; fi++) {
+      const f = new THREE.Mesh(fingerGeo, mats.gloveFabric);
+      f.position.set(-0.185 + fi * 0.004, -0.178 - fi * 0.014, -0.365 + fi * 0.005);
+      f.rotation.set(1.2, -0.2, 0.18);
+      knifeLeftGuard.add(f);
+    }
+
+    g.add(knifeBladeRig, knifeLeftGuard);
   }
 
   // ==================== Tactical Grenades in Hand ====================
@@ -905,6 +1003,56 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
   muzzleLight.position.set(0.22, -0.16, -0.8);
   pivot.add(muzzleLight);
 
+  // ==================== Anime Blade Slash-Arc & Heavy Thrust Trail VFX (Viewmodel Pass) ====================
+  const slashTex = createSlashArcTexture();
+  extraTex.push(slashTex);
+  const slashMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: slashTex,
+      color: 0xd8f8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+  );
+  const slashArcMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(0.66, 0.28)), slashMat);
+  slashArcMesh.position.set(0.0, -0.04, -0.52);
+  slashArcMesh.visible = false;
+  slashArcMesh.renderOrder = 25;
+  pivot.add(slashArcMesh);
+
+  // Heavy thrust piercing cone aura
+  const thrustMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+  );
+  const thrustCone = new THREE.Mesh(track(new THREE.ConeGeometry(0.11, 0.42, 12, 1, true)), thrustMat);
+  thrustCone.rotation.x = -Math.PI / 2;
+  thrustCone.position.set(0.04, -0.05, -0.58);
+  thrustCone.visible = false;
+  thrustCone.renderOrder = 25;
+  pivot.add(thrustCone);
+
+  // Realistic Knife Swing / Heavy Stab / Draw Choreography State
+  const knifeRestPos = new THREE.Vector3(0.22, -0.19, -0.37);
+  const knifeRestRot = new THREE.Euler(0.1, 0.28, -0.14);
+  let knifeSwingActive = false;
+  let knifeSwingMode: KnifeSwingMode = 'light-left';
+  let knifeSwingElapsed = 0;
+  let knifeSwingDur = 0.34;
+  let knifeDrawTimer = 0;
+  const knifeCamImpulse: KnifeCameraImpulse = { pitch: 0, yaw: 0, roll: 0 };
+
   let flashTimer = 0;
   let flashMax = 0.055;
   let flashBaseScale = 1.0;
@@ -935,10 +1083,13 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
         models[k].visible = k === item;
       });
       updateMuzzleAnchor(item);
-      // Clear lingering flash on weapon swap
+      // Clear lingering flash & slash VFX on weapon swap
       flashTimer = 0;
       muzzleFlash.visible = false;
       muzzleLight.intensity = 0;
+      knifeSwingActive = false;
+      slashArcMesh.visible = false;
+      thrustCone.visible = false;
     },
     triggerMuzzleFlash: (silenced = false) => {
       flashMax = silenced ? 0.035 : 0.055;
@@ -971,6 +1122,256 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
       starMat.opacity = ease * 0.96;
       plumeMat.opacity = ease * 0.84;
       muzzleLight.intensity = flashPeakLight * ease;
+    },
+    triggerKnifeDraw: () => {
+      knifeDrawTimer = 0.42;
+      knifeSwingActive = false;
+    },
+    triggerKnifeSwing: (mode: KnifeSwingMode) => {
+      knifeSwingActive = true;
+      knifeSwingMode = mode;
+      knifeSwingElapsed = 0;
+      knifeSwingDur = mode === 'heavy' ? 0.66 : 0.34;
+      knifeDrawTimer = 0;
+    },
+    updateKnifeAnim: (dt: number, inspectPhase: number): KnifeCameraImpulse => {
+      knifeCamImpulse.pitch = 0;
+      knifeCamImpulse.yaw = 0;
+      knifeCamImpulse.roll = 0;
+
+      if (!models.knife.visible) {
+        slashArcMesh.visible = false;
+        thrustCone.visible = false;
+        return knifeCamImpulse;
+      }
+
+      let px = knifeRestPos.x;
+      let py = knifeRestPos.y;
+      let pz = knifeRestPos.z;
+      let rx = knifeRestRot.x;
+      let ry = knifeRestRot.y;
+      let rz = knifeRestRot.z;
+
+      let lgx = 0;
+      let lgy = 0;
+      let lgz = 0;
+      let lgrz = 0;
+
+      slashArcMesh.visible = false;
+      thrustCone.visible = false;
+
+      if (knifeSwingActive) {
+        knifeSwingElapsed += dt;
+        const p = Math.min(1, knifeSwingElapsed / knifeSwingDur);
+
+        if (knifeSwingMode === 'light-left') {
+          // Forehand diagonal slash: upper-right -> sweeping across center to lower-left
+          if (p < 0.18) {
+            const k = p / 0.18;
+            const s = k * k;
+            px += 0.14 * s;
+            py += 0.12 * s;
+            pz += 0.08 * s;
+            rx += 0.25 * s;
+            ry -= 0.48 * s;
+            rz -= 0.55 * s;
+            lgx -= 0.04 * s;
+            lgz += 0.05 * s;
+          } else if (p < 0.52) {
+            const k = (p - 0.18) / 0.34;
+            const ease = 1 - Math.pow(1 - k, 3);
+            px += THREE.MathUtils.lerp(0.14, -0.34, ease);
+            py += THREE.MathUtils.lerp(0.12, -0.06, ease);
+            pz += THREE.MathUtils.lerp(0.08, -0.18, Math.sin(ease * Math.PI));
+            rx += THREE.MathUtils.lerp(0.25, -0.38, ease);
+            ry += THREE.MathUtils.lerp(-0.48, 1.32, ease);
+            rz += THREE.MathUtils.lerp(-0.55, 1.48, ease);
+            lgx += THREE.MathUtils.lerp(-0.04, -0.12, ease);
+            lgy -= 0.06 * ease;
+            lgz += 0.08 * ease;
+
+            // Camera subtle directional cut follow-through
+            const pulse = Math.sin(k * Math.PI);
+            knifeCamImpulse.yaw = 0.018 * pulse;
+            knifeCamImpulse.pitch = -0.012 * pulse;
+            knifeCamImpulse.roll = 0.026 * pulse;
+
+            // Crisp cyan-silver anime crescent slash ribbon
+            slashArcMesh.visible = true;
+            slashMat.color.setHex(0xc8f6ff);
+            slashMat.opacity = Math.sin(k * Math.PI) * 0.92;
+            slashArcMesh.position.set(THREE.MathUtils.lerp(0.16, -0.14, ease), -0.02, -0.5);
+            slashArcMesh.rotation.set(0.12, 0.18, -0.44);
+            slashArcMesh.scale.set(1.0 + 0.28 * ease, 0.95, 1);
+          } else {
+            const k = (p - 0.52) / 0.48;
+            const s = 1 - Math.pow(1 - k, 2);
+            px += THREE.MathUtils.lerp(-0.34, 0, s);
+            py += THREE.MathUtils.lerp(-0.06, 0, s);
+            rx += THREE.MathUtils.lerp(-0.38, 0, s);
+            ry += THREE.MathUtils.lerp(1.32, 0, s);
+            rz += THREE.MathUtils.lerp(1.48, 0, s);
+            lgx += THREE.MathUtils.lerp(-0.12, 0, s);
+            lgy += THREE.MathUtils.lerp(-0.06, 0, s);
+            lgz += THREE.MathUtils.lerp(0.08, 0, s);
+          }
+        } else if (knifeSwingMode === 'light-right') {
+          // Backhand diagonal slash: lower-left -> whipping upward to upper-right
+          if (p < 0.18) {
+            const k = p / 0.18;
+            const s = k * k;
+            px -= 0.28 * s;
+            py -= 0.06 * s;
+            pz += 0.06 * s;
+            rx -= 0.2 * s;
+            ry += 1.05 * s;
+            rz += 1.25 * s;
+            lgx -= 0.1 * s;
+            lgz += 0.07 * s;
+          } else if (p < 0.52) {
+            const k = (p - 0.18) / 0.34;
+            const ease = 1 - Math.pow(1 - k, 3);
+            px += THREE.MathUtils.lerp(-0.28, 0.18, ease);
+            py += THREE.MathUtils.lerp(-0.06, 0.12, ease);
+            pz += THREE.MathUtils.lerp(0.06, -0.19, Math.sin(ease * Math.PI));
+            rx += THREE.MathUtils.lerp(-0.2, 0.24, ease);
+            ry += THREE.MathUtils.lerp(1.05, -0.58, ease);
+            rz += THREE.MathUtils.lerp(1.25, -0.82, ease);
+            lgx += THREE.MathUtils.lerp(-0.1, 0.03, ease);
+            lgy += 0.04 * ease;
+
+            const pulse = Math.sin(k * Math.PI);
+            knifeCamImpulse.yaw = -0.018 * pulse;
+            knifeCamImpulse.pitch = 0.012 * pulse;
+            knifeCamImpulse.roll = -0.026 * pulse;
+
+            slashArcMesh.visible = true;
+            slashMat.color.setHex(0xffe7a8);
+            slashMat.opacity = Math.sin(k * Math.PI) * 0.92;
+            slashArcMesh.position.set(THREE.MathUtils.lerp(-0.14, 0.14, ease), -0.01, -0.5);
+            slashArcMesh.rotation.set(-0.12, -0.18, 0.38);
+            slashArcMesh.scale.set(-1.05 - 0.25 * ease, 0.95, 1);
+          } else {
+            const k = (p - 0.52) / 0.48;
+            const s = 1 - Math.pow(1 - k, 2);
+            px += THREE.MathUtils.lerp(0.18, 0, s);
+            py += THREE.MathUtils.lerp(0.12, 0, s);
+            rx += THREE.MathUtils.lerp(0.24, 0, s);
+            ry += THREE.MathUtils.lerp(-0.58, 0, s);
+            rz += THREE.MathUtils.lerp(-0.82, 0, s);
+            lgx += THREE.MathUtils.lerp(0.03, 0, s);
+            lgy += THREE.MathUtils.lerp(0.04, 0, s);
+          }
+        } else {
+          // HEAVY STAB (右键重击): Muscular cock-back + reverse-edge rotation -> violent deep lunge thrust!
+          if (p < 0.24) {
+            const k = p / 0.24;
+            const ease = 1 - Math.pow(1 - k, 2);
+            // Pull back right & high, twist blade horizontal-downward for piercing stab
+            px += 0.1 * ease;
+            py += 0.14 * ease;
+            pz += 0.14 * ease;
+            rx += 0.42 * ease;
+            ry -= 0.26 * ease;
+            rz += 1.15 * ease;
+            // Left guard hand extends forward for martial lunge counterbalance
+            lgx += 0.07 * ease;
+            lgy += 0.04 * ease;
+            lgz -= 0.08 * ease;
+            lgrz -= 0.25 * ease;
+
+            knifeCamImpulse.pitch = 0.016 * ease;
+            knifeCamImpulse.roll = -0.022 * ease;
+          } else if (p < 0.46) {
+            const k = (p - 0.24) / 0.22;
+            const slam = 1 - Math.pow(1 - k, 4); // ultra-explosive strike velocity
+            px += THREE.MathUtils.lerp(0.1, -0.17, slam);
+            py += THREE.MathUtils.lerp(0.14, 0.04, slam);
+            pz += THREE.MathUtils.lerp(0.14, -0.34, slam);
+            rx += THREE.MathUtils.lerp(0.42, -0.52, slam);
+            ry += THREE.MathUtils.lerp(-0.26, 0.22, slam);
+            rz += THREE.MathUtils.lerp(1.15, 1.56, slam);
+            // Left hand whips back as right shoulder plunges forward!
+            lgx += THREE.MathUtils.lerp(0.07, -0.14, slam);
+            lgy += THREE.MathUtils.lerp(0.04, -0.08, slam);
+            lgz += THREE.MathUtils.lerp(-0.08, 0.14, slam);
+
+            const pulse = Math.sin(k * Math.PI);
+            knifeCamImpulse.pitch = -0.036 * pulse;
+            knifeCamImpulse.roll = 0.042 * pulse;
+
+            // Radiant golden-crimson piercing cone + high-energy horizontal slash gleam
+            thrustCone.visible = true;
+            thrustMat.opacity = Math.sin(k * Math.PI) * 0.85;
+            thrustCone.position.set(0.02, -0.03, -0.52 - 0.18 * slam);
+            thrustCone.scale.set(0.85 + 0.45 * slam, 0.9 + 0.55 * slam, 0.85 + 0.45 * slam);
+
+            slashArcMesh.visible = true;
+            slashMat.color.setHex(0xffb454);
+            slashMat.opacity = Math.sin(k * Math.PI) * 0.78;
+            slashArcMesh.position.set(0.0, -0.02, -0.56);
+            slashArcMesh.rotation.set(0.05, 0, Math.PI * 0.48);
+            slashArcMesh.scale.set(0.75 + 0.4 * slam, 1.1, 1);
+          } else if (p < 0.6) {
+            // Brief heavy impact hold/recoil tremor at peak extension
+            const k = (p - 0.46) / 0.14;
+            const shake = Math.sin(k * Math.PI * 5) * (1 - k) * 0.012;
+            px += -0.17 + shake;
+            py += 0.04 - k * 0.03;
+            pz += -0.34 + k * 0.06;
+            rx += -0.52;
+            ry += 0.22;
+            rz += 1.56;
+            lgx += -0.14;
+            lgy += -0.08;
+            lgz += 0.14;
+          } else {
+            // Weighted pull-back recovery to combat guard
+            const k = (p - 0.6) / 0.4;
+            const smooth = k * k * (3 - 2 * k);
+            px += THREE.MathUtils.lerp(-0.17, 0, smooth);
+            py += THREE.MathUtils.lerp(0.01, 0, smooth);
+            pz += THREE.MathUtils.lerp(-0.28, 0, smooth);
+            rx += THREE.MathUtils.lerp(-0.52, 0, smooth);
+            ry += THREE.MathUtils.lerp(0.22, 0, smooth);
+            rz += THREE.MathUtils.lerp(1.56, 0, smooth);
+            lgx += THREE.MathUtils.lerp(-0.14, 0, smooth);
+            lgy += THREE.MathUtils.lerp(-0.08, 0, smooth);
+            lgz += THREE.MathUtils.lerp(0.14, 0, smooth);
+          }
+        }
+
+        if (p >= 1) {
+          knifeSwingActive = false;
+        }
+      } else if (knifeDrawTimer > 0) {
+        // CS-style crisp quick-draw flourish spin when pulling out the M9 Bayonet!
+        knifeDrawTimer = Math.max(0, knifeDrawTimer - dt);
+        const f = knifeDrawTimer / 0.42;
+        const ease = f * f;
+        py -= 0.22 * ease;
+        pz += 0.12 * ease;
+        rx -= 0.7 * ease;
+        rz += Math.PI * 2 * (1 - f) * 0.85 * Math.min(1, f * 2.2);
+        lgy -= 0.16 * ease;
+      } else if (inspectPhase > 0.001) {
+        // F-key knife twirl & gleaming blade inspection showcase!
+        px -= 0.12 * inspectPhase;
+        py += 0.06 * inspectPhase;
+        pz -= 0.06 * inspectPhase;
+        rx += 0.28 * inspectPhase;
+        ry += 0.95 * inspectPhase;
+        rz += Math.sin(inspectPhase * Math.PI * 2) * 0.85;
+        lgx += 0.06 * inspectPhase;
+        lgy += 0.04 * inspectPhase;
+      }
+
+      knifeBladeRig.position.set(px, py, pz);
+      knifeBladeRig.rotation.set(rx, ry, rz);
+      knifeLeftGuard.position.set(lgx, lgy, lgz);
+      knifeLeftGuard.rotation.z = lgrz;
+
+      return knifeCamImpulse;
     },
     dispose: () => {
       parent.remove(pivot);

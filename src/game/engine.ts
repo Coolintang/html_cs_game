@@ -20,6 +20,7 @@ import {
   BUY_CATALOG,
   ECONOMY,
   GRENADES,
+  KNIFE_HEAVY,
   WEAPONS,
   type BuyItemId,
   type CrouchBinding,
@@ -153,6 +154,17 @@ interface LootCrateVisual {
   group: THREE.Group;
   lid: THREE.Mesh;
   marker: THREE.Mesh;
+  beamMesh?: THREE.Mesh;
+  beamMat?: THREE.MeshBasicMaterial;
+  openAnim: number;
+  beamLife: number;
+}
+
+interface ShellCasing {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -239,10 +251,20 @@ export class CSGameEngine {
   private hitboxes: THREE.Mesh[] = [];
   private tracers: TracerEffect[] = [];
   private impacts: ImpactEffect[] = [];
+  private shellCasings: ShellCasing[] = [];
   private activeGrenades: ActiveGrenade[] = [];
   private smokeClouds: SmokeCloud[] = [];
   private fireZones: FireZone[] = [];
   private flashBursts: FlashBurst[] = [];
+
+  // AAA knife combat & tactile camera motion state
+  private knifeComboIndex = 0;
+  private knifeNextAttackAt = 0;
+  private fovImpulse = 0;
+  private cameraRoll = 0;
+  private landingDip = 0;
+  private wasOnGround = true;
+  private prevVelY = 0;
 
   // Extraction ("搜/打/撤") state & 3D visuals
   private extractionRoot: THREE.Group | null = null;
@@ -268,6 +290,12 @@ export class CSGameEngine {
 
   private raycaster = new THREE.Raycaster();
   private tracerGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 5);
+  private shellGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.032, 6);
+  private shellMat = new THREE.MeshStandardMaterial({
+    color: 0xf4c753,
+    roughness: 0.28,
+    metalness: 0.88,
+  });
   private sparkGeo = new THREE.CylinderGeometry(0.014, 0.004, 0.24, 5);
   private impactRingGeo = new THREE.RingGeometry(0.06, 0.14, 20);
   private dustPuffGeo = new THREE.SphereGeometry(0.12, 7, 6);
@@ -784,24 +812,48 @@ export class CSGameEngine {
     clasp.position.set(0, h - 0.02, d / 2 + 0.03);
 
     // Floating glowing Ghibli diamond marker so players can spot unopened loot from afar
+    const markerColor = state.tier === 3 ? 0xfbbf24 : state.tier === 2 ? 0x60a5fa : 0x6ee7b7;
     const markerGeo = new THREE.OctahedronGeometry(state.tier === 3 ? 0.24 : 0.18, 0);
     this.extractionGeos.push(markerGeo);
-    const markerMat = new THREE.MeshBasicMaterial({
-      color: state.tier === 3 ? 0xfbbf24 : state.tier === 2 ? 0x60a5fa : 0x6ee7b7,
-    });
+    const markerMat = new THREE.MeshBasicMaterial({ color: markerColor });
     this.extractionMats.push(markerMat);
     const marker = new THREE.Mesh(markerGeo, markerMat);
     marker.position.y = h + 0.68;
 
-    group.add(base, lid, clasp, marker);
+    // Luminous AAA treasure light pillar that flares upward when the crate is opened
+    const beamGeo = new THREE.CylinderGeometry(0.16, 0.42, 4.2, 12, 1, true);
+    this.extractionGeos.push(beamGeo);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: markerColor,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.extractionMats.push(beamMat);
+    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+    beamMesh.position.y = h + 2.05;
+    beamMesh.visible = false;
+
+    group.add(base, lid, clasp, marker, beamMesh);
     if (state.opened) {
-      lid.rotation.x = -1.15;
+      lid.rotation.x = -1.18;
       lid.position.set(0, h + 0.24, -d * 0.35);
       marker.visible = false;
     }
 
     this.extractionRoot?.add(group);
-    return { state, group, lid, marker };
+    return {
+      state,
+      group,
+      lid,
+      marker,
+      beamMesh,
+      beamMat,
+      openAnim: state.opened ? 1 : 0,
+      beamLife: 0,
+    };
   }
 
   private rebuildExtractionObjects(openedIds?: string[]) {
@@ -881,11 +933,20 @@ export class CSGameEngine {
     const found = this.lootCrates.find((c) => c.state.id === crateId);
     if (!found || found.state.opened) return;
     found.state.opened = true;
-    const h = found.state.isDropBag ? 0.42 : 0.56;
-    const d = found.state.isDropBag ? 0.56 : 0.72;
-    found.lid.rotation.x = -1.15;
-    found.lid.position.set(0, h + 0.24, -d * 0.35);
     found.marker.visible = false;
+    found.beamLife = 1.25;
+    if (found.beamMesh) found.beamMesh.visible = true;
+
+    const burstCol = found.state.tier === 3 ? 0xfbbf24 : found.state.tier === 2 ? 0x60a5fa : 0x6ee7b7;
+    const h = found.state.isDropBag ? 0.42 : 0.56;
+    this.spawnRadialBurst(
+      new THREE.Vector3(found.state.x, found.state.y + h + 0.15, found.state.z),
+      burstCol,
+      2,
+      found.state.tier === 3 ? 12 : 8,
+      1.7,
+      5.8
+    );
   }
 
   public interactLoot() {
@@ -1445,6 +1506,10 @@ export class CSGameEngine {
     window.clearTimeout(this.loadout.reloadTimer);
     this.loadout.equipOffset = -0.18;
     this.syncHeldViewModel();
+    if (slot === 3) {
+      this.weaponRig?.triggerKnifeDraw();
+      audioEngine.playKnifeDraw();
+    }
     this.emitHud(true);
   }
 
@@ -1717,6 +1782,14 @@ export class CSGameEngine {
             maxLife: 0.7,
           });
           if (this.worldPopups.length > 10) this.worldPopups.shift();
+        }
+
+        if (popupPos && armorAbsorbed > 0) {
+          this.spawnRadialBurst(popupPos, 0x67e8f9, 1, 5, 0.95, 2.4);
+        }
+        if (killed) {
+          if (popupPos) this.spawnKillBurst(popupPos, isHead);
+          audioEngine.playKillConfirm(isHead);
         }
 
         audioEngine.playHit(isHead, armorAbsorbed, killed);
@@ -2178,14 +2251,29 @@ export class CSGameEngine {
       }
     }
 
-    // Animate unopened Extraction loot markers
+    // Animate unopened Extraction loot markers & smooth AAA lid-open / light-pillar flair
     if (this.gameMode === 'extraction') {
       for (let i = 0; i < this.lootCrates.length; i++) {
         const c = this.lootCrates[i];
+        const baseH = c.state.isDropBag ? 0.42 : 0.56;
+        const baseD = c.state.isDropBag ? 0.56 : 0.72;
         if (!c.state.opened && c.marker.visible) {
           c.marker.rotation.y += dt * 2.2;
-          const baseH = c.state.isDropBag ? 0.42 : 0.56;
           c.marker.position.y = baseH + 0.68 + Math.sin(animT * 1.8 + i) * 0.1;
+        }
+        if (c.state.opened && c.openAnim < 1) {
+          c.openAnim = Math.min(1, c.openAnim + dt * 4.2);
+          const ease = 1 - Math.pow(1 - c.openAnim, 3);
+          c.lid.rotation.x = -1.18 * ease;
+          c.lid.position.set(0, baseH + 0.06 + 0.18 * ease, -baseD * 0.35 * ease);
+        }
+        if (c.beamLife > 0 && c.beamMesh && c.beamMat) {
+          c.beamLife = Math.max(0, c.beamLife - dt);
+          const frac = c.beamLife / 1.25;
+          c.beamMat.opacity = frac * frac * 0.52;
+          c.beamMesh.scale.set(0.8 + (1 - frac) * 0.65, 0.45 + Math.sin(frac * Math.PI) * 0.85, 0.8 + (1 - frac) * 0.65);
+          c.beamMesh.rotation.y += dt * 3.4;
+          if (c.beamLife <= 0) c.beamMesh.visible = false;
         }
       }
     }
@@ -2212,10 +2300,12 @@ export class CSGameEngine {
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown = Math.max(0, this.jumpPadCooldown - dt);
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
 
-    const targetFov =
+    this.fovImpulse = THREE.MathUtils.damp(this.fovImpulse, 0, 7.5, dt);
+    const baseFov =
       this.loadout.scopeLevel === 2 ? 16 : this.loadout.scopeLevel === 1 ? 32 : 75;
+    const targetFov = this.loadout.scopeLevel > 0 ? baseFov : baseFov + this.fovImpulse;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 22, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 20, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -2224,8 +2314,6 @@ export class CSGameEngine {
       this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, 0.28, 6, dt);
       return;
     }
-
-    this.camera.rotation.z = THREE.MathUtils.damp(this.camera.rotation.z, 0, 12, dt);
 
     const active = this.isControlActive();
     if (active && this.dragLookFallback) {
@@ -2429,7 +2517,17 @@ export class CSGameEngine {
     // Final safety depenetration so player can NEVER be wedged inside any pipe/vent/corner
     this.resolveStuck(playerHeight);
 
-    // Interactive Jump Pad trigger
+    // Tactile landing dip & footfall thud when touching down from a jump or ledge
+    if (!this.wasOnGround && this.player.onGround && this.prevVelY < -3.6) {
+      const impactIntensity = THREE.MathUtils.clamp((Math.abs(this.prevVelY) - 3.6) / 11, 0.15, 1);
+      this.landingDip = Math.max(this.landingDip, 0.035 + impactIntensity * 0.095);
+      audioEngine.playLanding(impactIntensity);
+    }
+    this.wasOnGround = this.player.onGround;
+    this.prevVelY = this.player.vel.y;
+    this.landingDip = THREE.MathUtils.damp(this.landingDip, 0, 14, dt);
+
+    // Interactive Jump Pad trigger with AAA wind-shockwave burst & speed FOV warp
     if (this.jumpPadCooldown <= 0) {
       for (let i = 0; i < this.jumpPads.length; i++) {
         const pad = this.jumpPads[i];
@@ -2441,25 +2539,45 @@ export class CSGameEngine {
           this.player.onGround = false;
           this.toggleCrouched = false;
           this.jumpPadCooldown = 0.45;
+          this.fovImpulse = 10.5;
           audioEngine.playJumpPad();
+          this.spawnRadialBurst(
+            new THREE.Vector3(pad.x, pad.y + 0.18, pad.z),
+            0x7ef2c8,
+            2,
+            10,
+            2.2,
+            7.4
+          );
           break;
         }
       }
     }
 
-    // Interactive Bidirectional Portal trigger (guaranteed wall-free arrival)
+    // Interactive Bidirectional Portal trigger (guaranteed wall-free arrival + dual vortex bursts)
     if (this.portalCooldown <= 0) {
       for (let i = 0; i < this.portals.length; i++) {
         const pt = this.portals[i];
         const dist = Math.hypot(this.player.pos.x - pt.x, this.player.pos.z - pt.z);
         if (dist < pt.radius && Math.abs(this.player.pos.y - pt.y) < 1.8) {
+          const entryPos = new THREE.Vector3(pt.x, pt.y + 1.15, pt.z);
           const safeExit = this.findSafePosition(pt.targetX, pt.targetY, pt.targetZ);
+          this.spawnRadialBurst(entryPos, 0x58e2ff, 2, 10, 2.0, 4.2);
           this.player.pos.copy(safeExit);
           this.player.yaw = pt.exitYaw;
           this.player.vel.set(0, 0, 0);
           this.portalCooldown = 1.45;
           this.portalFlash = 1.0;
+          this.fovImpulse = 12.0;
           audioEngine.playPortalWarp();
+          this.spawnRadialBurst(
+            new THREE.Vector3(safeExit.x, safeExit.y + 1.15, safeExit.z),
+            0xffd166,
+            2,
+            12,
+            2.3,
+            5.2
+          );
           this.showBuyMessage('已通过风之传送门瞬移至目标点');
           break;
         }
@@ -2485,20 +2603,7 @@ export class CSGameEngine {
     this.loadout.sprayIndex = this.weaponCtrl.getSprayIndex();
     this.loadout.equipOffset = THREE.MathUtils.damp(this.loadout.equipOffset, 0, 12, dt);
 
-    this.camera.position.set(
-      this.player.pos.x,
-      this.player.pos.y + this.player.eyeHeight,
-      this.player.pos.z
-    );
-    const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
-    this.camera.rotation.y = this.player.yaw + this.recoilYaw * 0.45 + this.visualPunchYaw * scopePunchScale;
-    this.camera.rotation.x = THREE.MathUtils.clamp(
-      this.player.pitch + this.recoilPitch * 0.48 + this.visualPunchPitch * scopePunchScale,
-      -1.48,
-      1.48
-    );
-
-    // Weapon walk sway & footsteps
+    // Weapon walk sway, strafe banking & footsteps
     const horizSpeed = Math.hypot(this.player.vel.x, this.player.vel.z);
     const isMoving = horizSpeed > 1.2 && this.player.onGround;
     if (isMoving && !isWalking && !wantCrouch) {
@@ -2513,27 +2618,118 @@ export class CSGameEngine {
       this.loadout.inspectTimer = Math.max(0, this.loadout.inspectTimer - dt);
     }
 
+    const inspectPhase =
+      this.loadout.inspectTimer > 0 ? Math.sin((this.loadout.inspectTimer / 1.65) * Math.PI) : 0;
+
+    // Advance realistic knife choreography & harvest physical camera torque impulse
+    const knifeCam =
+      this.weaponRig && isKnife
+        ? this.weaponRig.updateKnifeAnim(dt, inspectPhase)
+        : this.weaponRig
+          ? (this.weaponRig.updateKnifeAnim(dt, 0), { pitch: 0, yaw: 0, roll: 0 })
+          : { pitch: 0, yaw: 0, roll: 0 };
+
+    const strafeInput =
+      active && this.loadout.scopeLevel === 0
+        ? (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0)
+        : 0;
+    const targetRoll = -strafeInput * (isMoving ? 0.017 : 0.005);
+    this.cameraRoll = THREE.MathUtils.damp(this.cameraRoll, targetRoll, 11, dt);
+
+    this.camera.position.set(
+      this.player.pos.x,
+      this.player.pos.y + this.player.eyeHeight - this.landingDip,
+      this.player.pos.z
+    );
+    const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
+    this.camera.rotation.y =
+      this.player.yaw + this.recoilYaw * 0.45 + this.visualPunchYaw * scopePunchScale + knifeCam.yaw;
+    this.camera.rotation.x = THREE.MathUtils.clamp(
+      this.player.pitch +
+        this.recoilPitch * 0.48 +
+        this.visualPunchPitch * scopePunchScale +
+        knifeCam.pitch,
+      -1.48,
+      1.48
+    );
+    this.camera.rotation.z = this.cameraRoll + knifeCam.roll;
+
     if (this.weaponRig) {
       const t = performance.now() * 0.0085;
-      const swayAmt = isMoving ? (wantCrouch ? 0.004 : 0.009) : 0;
+      const swayAmt = isMoving ? (wantCrouch ? 0.004 : 0.01) : 0;
       const chargePull = this.loadout.grenadeCharging !== 'none' ? 0.09 : 0;
-      const targetX = Math.cos(t) * swayAmt;
+
+      // Multi-stage AAA reload choreography (cant & eject -> magazine seat bump -> bolt rack snap!)
+      let reloadPosX = 0;
+      let reloadPosY = 0;
+      let reloadPosZ = 0;
+      let reloadRotX = 0;
+      let reloadRotY = 0;
+      let reloadRotZ = 0;
+      if (this.weaponCtrl.isReloading()) {
+        const rp = THREE.MathUtils.clamp(
+          (performance.now() - this.loadout.reloadStartAt) / Math.max(1, this.loadout.reloadDurationMs),
+          0,
+          1
+        );
+        if (rp < 0.24) {
+          const p = rp / 0.24;
+          const e = p * p * (3 - 2 * p);
+          reloadRotX = -0.34 * e;
+          reloadRotY = 0.22 * e;
+          reloadRotZ = 0.42 * e;
+          reloadPosY = -0.09 * e;
+          reloadPosX = -0.03 * e;
+        } else if (rp < 0.72) {
+          const p = (rp - 0.24) / 0.48;
+          const seatBump = Math.exp(-Math.pow((p - 0.62) * 8.5, 2));
+          reloadRotX = -0.34 + seatBump * 0.14;
+          reloadRotY = 0.22 - p * 0.08;
+          reloadRotZ = 0.42 - p * 0.06;
+          reloadPosY = -0.09 + seatBump * 0.042;
+          reloadPosX = -0.03;
+          reloadPosZ = seatBump * -0.025;
+        } else {
+          const p = (rp - 0.72) / 0.28;
+          const inv = 1 - p * p * (3 - 2 * p);
+          const boltSnap = Math.sin(p * Math.PI);
+          reloadRotX = -0.34 * inv + boltSnap * 0.12;
+          reloadRotY = 0.14 * inv;
+          reloadRotZ = 0.36 * inv - boltSnap * 0.12;
+          reloadPosY = -0.09 * inv;
+          reloadPosX = -0.03 * inv;
+          reloadPosZ = boltSnap * 0.055;
+        }
+      }
+
+      const targetX = Math.cos(t) * swayAmt + reloadPosX - strafeInput * 0.012;
       const targetY =
         Math.abs(Math.sin(t)) * swayAmt +
         this.loadout.equipOffset -
+        this.landingDip * 0.55 +
+        reloadPosY -
         (this.loadout.grenadeCharging === 'low' ? 0.05 : 0);
-      this.weaponRig.pivot.position.x = THREE.MathUtils.damp(this.weaponRig.pivot.position.x, targetX, 14, dt);
-      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY, 14, dt);
-      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, chargePull, 15, dt);
+      const targetZ = chargePull + reloadPosZ;
+      this.weaponRig.pivot.position.x = THREE.MathUtils.damp(this.weaponRig.pivot.position.x, targetX, 15, dt);
+      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY, 15, dt);
+      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ, 16, dt);
 
-      const inspectPhase =
-        this.loadout.inspectTimer > 0 ? Math.sin((this.loadout.inspectTimer / 1.65) * Math.PI) : 0;
-      const targetRotX = this.weaponCtrl.isReloading() ? -0.58 : inspectPhase * 0.24;
-      const targetRotY = inspectPhase * -0.52;
-      const targetRotZ = inspectPhase * 0.36;
-      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX, 12, dt);
-      this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 10, dt);
-      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ, 10, dt);
+      const targetRotX = this.weaponCtrl.isReloading()
+        ? reloadRotX
+        : isKnife
+          ? 0
+          : inspectPhase * 0.24;
+      const targetRotY = this.weaponCtrl.isReloading()
+        ? reloadRotY
+        : isKnife
+          ? 0
+          : inspectPhase * -0.52;
+      const targetRotZ = this.weaponCtrl.isReloading()
+        ? reloadRotZ
+        : (isKnife ? 0 : inspectPhase * 0.36) - strafeInput * 0.04;
+      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX, 13, dt);
+      this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 11, dt);
+      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ, 11, dt);
       this.weaponRig.updateMuzzleFlash(dt);
     }
 
@@ -2929,6 +3125,7 @@ export class CSGameEngine {
 
     if (g.type === 'smoke') {
       audioEngine.playSmokeHiss(distVol);
+      this.spawnRadialBurst(g.pos, 0xdcf4ff, 1, 6, 2.4, 3.2);
       const group = new THREE.Group();
       group.position.set(g.pos.x, Math.max(0.2, g.pos.y), g.pos.z);
       const mat = new THREE.MeshToonMaterial({
@@ -2965,6 +3162,7 @@ export class CSGameEngine {
         mat,
       });
     } else if (g.type === 'flash') {
+      this.spawnRadialBurst(g.pos, 0xfff8d6, 2, 12, 3.4, 5.2);
       const light = new THREE.PointLight(0xffffff, 18, 28);
       light.position.copy(g.pos).add(new THREE.Vector3(0, 0.5, 0));
       this.scene.add(light);
@@ -3008,6 +3206,7 @@ export class CSGameEngine {
       });
     } else if (g.type === 'molotov') {
       audioEngine.playMolotovShatter(distVol);
+      this.spawnRadialBurst(g.pos, 0xff7b29, 2, 12, 2.8, 5.6);
       const group = new THREE.Group();
       group.position.set(g.pos.x, Math.max(0.04, g.pos.y), g.pos.z);
 
@@ -3137,13 +3336,16 @@ export class CSGameEngine {
 
   private executeShot(weaponKey: WeaponKey, shotIdx: number, logicTimeMs: number) {
     const spec = WEAPONS[weaponKey];
-    if (spec.kind !== 'knife') {
-      if (this.loadout.ammo[weaponKey] <= 0) {
-        this.startReload();
-        return;
-      }
-      this.loadout.ammo[weaponKey] -= 1;
+    if (spec.kind === 'knife') {
+      this.executeKnifeLightSlash(logicTimeMs);
+      return;
     }
+
+    if (this.loadout.ammo[weaponKey] <= 0) {
+      this.startReload();
+      return;
+    }
+    this.loadout.ammo[weaponKey] -= 1;
 
     this.loadout.sprayIndex = shotIdx + 1;
     this.loadout.lastShotAt = logicTimeMs;
@@ -3157,12 +3359,10 @@ export class CSGameEngine {
     audioEngine.playShot(weaponKey);
     if (this.weaponRig) {
       this.weaponRig.pivot.position.z =
-        spec.kind === 'knife' ? -0.14 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.13 : 0.085;
+        spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.13 : 0.085;
       this.weaponRig.pivot.rotation.x =
-        spec.kind === 'knife' ? -0.28 : spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.2 : 0.13;
-      if (spec.kind !== 'knife') {
-        this.weaponRig.triggerMuzzleFlash(Boolean(spec.silenced));
-      }
+        spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.2 : 0.13;
+      this.weaponRig.triggerMuzzleFlash(Boolean(spec.silenced));
     }
 
     // 1. Compute deterministic angular spray offset from pre-shot pattern (aspect-ratio independent!)
@@ -3202,6 +3402,11 @@ export class CSGameEngine {
       .addScaledVector(_right, this.loadout.scopeLevel > 0 ? 0 : 0.12)
       .addScaledVector(_upAxis, -0.09)
       .addScaledVector(_forward, 0.38);
+
+    // Eject spinning brass shell casing from receiver for tactile AAA weapon feel
+    if (this.loadout.scopeLevel === 0) {
+      this.spawnShellCasing(_eyeOrigin, _forward, _right);
+    }
 
     // Sync world camera matrix for accurate dual-camera visual tracer origin
     this.camera.position.copy(_eyeOrigin);
@@ -3243,8 +3448,8 @@ export class CSGameEngine {
         _tmpVecA.copy(primaryHit.point);
       }
 
-      // Ray 2: Near-wall barrel check (only if not melee and eye-ray isn't already point-blank)
-      if (spec.kind !== 'knife' && (!primaryHit || primaryHit.distance > 1.25)) {
+      // Ray 2: Near-wall barrel check (only if eye-ray isn't already point-blank)
+      if (!primaryHit || primaryHit.distance > 1.25) {
         _tmpVecB.subVectors(_tmpVecA, _muzzleLogic);
         const segLen = _tmpVecB.length();
         if (segLen > 0.25) {
@@ -3318,41 +3523,37 @@ export class CSGameEngine {
         }
       }
 
-      if (spec.kind !== 'knife') {
-        const endPoint = _tmpVecA.clone();
-        this.spawnTracer(visualMuzzle, endPoint, spec.tracerColor);
-        if (p === 0) {
-          this.sendWs({
-            type: 'shoot',
-            shotId,
-            seed: shotSeed,
-            from: visualMuzzle.toArray(),
-            to: endPoint.toArray(),
-            weaponKey,
-          });
-        }
+      const endPoint = _tmpVecA.clone();
+      this.spawnTracer(visualMuzzle, endPoint, spec.tracerColor);
+      if (p === 0) {
+        this.sendWs({
+          type: 'shoot',
+          shotId,
+          seed: shotSeed,
+          from: visualMuzzle.toArray(),
+          to: endPoint.toArray(),
+          weaponKey,
+        });
       }
     }
 
     // 3. Apply recoil impulse AFTER this shot's rays have been resolved!
     const isNegevLaser = weaponKey === 'negev' && shotIdx >= 10;
-    if (spec.kind !== 'knife') {
-      const pitchMul = isNegevLaser ? 0.25 : 1;
-      const yawStep = spec.sprayPattern ? patternYawRad * 0.18 : (rng() - 0.5) * spec.recoilYaw * 2;
-      this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilPitch * pitchMul);
-      this.recoilYaw = THREE.MathUtils.clamp(
-        this.recoilYaw + yawStep + (rng() - 0.5) * spec.recoilYaw * (isNegevLaser ? 0.2 : 0.55),
-        -0.12,
-        0.12
-      );
-      // Short decorative camera punch (never displaces player base yaw/pitch)
-      this.visualPunchPitch = Math.min(0.06, this.visualPunchPitch + spec.recoilPitch * 0.42 * pitchMul);
-      this.visualPunchYaw = THREE.MathUtils.clamp(
-        this.visualPunchYaw + (rng() - 0.5) * spec.recoilYaw * 0.5,
-        -0.03,
-        0.03
-      );
-    }
+    const pitchMul = isNegevLaser ? 0.25 : 1;
+    const yawStep = spec.sprayPattern ? patternYawRad * 0.18 : (rng() - 0.5) * spec.recoilYaw * 2;
+    this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilPitch * pitchMul);
+    this.recoilYaw = THREE.MathUtils.clamp(
+      this.recoilYaw + yawStep + (rng() - 0.5) * spec.recoilYaw * (isNegevLaser ? 0.2 : 0.55),
+      -0.12,
+      0.12
+    );
+    // Short decorative camera punch (never displaces player base yaw/pitch)
+    this.visualPunchPitch = Math.min(0.06, this.visualPunchPitch + spec.recoilPitch * 0.42 * pitchMul);
+    this.visualPunchYaw = THREE.MathUtils.clamp(
+      this.visualPunchYaw + (rng() - 0.5) * spec.recoilYaw * 0.5,
+      -0.03,
+      0.03
+    );
 
     // 4. Settle hits: local bots resolve immediately; remote players await authoritative fireResult receipt
     if (anyHit !== 'none') {
@@ -3437,6 +3638,199 @@ export class CSGameEngine {
     this.emitHud(true);
   }
 
+  private resolveKnifeStrike(heavy: boolean) {
+    const spec = WEAPONS.knife;
+    const range = heavy ? KNIFE_HEAVY.range : spec.range;
+    const fanAngles = heavy ? [0, -0.036, 0.036] : [0, -0.058, 0.058];
+
+    _eyeOrigin.set(
+      this.player.pos.x,
+      this.player.pos.y + this.player.eyeHeight,
+      this.player.pos.z
+    );
+    this.scene.updateMatrixWorld();
+    const activeHitboxes = this.hitboxes.filter((h) => h.visible);
+    const targets = [...this.wallMeshes, ...activeHitboxes];
+
+    let bestEntityHit: THREE.Intersection | null = null;
+    let bestWallHit: THREE.Intersection | null = null;
+
+    for (let i = 0; i < fanAngles.length; i++) {
+      _aimEuler.set(
+        THREE.MathUtils.clamp(this.player.pitch, -1.48, 1.48),
+        this.player.yaw + fanAngles[i],
+        0,
+        'YXZ'
+      );
+      _aimDir.set(0, 0, -1).applyEuler(_aimEuler).normalize();
+      this.raycaster.set(_eyeOrigin, _aimDir);
+      this.raycaster.far = range;
+      const hits = this.raycaster.intersectObjects(targets, false);
+      if (hits.length === 0) continue;
+      const h = hits[0];
+      const entId = h.object.userData?.entityId as string | undefined;
+      if (entId) {
+        const ent = this.entities.get(entId);
+        if (ent && !this.isFriendlyEntity(ent)) {
+          if (!bestEntityHit || h.distance < bestEntityHit.distance) {
+            bestEntityHit = h;
+          }
+        }
+      } else if (!bestWallHit || h.distance < bestWallHit.distance) {
+        bestWallHit = h;
+      }
+    }
+
+    const chosenHit = bestEntityHit || bestWallHit;
+    if (!chosenHit) return;
+
+    let worldNormal: THREE.Vector3 | undefined;
+    if (chosenHit.face) {
+      worldNormal = chosenHit.face.normal
+        .clone()
+        .transformDirection(chosenHit.object.matrixWorld)
+        .normalize();
+    }
+
+    const entId = chosenHit.object.userData?.entityId as string | undefined;
+    if (!entId) {
+      const surface = (chosenHit.object.userData?.surface as SurfaceMaterial | undefined) || 'stone';
+      this.spawnImpact(chosenHit.point, true, worldNormal, 'wall', surface);
+      audioEngine.playSurfaceImpact(surface, heavy ? 0.28 : 0.18);
+      if (heavy) {
+        this.visualPunchPitch = Math.max(-0.04, this.visualPunchPitch - 0.022);
+      }
+      return;
+    }
+
+    const ent = this.entities.get(entId);
+    if (!ent || this.isFriendlyEntity(ent)) return;
+    const hitIsHead = chosenHit.object.userData?.part === 'head';
+
+    // Backstab detection for heavy thrust: attacker behind target looking in the same horizontal direction
+    let isBackstab = false;
+    if (heavy) {
+      const attackerFx = -Math.sin(this.player.yaw);
+      const attackerFz = -Math.cos(this.player.yaw);
+      const targetFx = -Math.sin(ent.yaw);
+      const targetFz = -Math.cos(ent.yaw);
+      const alignDot = attackerFx * targetFx + attackerFz * targetFz;
+      if (alignDot > 0.42) isBackstab = true;
+    }
+
+    const dmg = heavy
+      ? isBackstab
+        ? KNIFE_HEAVY.backstabDamage
+        : hitIsHead
+          ? KNIFE_HEAVY.headshotDamage
+          : KNIFE_HEAVY.damage
+      : hitIsHead
+        ? spec.headshotDamage
+        : spec.damage;
+
+    ent.triggerHitFlash();
+    audioEngine.playKnifeHit(heavy, isBackstab);
+    this.spawnKnifeImpact(chosenHit.point, worldNormal, heavy, hitIsHead || isBackstab);
+
+    if (heavy) {
+      this.visualPunchPitch = Math.max(-0.06, this.visualPunchPitch - 0.042);
+      if (isBackstab) {
+        this.showBuyMessage('背刺重击！致命贯穿伤害');
+      }
+    }
+
+    const shotSeq = this.shotSeq++;
+    const shotId = `${this.player.id || 'local'}-knife-${shotSeq}`;
+
+    if (ent.isBot) {
+      const wouldKill = ent.alive && ent.hp <= dmg;
+      const popupPos = new THREE.Vector3(
+        ent.pos.x,
+        ent.pos.y + (hitIsHead ? 2.25 : 1.75),
+        ent.pos.z
+      );
+      this.worldPopups.push({
+        id: this.popupSeq++,
+        pos: popupPos,
+        amount: dmg,
+        isHead: hitIsHead || isBackstab,
+        isKill: wouldKill,
+        life: heavy ? 0.78 : 0.65,
+        maxLife: heavy ? 0.78 : 0.65,
+      });
+      if (this.worldPopups.length > 10) this.worldPopups.shift();
+
+      const killLabel = isBackstab ? 'M9 背刺' : heavy ? 'M9 重刺' : 'M9 轻斩';
+      this.applyDamageToBot(ent, dmg, hitIsHead || isBackstab, killLabel, 'player');
+
+      this.hitmarker = wouldKill ? 'kill' : hitIsHead || isBackstab ? 'head' : 'body';
+      window.clearTimeout(this.hitmarkerTimer);
+      this.hitmarkerTimer = window.setTimeout(() => {
+        this.hitmarker = 'none';
+        this.emitHud(true);
+      }, wouldKill ? 210 : 160);
+    } else {
+      const perTargetShotId = `${shotId}:${entId}`;
+      this.pendingShots.set(perTargetShotId, {
+        targetId: entId,
+        hitPos: chosenHit.point.clone(),
+        isHead: hitIsHead || isBackstab,
+        sentAt: performance.now(),
+      });
+      if (this.pendingShots.size > 48) {
+        const oldestKey = this.pendingShots.keys().next().value;
+        if (oldestKey) this.pendingShots.delete(oldestKey);
+      }
+      this.sendWs({
+        type: 'hit',
+        shotId: perTargetShotId,
+        targetId: entId,
+        targetLifeId: ent.lifeId,
+        bodyDmg: hitIsHead ? 0 : dmg,
+        headDmg: hitIsHead ? dmg : 0,
+        dmg,
+        isHead: hitIsHead || isBackstab,
+        weaponKey: 'knife',
+      });
+    }
+  }
+
+  private executeKnifeLightSlash(logicTimeMs: number) {
+    const now = performance.now();
+    if (now < this.knifeNextAttackAt) return;
+    this.knifeNextAttackAt = now + WEAPONS.knife.fireRateMs;
+    this.loadout.lastShotAt = logicTimeMs;
+    this.loadout.inspectTimer = 0;
+
+    const mode = this.knifeComboIndex % 2 === 0 ? 'light-left' : 'light-right';
+    this.knifeComboIndex += 1;
+    this.weaponRig?.triggerKnifeSwing(mode);
+    audioEngine.playKnifeSwing(false);
+    this.resolveKnifeStrike(false);
+    this.emitHud(true);
+  }
+
+  private executeKnifeHeavyStab() {
+    if (
+      !this.player.alive ||
+      !this.isControlActive() ||
+      this.loadout.activeSlot !== 3 ||
+      this.buyMenuOpen
+    ) {
+      return;
+    }
+    const now = performance.now();
+    if (now < this.knifeNextAttackAt) return;
+    this.knifeNextAttackAt = now + KNIFE_HEAVY.cooldownMs;
+    this.loadout.inspectTimer = 0;
+    this.fovImpulse = Math.max(this.fovImpulse, 4.4);
+
+    this.weaponRig?.triggerKnifeSwing('heavy');
+    audioEngine.playKnifeSwing(true);
+    this.resolveKnifeStrike(true);
+    this.emitHud(true);
+  }
+
   public startReload() {
     const weaponKey = this.getActiveWeaponKey();
     if (!weaponKey) return;
@@ -3488,6 +3882,11 @@ export class CSGameEngine {
           this.incrementLocalTeamScore(this.player.team);
         }
         this.handleKillStreakBonus(isHead);
+        this.spawnKillBurst(
+          new THREE.Vector3(bot.pos.x, bot.pos.y + 1.25, bot.pos.z),
+          isHead
+        );
+        audioEngine.playKillConfirm(isHead);
 
         // Drop a lootable supply bag in Extraction ("搜/打/撤") mode!
         if (this.gameMode === 'extraction') {
@@ -3965,9 +4364,197 @@ export class CSGameEngine {
     }
   }
 
+  private spawnShellCasing(
+    eyeOrigin: THREE.Vector3,
+    forward: THREE.Vector3,
+    right: THREE.Vector3
+  ) {
+    if (!this.scene) return;
+    if (this.shellCasings.length >= 14) {
+      const old = this.shellCasings.shift();
+      if (old) this.scene.remove(old.mesh);
+    }
+    const mesh = new THREE.Mesh(this.shellGeo, this.shellMat);
+    mesh.position
+      .copy(eyeOrigin)
+      .addScaledVector(right, 0.19)
+      .addScaledVector(_upAxis, -0.11)
+      .addScaledVector(forward, 0.36);
+    mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+    this.scene.add(mesh);
+
+    const vel = new THREE.Vector3()
+      .copy(right)
+      .multiplyScalar(1.9 + Math.random() * 1.1)
+      .addScaledVector(_upAxis, 1.35 + Math.random() * 0.75)
+      .addScaledVector(forward, -0.35 + (Math.random() - 0.5) * 0.4);
+    const rotVel = new THREE.Vector3(
+      (Math.random() - 0.5) * 24,
+      (Math.random() - 0.5) * 24,
+      (Math.random() - 0.5) * 24
+    );
+    this.shellCasings.push({ mesh, vel, rotVel, life: 0.75 });
+  }
+
+  private spawnRadialBurst(
+    origin: THREE.Vector3,
+    colorHex: number,
+    ringCount = 1,
+    sparkCount = 8,
+    scale = 1.6,
+    upBoost = 4.2
+  ) {
+    if (!this.scene) return;
+    while (this.countImpacts(false) >= MAX_TRANSIENT_IMPACTS - (ringCount + sparkCount + 2)) {
+      this.evictOldestImpact(false);
+    }
+
+    for (let r = 0; r < ringCount; r++) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: r === 0 ? colorHex : 0xfff8dc,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const ring = new THREE.Mesh(this.impactRingGeo, ringMat);
+      ring.position.copy(origin).add(new THREE.Vector3(0, r * 0.16, 0));
+      ring.rotation.x = -Math.PI / 2;
+      ring.scale.setScalar(scale * (0.7 + r * 0.45));
+      this.scene.add(ring);
+      const life = 0.28 + r * 0.1;
+      this.impacts.push({
+        mesh: ring,
+        life,
+        maxLife: life,
+        expandRate: (8.5 + r * 4.5) * scale,
+        fadeMat: ringMat,
+        disposeMat: true,
+      });
+    }
+
+    for (let i = 0; i < sparkCount; i++) {
+      const sm = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? colorHex : 0xfffbe6,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sp = new THREE.Mesh(this.sparkGeo, sm);
+      sp.position.copy(origin);
+      const ang = (i / Math.max(1, sparkCount)) * Math.PI * 2 + Math.random() * 0.35;
+      const horiz = (2.4 + Math.random() * 3.4) * Math.min(1.6, scale * 0.75);
+      const vel = new THREE.Vector3(
+        Math.cos(ang) * horiz,
+        upBoost * (0.55 + Math.random() * 0.65),
+        Math.sin(ang) * horiz
+      );
+      sp.quaternion.setFromUnitVectors(_upAxis, vel.clone().normalize());
+      sp.scale.setScalar(1.0 + Math.random() * 0.55);
+      this.scene.add(sp);
+      const life = 0.28 + Math.random() * 0.18;
+      this.impacts.push({
+        mesh: sp,
+        life,
+        maxLife: life,
+        vel,
+        gravity: 11.5,
+        fadeMat: sm,
+        disposeMat: true,
+      });
+    }
+  }
+
+  private spawnKnifeImpact(
+    point: THREE.Vector3,
+    normal: THREE.Vector3 | undefined,
+    heavy: boolean,
+    isCrit: boolean
+  ) {
+    const nrm = normal ? normal.clone().normalize() : new THREE.Vector3(0, 0.3, 1);
+    while (this.countImpacts(false) >= MAX_TRANSIENT_IMPACTS - 14) {
+      this.evictOldestImpact(false);
+    }
+
+    // Crisp anime slash flash ring facing camera
+    const ringCol = isCrit ? 0xff4632 : heavy ? 0xff9e3d : 0x9cf0ff;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: ringCol,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(this.impactRingGeo, ringMat);
+    ring.position.copy(point);
+    ring.lookAt(this.camera.position);
+    ring.scale.setScalar(heavy ? 1.55 : 0.95);
+    this.scene.add(ring);
+    this.impacts.push({
+      mesh: ring,
+      life: heavy ? 0.28 : 0.2,
+      maxLife: heavy ? 0.28 : 0.2,
+      expandRate: heavy ? 14.5 : 9.5,
+      fadeMat: ringMat,
+      disposeMat: true,
+      faceCamera: true,
+    });
+
+    const count = heavy ? 12 : 7;
+    for (let i = 0; i < count; i++) {
+      const sm = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xfff8dc : ringCol,
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sp = new THREE.Mesh(this.sparkGeo, sm);
+      sp.position.copy(point);
+      const speed = (heavy ? 7.5 : 5.2) + Math.random() * 4.2;
+      const vel = new THREE.Vector3(
+        nrm.x + (Math.random() - 0.5) * 2.1,
+        nrm.y + (Math.random() - 0.2) * 1.8,
+        nrm.z + (Math.random() - 0.5) * 2.1
+      )
+        .normalize()
+        .multiplyScalar(speed);
+      sp.quaternion.setFromUnitVectors(_upAxis, vel.clone().normalize());
+      sp.scale.setScalar(heavy ? 1.45 : 1.05);
+      this.scene.add(sp);
+      const life = heavy ? 0.3 : 0.22;
+      this.impacts.push({
+        mesh: sp,
+        life,
+        maxLife: life,
+        vel,
+        gravity: 12.5,
+        fadeMat: sm,
+        disposeMat: true,
+      });
+    }
+  }
+
+  private spawnKillBurst(pos: THREE.Vector3, isHead: boolean) {
+    // Radiant anime elimination starburst + rising wind petals/sparks
+    this.spawnRadialBurst(
+      pos,
+      isHead ? 0xff5a36 : 0xffcf56,
+      2,
+      isHead ? 14 : 10,
+      isHead ? 2.1 : 1.65,
+      6.4
+    );
+  }
+
   private clearTacticalEffects() {
     this.activeGrenades.forEach((g) => this.scene?.remove(g.mesh));
     this.activeGrenades = [];
+    this.shellCasings.forEach((s) => this.scene?.remove(s.mesh));
+    this.shellCasings = [];
     this.smokeClouds.forEach((s) => {
       this.scene?.remove(s.group);
       s.mat.dispose();
@@ -3980,6 +4567,27 @@ export class CSGameEngine {
   }
 
   private updateEffects(dt: number) {
+    for (let i = this.shellCasings.length - 1; i >= 0; i--) {
+      const sh = this.shellCasings[i];
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        this.scene.remove(sh.mesh);
+        this.shellCasings.splice(i, 1);
+        continue;
+      }
+      sh.vel.y -= 14.5 * dt;
+      sh.mesh.position.addScaledVector(sh.vel, dt);
+      if (sh.mesh.position.y < 0.03) {
+        sh.mesh.position.y = 0.03;
+        sh.vel.y = Math.abs(sh.vel.y) * 0.35;
+        sh.vel.x *= 0.72;
+        sh.vel.z *= 0.72;
+      }
+      sh.mesh.rotation.x += sh.rotVel.x * dt;
+      sh.mesh.rotation.y += sh.rotVel.y * dt;
+      sh.mesh.rotation.z += sh.rotVel.z * dt;
+    }
+
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.life -= dt;
@@ -4522,6 +5130,13 @@ export class CSGameEngine {
       }
     }
 
+    if (this.loadout.activeSlot === 3 && this.player.alive && this.isControlActive()) {
+      if (e.button === 2) {
+        this.executeKnifeHeavyStab();
+        return;
+      }
+    }
+
     if (this.pointerLocked) {
       if (e.button === 0) {
         this.mouseDown = true;
@@ -4811,6 +5426,8 @@ export class CSGameEngine {
     this.bounceRingGeo.dispose();
     this.bounceRingMat.dispose();
     this.tracerGeo.dispose();
+    this.shellGeo.dispose();
+    this.shellMat.dispose();
     this.sparkGeo.dispose();
     this.impactRingGeo.dispose();
     this.dustPuffGeo.dispose();

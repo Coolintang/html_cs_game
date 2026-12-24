@@ -1123,7 +1123,11 @@ export function GameHud({
                     {hud.reloading ? '换弹装填中...' : activeWeapon.name}
                   </div>
                   <div className="text-[11px] text-[#b9d4cb]">
-                    {activeWeapon.canScope ? '右键双倍开镜 · F 检视' : activeWeapon.subtitle}
+                    {activeWeapon.kind === 'knife'
+                      ? '左键轻斩 · 右键重刺(背刺秒杀) · F 旋刀'
+                      : activeWeapon.canScope
+                        ? '右键双倍开镜 · F 检视'
+                        : activeWeapon.subtitle}
                   </div>
                 </div>
                 <div className="flex items-baseline gap-1.5">
