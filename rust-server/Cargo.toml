@@ -1,0 +1,19 @@
+[package]
+name = "cs4k-server"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio", "ws", "json"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "signal", "fs"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 2
+strip = true
+panic = "abort"
