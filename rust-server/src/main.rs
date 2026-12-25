@@ -1255,7 +1255,7 @@ impl GameServer {
                 let Some(room_id) = cur_room_id else {
                     return;
                 };
-                self.handle_room_message(player_id, &room_id, tx, msg_type, msg, now);
+                self.handle_room_message(player_id, &room_id, tx, msg_type, &msg, now);
             }
         }
     }
@@ -1266,7 +1266,7 @@ impl GameServer {
         room_id: &str,
         tx: mpsc::Sender<WsOut>,
         msg_type: &str,
-        msg: Value,
+        msg: &Value,
         now: u64,
     ) {
         let map_id = self
@@ -1795,7 +1795,7 @@ impl GameServer {
         player_id: &str,
         room_id: &str,
         tx: mpsc::Sender<WsOut>,
-        msg: Value,
+        msg: &Value,
         now: u64,
     ) {
         let (shooter_alive, shooter_team, shooter_squad, shooter_name) =
