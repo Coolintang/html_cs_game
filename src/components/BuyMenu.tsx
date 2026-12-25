@@ -27,6 +27,7 @@ export function BuyMenu({ hud, onBuy, onClose }: BuyMenuProps) {
   const pistols = BUY_CATALOG.filter((i) => i.category === 'pistols');
   const smgShotgun = BUY_CATALOG.filter((i) => i.category === 'smg_shotgun');
   const rifles = BUY_CATALOG.filter((i) => i.category === 'rifles');
+  const heavySniper = BUY_CATALOG.filter((i) => i.category === 'heavy_sniper');
   const gear = BUY_CATALOG.filter((i) => i.category === 'gear');
   const grenades = BUY_CATALOG.filter((i) => i.category === 'grenades');
 
@@ -110,8 +111,14 @@ export function BuyMenu({ hud, onBuy, onClose }: BuyMenuProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#061822]/76 p-2.5 sm:p-4 safe-top safe-bottom">
-      <div className="w-full max-w-[940px] max-h-[92dvh] overflow-y-auto overscroll-contain rounded-[14px] border border-[#ffdfa9]/50 bg-gradient-to-b from-[#163844] to-[#0d2430] p-3.5 sm:p-5 shadow-2xl">
+    <div
+      className="fixed top-0 left-0 right-0 z-40 flex items-center justify-center bg-[#061822]/76 p-2.5 sm:p-4 safe-top safe-bottom"
+      style={{ height: 'var(--app-h, 100dvh)' }}
+    >
+      <div
+        className="ios-scroll w-full max-w-[940px] overflow-y-auto overscroll-contain rounded-[14px] border border-[#ffdfa9]/50 bg-gradient-to-b from-[#163844] to-[#0d2430] p-3.5 sm:p-5 shadow-2xl"
+        style={{ maxHeight: 'calc(var(--app-h, 100dvh) - 1.5rem)' }}
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-[#fff6d7]/18 pb-3.5">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -168,37 +175,47 @@ export function BuyMenu({ hud, onBuy, onClose }: BuyMenuProps) {
         )}
 
         {/* Row 1: Pistols + SMG / Shotgun */}
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-5">
-          <div className="lg:col-span-2">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-9">
+          <div className="lg:col-span-4">
             <div className="mb-2 text-xs font-semibold tracking-wide text-[#ffdfa9]">
-              副武器手枪（初始标配：USP-S）
+              副武器手枪（初始标配：USP-S · 共 4 款可购）
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {pistols.map(renderCard)}
             </div>
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-5">
             <div className="mb-2 text-xs font-semibold tracking-wide text-[#ffdfa9]">
-              冲锋枪与霰弹枪（近中距跑打压制）
+              冲锋枪与霰弹枪（近中距跑打与连喷 · 共 5 款）
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {smgShotgun.map(renderCard)}
             </div>
           </div>
         </div>
 
-        {/* Row 2: Rifles, LMG & Sniper */}
+        {/* Row 2: Assault Rifles */}
         <div className="mt-4">
           <div className="mb-2 text-xs font-semibold tracking-wide text-[#ffdfa9]">
-            步枪 / 轻机枪 / 狙击步枪（独立弹道与后坐力模型）
+            突击步枪（独立弹道与光学倍镜 · 共 4 款）
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {rifles.map(renderCard)}
           </div>
         </div>
 
-        {/* Row 3: Gear & Grenades */}
+        {/* Row 3: Snipers & LMG */}
+        <div className="mt-4">
+          <div className="mb-2 text-xs font-semibold tracking-wide text-[#ffdfa9]">
+            狙击步枪与重机枪（轻狙 · 重狙 · 连狙 · 压制机枪 · 共 4 款）
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {heavySniper.map(renderCard)}
+          </div>
+        </div>
+
+        {/* Row 4: Gear & Grenades */}
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-5">
           <div>
             <div className="mb-2 text-xs font-semibold tracking-wide text-[#ffdfa9]">
@@ -220,7 +237,7 @@ export function BuyMenu({ hud, onBuy, onClose }: BuyMenuProps) {
         {/* Footer */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#fff6d7]/18 pt-3.5">
           <span className="text-xs text-[#b9d4cb]">
-            弹道特性：AK-47 经典 7 字压枪 · Negev 连射激光 · AWP 无盲射准星且需急停稳镜 · 破片手雷高爆范围杀伤
+            弹道特性：AUG/SSG08/AWP/SCAR-20 均可右键开镜 · XM1014 全自动连喷 · R8 左轮超高破甲 · AK-47 经典 7 字压枪
           </span>
           <button
             type="button"

@@ -330,20 +330,71 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
   const models: Record<HeldViewItem, THREE.Group> = {
     usps: new THREE.Group(),
     glock: new THREE.Group(),
+    fiveseven: new THREE.Group(),
     deagle: new THREE.Group(),
+    revolver: new THREE.Group(),
+    mac10: new THREE.Group(),
     mp9: new THREE.Group(),
     nova: new THREE.Group(),
+    xm1014: new THREE.Group(),
     p90: new THREE.Group(),
+    famas: new THREE.Group(),
     m4a1s: new THREE.Group(),
     ak47: new THREE.Group(),
+    aug: new THREE.Group(),
     negev: new THREE.Group(),
+    ssg08: new THREE.Group(),
     awp: new THREE.Group(),
+    scar20: new THREE.Group(),
     laser_cannon: new THREE.Group(),
     knife: new THREE.Group(),
     grenade_smoke: new THREE.Group(),
     grenade_flash: new THREE.Group(),
     grenade_molotov: new THREE.Group(),
     grenade_frag: new THREE.Group(),
+  };
+
+  // Shared unit primitives to avoid duplicating BufferGeometries across new viewmodels
+  const unitBox = track(new THREE.BoxGeometry(1, 1, 1));
+  const unitCyl = track(new THREE.CylinderGeometry(1, 1, 1, 10));
+  const addUBox = (
+    target: THREE.Group,
+    sx: number,
+    sy: number,
+    sz: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ) => {
+    const m = new THREE.Mesh(unitBox, mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(px, py, pz);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    target.add(m);
+    return m;
+  };
+  const addUCyl = (
+    target: THREE.Group,
+    r: number,
+    len: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+    rx = Math.PI / 2,
+    ry = 0,
+    rz = 0
+  ) => {
+    const m = new THREE.Mesh(unitCyl, mat);
+    m.scale.set(r, len, r);
+    m.position.set(px, py, pz);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    target.add(m);
+    return m;
   };
 
   // Exact muzzle positions inside each weapon's local coordinates (transformed to pivot space later!)
@@ -1066,6 +1117,202 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     g.position.set(0.245, -0.235, -0.43);
     g.rotation.set(0.02, 0.04, 0);
     muzzleLocalPos.laser_cannon = new THREE.Vector3(0, 0.024, -0.82);
+  }
+
+  // ==================== 13. Five-SeveN (Armor-Piercing Tactical Pistol) ====================
+  {
+    const g = models.fiveseven;
+    addUBox(g, 0.036, 0.04, 0.255, 0, 0.026, -0.055, mats.gunDarkSteel);
+    addUBox(g, 0.038, 0.012, 0.22, 0, 0.045, -0.055, mats.gunChrome);
+    addUBox(g, 0.034, 0.028, 0.23, 0, -0.002, -0.048, mats.gunMetal);
+    addUBox(g, 0.032, 0.118, 0.054, 0, -0.068, 0.036, mats.gunGrip, 0.23);
+    addUBox(g, 0.028, 0.016, 0.052, 0, -0.128, 0.05, mats.gunGold, 0.23);
+    addUCyl(g, 0.009, 0.06, 0, 0.026, -0.195, mats.gunChrome);
+    addIronSights(g, 0.052, 0.055, -0.168, 0.01);
+    addTriggerAssembly(g, -0.028, -0.018);
+    addAviatorHands(g, [0.004, -0.068, 0.04], undefined, 'pistol');
+    g.position.set(0.22, -0.225, -0.42);
+    g.rotation.set(0.02, 0.05, 0);
+    muzzleLocalPos.fiveseven = new THREE.Vector3(0, 0.026, -0.23);
+  }
+
+  // ==================== 14. R8 Revolver (Heavy Hand Cannon) ====================
+  {
+    const g = models.revolver;
+    // Frame + ventilated heavy top rib barrel
+    addUBox(g, 0.034, 0.044, 0.15, 0, 0.012, -0.01, mats.gunDarkSteel);
+    addUBox(g, 0.028, 0.044, 0.21, 0, 0.026, -0.185, mats.gunChrome);
+    addUBox(g, 0.032, 0.014, 0.19, 0, 0.05, -0.178, mats.gunDarkSteel);
+    addUCyl(g, 0.011, 0.22, 0, 0.03, -0.195, mats.gunMetal);
+    // Iconic 6-chamber revolving cylinder drum + brass flutes
+    addUCyl(g, 0.027, 0.068, 0, 0.018, -0.042, mats.gunChrome);
+    addUCyl(g, 0.0285, 0.012, 0, 0.018, -0.042, mats.gunGold);
+    // Sculpted wooden revolver grip
+    addUBox(g, 0.032, 0.125, 0.052, 0, -0.062, 0.062, mats.gunWood, 0.34);
+    addUBox(g, 0.036, 0.018, 0.056, 0, -0.12, 0.084, mats.gunGold, 0.34);
+    // Exposed hammer spur
+    addUBox(g, 0.012, 0.022, 0.024, 0, 0.042, 0.058, mats.gunChrome, -0.45);
+    addIronSights(g, 0.057, 0.035, -0.275, 0.009);
+    addTriggerAssembly(g, -0.026, -0.01);
+    addAviatorHands(g, [0.004, -0.066, 0.064], undefined, 'pistol');
+    g.position.set(0.225, -0.22, -0.43);
+    g.rotation.set(0.02, 0.048, 0);
+    muzzleLocalPos.revolver = new THREE.Vector3(0, 0.03, -0.31);
+  }
+
+  // ==================== 15. MAC-10 (Ultra-Compact High-RPM SMG) ====================
+  {
+    const g = models.mac10;
+    addUBox(g, 0.056, 0.072, 0.27, 0, 0.02, -0.06, mats.gunDarkSteel);
+    addUBox(g, 0.046, 0.016, 0.24, 0, 0.06, -0.06, mats.gunMetal);
+    // Retractable wire stock struts
+    addUCyl(g, 0.005, 0.16, -0.022, 0.018, 0.135, mats.gunChrome);
+    addUCyl(g, 0.005, 0.16, 0.022, 0.018, 0.135, mats.gunChrome);
+    addUBox(g, 0.052, 0.058, 0.016, 0, 0.012, 0.215, mats.gunDarkSteel);
+    // Stubby threaded barrel + front strap loop
+    addUCyl(g, 0.014, 0.095, 0, 0.022, -0.23, mats.gunMetal);
+    addUCyl(g, 0.017, 0.022, 0, 0.022, -0.272, mats.gunGold);
+    // Integrated grip + long 30-round vertical stick mag
+    addUBox(g, 0.034, 0.115, 0.046, 0, -0.064, 0.01, mats.gunGrip, 0.08);
+    addUBox(g, 0.026, 0.175, 0.036, 0, -0.145, 0.018, mats.gunDarkSteel, 0.08);
+    addIronSights(g, 0.068, 0.055, -0.17, 0.012);
+    addTriggerAssembly(g, -0.028, -0.042);
+    addAviatorHands(g, [0.004, -0.064, 0.012], [-0.012, -0.024, -0.17], 'rifle');
+    g.position.set(0.21, -0.215, -0.4);
+    g.rotation.set(0.02, 0.05, 0);
+    muzzleLocalPos.mac10 = new THREE.Vector3(0, 0.022, -0.29);
+  }
+
+  // ==================== 16. XM1014 (Auto Tactical Shotgun) ====================
+  {
+    const g = models.xm1014;
+    addUBox(g, 0.058, 0.072, 0.34, 0, 0.018, -0.04, mats.gunDarkSteel);
+    addUBox(g, 0.046, 0.016, 0.3, 0, 0.058, -0.05, mats.gunMetal);
+    // Collapsible tactical stock
+    addUBox(g, 0.044, 0.086, 0.24, 0, -0.008, 0.24, mats.gunGrip);
+    addUBox(g, 0.048, 0.095, 0.022, 0, -0.008, 0.36, mats.gunDarkSteel);
+    // Heavy barrel + underbarrel tubular magazine + ribbed forend
+    addUCyl(g, 0.017, 0.56, 0, 0.032, -0.46, mats.gunDarkSteel);
+    addUCyl(g, 0.015, 0.5, 0, 0.0, -0.43, mats.gunMetal);
+    addUBox(g, 0.056, 0.048, 0.23, 0, -0.004, -0.34, mats.gunOlive);
+    // Side saddle red shotgun shells
+    for (let s = 0; s < 4; s++) {
+      addUCyl(g, 0.007, 0.042, -0.033, 0.018, -0.02 - s * 0.022, mats.fragCanMat, 0);
+      addUCyl(g, 0.0075, 0.01, -0.033, 0.002, -0.02 - s * 0.022, mats.gunGold, 0);
+    }
+    addUBox(g, 0.034, 0.11, 0.048, 0, -0.068, 0.085, mats.gunGrip, 0.26);
+    addIronSights(g, 0.066, 0.08, -0.68, 0.012);
+    addTriggerAssembly(g, -0.03, 0.025);
+    addAviatorHands(g, [0.004, -0.068, 0.085], [-0.012, -0.034, -0.34], 'rifle');
+    g.position.set(0.225, -0.215, -0.42);
+    g.rotation.set(0.015, 0.048, 0);
+    muzzleLocalPos.xm1014 = new THREE.Vector3(0, 0.032, -0.75);
+  }
+
+  // ==================== 17. FAMAS F1 (Iconic Bullpup Carry-Handle Rifle) ====================
+  {
+    const g = models.famas;
+    // Compact bullpup receiver & rear stock/mag
+    addUBox(g, 0.056, 0.082, 0.52, 0, 0.01, 0.02, mats.gunDarkSteel);
+    addUBox(g, 0.058, 0.068, 0.18, 0, 0.005, 0.24, mats.gunGrip);
+    // Iconic elevated FAMAS carry handle bridge
+    addUBox(g, 0.036, 0.024, 0.36, 0, 0.092, -0.04, mats.gunDarkSteel);
+    addUBox(g, 0.034, 0.052, 0.036, 0, 0.065, -0.2, mats.gunMetal);
+    addUBox(g, 0.034, 0.052, 0.036, 0, 0.065, 0.12, mats.gunMetal);
+    // Rear bullpup magazine behind pistol grip
+    addUBox(g, 0.028, 0.145, 0.062, 0, -0.075, 0.155, mats.gunMetal, 0.06);
+    // Forward grip + trigger guard
+    addUBox(g, 0.034, 0.105, 0.046, 0, -0.066, -0.055, mats.gunGrip, 0.2);
+    addUCyl(g, 0.012, 0.28, 0, 0.022, -0.36, mats.gunMetal);
+    addUCyl(g, 0.015, 0.045, 0, 0.022, -0.5, mats.gunDarkSteel);
+    addIronSights(g, 0.105, 0.1, -0.19, 0.011);
+    addTriggerAssembly(g, -0.032, -0.105);
+    addAviatorHands(g, [0.004, -0.066, -0.055], [-0.014, -0.03, -0.23], 'rifle');
+    g.position.set(0.22, -0.22, -0.41);
+    g.rotation.set(0.015, 0.048, 0);
+    muzzleLocalPos.famas = new THREE.Vector3(0, 0.022, -0.53);
+  }
+
+  // ==================== 18. AUG A3 (Bullpup Tactical Scoped Rifle) ====================
+  {
+    const g = models.aug;
+    // Signature olive-green bullpup polymer chassis
+    addUBox(g, 0.058, 0.088, 0.56, 0, 0.005, 0.04, mats.gunOlive);
+    addUBox(g, 0.048, 0.048, 0.34, 0, 0.048, -0.06, mats.gunDarkSteel);
+    // Rear translucent-amber bullpup magazine
+    addUBox(g, 0.028, 0.148, 0.066, 0, -0.078, 0.18, mats.gunWood, 0.12);
+    // Signature folding vertical foregrip
+    addUBox(g, 0.034, 0.105, 0.046, 0, -0.068, -0.045, mats.gunOlive, 0.18);
+    addUCyl(g, 0.014, 0.108, 0, -0.072, -0.275, mats.gunDarkSteel, 0.14);
+    // Barrel + flash hider
+    addUCyl(g, 0.012, 0.34, 0, 0.032, -0.38, mats.gunDarkSteel);
+    addUCyl(g, 0.016, 0.05, 0, 0.032, -0.56, mats.gunChrome);
+    // Integrated ACOG tactical optic scope
+    addUBox(g, 0.024, 0.028, 0.16, 0, 0.078, -0.07, mats.gunDarkSteel);
+    addUCyl(g, 0.022, 0.19, 0, 0.104, -0.07, mats.gunDarkSteel);
+    addUCyl(g, 0.026, 0.034, 0, 0.104, -0.16, mats.gunGold);
+    addUCyl(g, 0.021, 0.008, 0, 0.104, 0.026, mats.scopeLens);
+    addTriggerAssembly(g, -0.034, -0.095);
+    addAviatorHands(g, [0.004, -0.068, -0.045], [-0.01, -0.068, -0.275], 'rifle');
+    g.position.set(0.22, -0.22, -0.41);
+    g.rotation.set(0.015, 0.048, 0);
+    muzzleLocalPos.aug = new THREE.Vector3(0, 0.032, -0.59);
+  }
+
+  // ==================== 19. SSG 08 (Lightweight Scout Bolt-Action Sniper) ====================
+  {
+    const g = models.ssg08;
+    // Sleek steel-grey scout chassis
+    addUBox(g, 0.048, 0.064, 0.44, 0, 0.004, -0.1, mats.gunMetal);
+    addUBox(g, 0.042, 0.088, 0.28, 0, -0.01, 0.24, mats.gunMetal);
+    addUBox(g, 0.046, 0.028, 0.16, 0, 0.04, 0.22, mats.gunGrip);
+    // Thin free-floating long precision barrel + bolt handle
+    addUCyl(g, 0.012, 0.62, 0, 0.03, -0.56, mats.gunDarkSteel);
+    addUCyl(g, 0.016, 0.04, 0, 0.03, -0.87, mats.gunChrome);
+    addUCyl(g, 0.012, 0.018, 0.042, 0.034, 0.025, mats.gunChrome, 0, 0, Math.PI / 2);
+    // High-clarity sniper scope
+    addUBox(g, 0.02, 0.032, 0.022, 0, 0.062, -0.04, mats.gunDarkSteel);
+    addUBox(g, 0.02, 0.032, 0.022, 0, 0.062, -0.18, mats.gunDarkSteel);
+    addUCyl(g, 0.02, 0.34, 0, 0.092, -0.11, mats.gunDarkSteel);
+    addUCyl(g, 0.028, 0.065, 0, 0.092, -0.28, mats.gunDarkSteel);
+    addUCyl(g, 0.029, 0.012, 0, 0.092, -0.31, mats.gunGold);
+    addUCyl(g, 0.02, 0.008, 0, 0.092, 0.062, mats.scopeLens);
+    addUBox(g, 0.028, 0.062, 0.066, 0, -0.046, -0.1, mats.gunDarkSteel);
+    addUBox(g, 0.032, 0.105, 0.046, 0, -0.068, 0.06, mats.gunGrip, 0.24);
+    addTriggerAssembly(g, -0.028, 0.005);
+    addAviatorHands(g, [0, -0.066, 0.06], [0, -0.026, -0.28], 'rifle');
+    g.position.set(0.215, -0.21, -0.42);
+    g.rotation.set(0.015, 0.052, -0.01);
+    muzzleLocalPos.ssg08 = new THREE.Vector3(0, 0.03, -0.9);
+  }
+
+  // ==================== 20. SCAR-20 (Precision Semi-Auto DMR Sniper) ====================
+  {
+    const g = models.scar20;
+    // Iconic tan/sand SCAR upper + monolithic rail + heavy cheek stock
+    addUBox(g, 0.062, 0.08, 0.52, 0, 0.018, -0.14, mats.gunWood);
+    addUBox(g, 0.048, 0.016, 0.48, 0, 0.062, -0.14, mats.gunDarkSteel);
+    addUBox(g, 0.052, 0.096, 0.25, 0, -0.004, 0.23, mats.gunWood);
+    addUBox(g, 0.056, 0.032, 0.16, 0, 0.048, 0.21, mats.gunGrip);
+    // Heavy precision barrel + twin muzzle brake
+    addUCyl(g, 0.014, 0.46, 0, 0.026, -0.6, mats.gunDarkSteel);
+    addUBox(g, 0.028, 0.028, 0.065, 0, 0.026, -0.84, mats.gunChrome);
+    // Large 20-round 7.62 box magazine
+    addUBox(g, 0.034, 0.138, 0.078, 0, -0.075, -0.12, mats.gunDarkSteel);
+    addUBox(g, 0.036, 0.016, 0.08, 0, -0.145, -0.12, mats.gunGold);
+    // Long-range optic scope
+    addUBox(g, 0.022, 0.03, 0.024, 0, 0.078, -0.04, mats.gunDarkSteel);
+    addUBox(g, 0.022, 0.03, 0.024, 0, 0.078, -0.2, mats.gunDarkSteel);
+    addUCyl(g, 0.022, 0.34, 0, 0.106, -0.12, mats.gunDarkSteel);
+    addUCyl(g, 0.028, 0.068, 0, 0.106, -0.29, mats.gunDarkSteel);
+    addUCyl(g, 0.029, 0.012, 0, 0.106, -0.32, mats.gunGold);
+    addUCyl(g, 0.021, 0.008, 0, 0.106, 0.052, mats.scopeLens);
+    addUBox(g, 0.034, 0.108, 0.048, 0, -0.07, 0.045, mats.gunGrip, 0.25);
+    addTriggerAssembly(g, -0.032, -0.012);
+    addAviatorHands(g, [0, -0.068, 0.045], [-0.01, -0.03, -0.31], 'rifle');
+    g.position.set(0.225, -0.215, -0.43);
+    g.rotation.set(0.015, 0.05, -0.01);
+    muzzleLocalPos.scar20 = new THREE.Vector3(0, 0.026, -0.88);
   }
 
   Object.values(models).forEach((m, idx) => {

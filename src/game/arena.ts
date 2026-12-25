@@ -251,6 +251,19 @@ export function buildArenaMap(
   const fLeafGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.2, 0.2));
   const fFlowerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.22));
 
+  const districtWallMats = new Map<number, THREE.MeshStandardMaterial>();
+  const getWallMat = (colorHex?: number) => {
+    if (colorHex === undefined) return wallMat;
+    let m = districtWallMats.get(colorHex);
+    if (!m) {
+      m = wallMat.clone();
+      m.color = new THREE.Color(colorHex);
+      districtWallMats.set(colorHex, m);
+      extraMaterials.push(m);
+    }
+    return m;
+  };
+
   const addWall = (
     x: number,
     y: number,
@@ -259,13 +272,14 @@ export function buildArenaMap(
     h: number,
     d: number,
     withCap = true,
-    onRadar = true
+    onRadar = true,
+    wallColorHex?: number
   ) => {
     // Only interior walls (onRadar === true) are destructible; perimeter walls stay indestructible
     const destId = onRadar ? `obs-${destructibleSeq++}` : undefined;
     const ownedObjects: THREE.Object3D[] = [];
 
-    const main = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), wallMat);
+    const main = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), getWallMat(wallColorHex));
     main.position.set(x, y + h / 2, z);
     main.castShadow = true;
     main.receiveShadow = true;
@@ -500,6 +514,24 @@ export function buildArenaMap(
       arenaRoot.add(rail);
     }
 
+    // Grounded stepped stone abutment strictly beneath the unwalkable low toe (y <= 1.25m)
+    const riseAbs = Math.abs(rise);
+    if (riseAbs > 1.5 && Math.min(yStart, yEnd) <= 0.1) {
+      const lowFrac = Math.min(0.32, 1.15 / riseAbs);
+      const lowLen = run * lowFrac;
+      const lowH = 0.72;
+      const lowAtStart = yStart < yEnd;
+      const abutW = axis === 'x' ? lowLen : Math.max(0.4, w - 0.16);
+      const abutD = axis === 'z' ? lowLen : Math.max(0.4, d - 0.16);
+      const abutX = axis === 'x' ? (lowAtStart ? minX + lowLen * 0.52 : maxX - lowLen * 0.52) : cx;
+      const abutZ = axis === 'z' ? (lowAtStart ? minZ + lowLen * 0.52 : maxZ - lowLen * 0.52) : cz;
+      const abut = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(abutW, lowH, abutD)), mats.concreteBarrier);
+      abut.position.set(abutX, lowH * 0.5, abutZ);
+      abut.receiveShadow = true;
+      abut.userData.surface = 'stone';
+      arenaRoot.add(abut);
+    }
+
     ramps.push({ minX, maxX, minZ, maxZ, yStart, yEnd, axis });
   };
 
@@ -557,20 +589,20 @@ export function buildArenaMap(
     }
 
     const colH = y - deckH;
-    const colGeo = trackGeo(new THREE.BoxGeometry(0.62, colH, 0.62));
+    const colGeo = trackGeo(new THREE.BoxGeometry(0.42, colH, 0.42));
     const offsets: Array<[number, number]> =
       openEnds === 'z'
         ? [
-            [-w / 2 + 0.45, -d / 2 + 1.2],
-            [w / 2 - 0.45, -d / 2 + 1.2],
-            [-w / 2 + 0.45, d / 2 - 1.2],
-            [w / 2 - 0.45, d / 2 - 1.2],
+            [-w / 2 + 0.24, -d / 2 + 0.85],
+            [w / 2 - 0.24, -d / 2 + 0.85],
+            [-w / 2 + 0.24, d / 2 - 0.85],
+            [w / 2 - 0.24, d / 2 - 0.85],
           ]
         : [
-            [-w / 2 + 1.2, -d / 2 + 0.45],
-            [-w / 2 + 1.2, d / 2 - 0.45],
-            [w / 2 - 1.2, -d / 2 + 0.45],
-            [w / 2 - 1.2, d / 2 - 0.45],
+            [-w / 2 + 0.85, -d / 2 + 0.24],
+            [-w / 2 + 0.85, d / 2 - 0.24],
+            [w / 2 - 0.85, -d / 2 + 0.24],
+            [w / 2 - 0.85, d / 2 - 0.24],
           ];
     for (const [ox, oz] of offsets) {
       const col = new THREE.Mesh(colGeo, mats.crateTrim);
@@ -580,7 +612,7 @@ export function buildArenaMap(
       addInkEdges(col);
       arenaRoot.add(col);
       wallMeshes.push(col);
-      registerBox(x + ox, 0, z + oz, 0.68, colH, 0.68, false);
+      registerBox(x + ox, 0, z + oz, 0.44, colH, 0.44, false);
     }
   };
 

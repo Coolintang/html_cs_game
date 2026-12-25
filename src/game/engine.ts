@@ -1,5 +1,5 @@
 // SKYPORT08
-import {field,groundPlanner} from './SkyportMaps.mjs';
+import {field,callout,groundPlanner} from './SkyportMaps.mjs';
 import {Footwork} from './SkyportMotion.mjs';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -50,6 +50,8 @@ import {
   type RadarBlip,
   type RadarBox,
   type ScoreboardRow,
+  type SquadChoice,
+  type SquadId,
   type TeamChoice,
   type TeamId,
   type TouchControlMode,
@@ -198,14 +200,22 @@ function createInitialAmmo(): Record<WeaponKey, number> {
   return {
     usps: WEAPONS.usps.magSize,
     glock: WEAPONS.glock.magSize,
+    fiveseven: WEAPONS.fiveseven.magSize,
     deagle: WEAPONS.deagle.magSize,
+    revolver: WEAPONS.revolver.magSize,
+    mac10: WEAPONS.mac10.magSize,
     mp9: WEAPONS.mp9.magSize,
     nova: WEAPONS.nova.magSize,
+    xm1014: WEAPONS.xm1014.magSize,
     p90: WEAPONS.p90.magSize,
+    famas: WEAPONS.famas.magSize,
     m4a1s: WEAPONS.m4a1s.magSize,
     ak47: WEAPONS.ak47.magSize,
+    aug: WEAPONS.aug.magSize,
     negev: WEAPONS.negev.magSize,
+    ssg08: WEAPONS.ssg08.magSize,
     awp: WEAPONS.awp.magSize,
+    scar20: WEAPONS.scar20.magSize,
     laser_cannon: 0,
     knife: 0,
   };
@@ -215,14 +225,22 @@ function createInitialReserve(): Record<WeaponKey, number> {
   return {
     usps: WEAPONS.usps.maxReserve,
     glock: WEAPONS.glock.maxReserve,
+    fiveseven: WEAPONS.fiveseven.maxReserve,
     deagle: WEAPONS.deagle.maxReserve,
+    revolver: WEAPONS.revolver.maxReserve,
+    mac10: WEAPONS.mac10.maxReserve,
     mp9: WEAPONS.mp9.maxReserve,
     nova: WEAPONS.nova.maxReserve,
+    xm1014: WEAPONS.xm1014.maxReserve,
     p90: WEAPONS.p90.maxReserve,
+    famas: WEAPONS.famas.maxReserve,
     m4a1s: WEAPONS.m4a1s.maxReserve,
     ak47: WEAPONS.ak47.maxReserve,
+    aug: WEAPONS.aug.maxReserve,
     negev: WEAPONS.negev.maxReserve,
+    ssg08: WEAPONS.ssg08.maxReserve,
     awp: WEAPONS.awp.maxReserve,
+    scar20: WEAPONS.scar20.maxReserve,
     laser_cannon: 0,
     knife: 0,
   };
@@ -308,7 +326,9 @@ export class CSGameEngine {
 
   // Extraction ("搜/打/撤") state & 3D visuals
   private extractionRoot: THREE.Group | null = null;
+  private extractionZoneGroup: THREE.Group | null = null;
   private extractionGeos: THREE.BufferGeometry[] = [];
+  private extractionZoneGeos: THREE.BufferGeometry[] = [];
   private extractionMats: THREE.Material[] = [];
   private lootCrates: LootCrateVisual[] = [];
   private extractionZones: ExtractionZoneDef[] = [];
@@ -319,13 +339,21 @@ export class CSGameEngine {
   private inStorm = false;
   private backpackItems: LootItem[] = [];
   private backpackValue = 0;
+  private pendingScore = 0;
+  private raidKillScore = 0;
+  private dropBagPendingBonus = 0;
   private raidKills = 0;
   private stashTotal = 0;
   private nearbyCrate: LootCrateVisual | null = null;
   private extractProgress = 0;
   private extractZoneName: string | null = null;
+  private wasInExtractZone = false;
+  private extractCooldownUntil = 0;
   private extractTickSoundAccum = 0;
   private extractionSummary: ExtractionSummary | null = null;
+  private raidEndedUntil = 0;
+  private raidFinalBoard: ScoreboardRow[] = [];
+  private entityPendingScores = new Map<string, number>();
   private dropBagSeq = 1;
   private activeNukeDrop: NukeDropInfo | null = null;
   private nukeDropGroup: THREE.Group | null = null;
@@ -333,8 +361,10 @@ export class CSGameEngine {
   private nearbyNukeDrop = false;
   private offlineNextNukeAt = 0;
   private offlineNextCrateRespawnAt = 0;
+  private offlineNextExtractRefreshAt = 0;
   private crateRespawnSeq = 1;
-  private globalBroadcast: { text: string; tone: 'nuke' | 'claimed' } | null = null;
+  private extractZoneSeq = 1;
+  private globalBroadcast: { text: string; tone: 'nuke' | 'claimed' | 'extract' } | null = null;
   private globalBroadcastTimer = 0;
 
   // Custom keybindings & sniper skill mechanics
@@ -478,6 +508,8 @@ export class CSGameEngine {
     name: 'Operator',
     team: 'CT' as TeamId,
     preferredTeam: 'auto' as TeamChoice,
+    squadId: 1 as SquadId,
+    preferredSquad: 'auto' as SquadChoice,
     roomId: 'dust2-public',
     pos: new THREE.Vector3(0, 0, 36),
     vel: new THREE.Vector3(),
@@ -560,6 +592,7 @@ export class CSGameEngine {
   private portalFlash = 0;
   private burningTimer = 0;
   private jumpPadCooldown = 0;
+  private jumpPadAirTimer = 0;
   private portalCooldown = 0;
   private footstepAccum = 0;
   private lobbyAngle = 0.6;
@@ -662,7 +695,8 @@ export class CSGameEngine {
     this.isSoftwareGl = detectSoftwareWebGL();
     try {
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl,
+        antialias: !this.isSoftwareGl && !this.isIOS,
+        stencil: false,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -704,7 +738,9 @@ export class CSGameEngine {
     this.viewmodelScene.add(this.viewmodelCamera);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
     this.scene.environment = this.envTexture;
     this.viewmodelScene.environment = this.envTexture;
     pmrem.dispose();
@@ -738,7 +774,7 @@ export class CSGameEngine {
     this.vmSunLight.position.set(2.2, 3.8, 2.4);
     this.viewmodelScene.add(this.vmSunLight);
 
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.mats = createArenaMaterials(maxAniso);
 
     // Pre-allocate vivid 3D beaded grenade trajectory preview objects
@@ -781,7 +817,7 @@ export class CSGameEngine {
     this.weaponRig.setHeldItem('usps');
     this.weaponRig.pivot.visible = false;
 
-    this.applyQuality('4k');
+    this.applyQuality('auto');
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -850,6 +886,7 @@ export class CSGameEngine {
     this.mapId = mapId;
     this.clearTacticalEffects();
     this.arenaDispose?.();
+    this.renderer?.renderLists.dispose();
 
     const arena = buildArenaMap(this.scene, this.mats, mapId);
     this.arenaRoot = arena.arenaRoot;
@@ -899,6 +936,12 @@ export class CSGameEngine {
   }
 
   private clearExtractionObjects() {
+    if (this.extractionZoneGroup && this.extractionRoot) {
+      this.extractionRoot.remove(this.extractionZoneGroup);
+    }
+    this.extractionZoneGroup = null;
+    this.extractionZoneGeos.forEach((g) => g.dispose());
+    this.extractionZoneGeos = [];
     if (this.extractionRoot) {
       this.scene?.remove(this.extractionRoot);
       this.extractionRoot = null;
@@ -919,6 +962,7 @@ export class CSGameEngine {
     }
     this.extractProgress = 0;
     this.extractZoneName = null;
+    this.wasInExtractZone = false;
   }
 
   private buildLootCrateMesh(state: LootCrateState): LootCrateVisual {
@@ -997,9 +1041,114 @@ export class CSGameEngine {
     };
   }
 
+  private generateOfflineSafeExtractionZones(safeRadius: number): ExtractionZoneDef[] {
+    const m = field(this.mapId);
+    const maxR = Math.max(6.5, safeRadius - 4.0);
+    const candidates: Array<[number, number]> = [];
+    for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? []), ...(m.exits ?? [])]) {
+      if (Math.hypot(gx, gz) <= maxR) candidates.push([gx, gz]);
+    }
+    for (let i = 0; i < 30; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const minRad = Math.min(maxR * 0.35, 5);
+      const rad = minRad + Math.random() * Math.max(1.5, maxR - minRad);
+      candidates.push([Math.cos(ang) * rad, Math.sin(ang) * rad]);
+    }
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+
+    const targetCount = safeRadius >= 24 ? 2 : 1;
+    const minSep = maxR >= 22 ? 14 : 7.5;
+    const chosen: Array<{ x: number; y: number; z: number }> = [];
+
+    for (const [cx, cz] of candidates) {
+      if (chosen.length >= targetCount) break;
+      const safe = this.findSafePosition(cx, 0, cz, 1.4);
+      if (Math.hypot(safe.x, safe.z) > maxR + 0.6) continue;
+      if (chosen.some((p) => Math.hypot(p.x - safe.x, p.z - safe.z) < minSep)) continue;
+      chosen.push({ x: safe.x, y: safe.y, z: safe.z });
+    }
+
+    if (chosen.length === 0) {
+      const fallback = this.findSafePosition(0, 0, 0, 1.2);
+      chosen.push({ x: fallback.x, y: fallback.y, z: fallback.z });
+    }
+
+    const nameCounts = new Map<string, number>();
+    return chosen.map((pt) => {
+      const base = `${callout(this.mapId, pt.x, pt.z)}撤离点`;
+      const seen = (nameCounts.get(base) ?? 0) + 1;
+      nameCounts.set(base, seen);
+      return {
+        id: `local-ex-${this.mapId}-${Date.now()}-${this.extractZoneSeq++}`,
+        name: seen > 1 ? `${base}#${seen}` : base,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        radius: 3.4,
+      };
+    });
+  }
+
+  private updateExtractionZones(zones: ExtractionZoneDef[], announce = false) {
+    if (this.gameMode !== 'extraction' || !this.extractionRoot || !this.mats) return;
+    if (this.extractionZoneGroup) {
+      this.extractionRoot.remove(this.extractionZoneGroup);
+      this.extractionZoneGroup = null;
+    }
+    this.extractionZoneGeos.forEach((g) => g.dispose());
+    this.extractionZoneGeos = [];
+
+    const maxR = Math.max(6, this.stormRadius - 2.5);
+    const cleaned: ExtractionZoneDef[] = zones.map((ez) => {
+      const safe = this.findSafePosition(ez.x, ez.y, ez.z, 0.9);
+      let x = safe.x;
+      let z = safe.z;
+      const d = Math.hypot(x, z);
+      if (d > maxR && d > 0.01) {
+        const pulled = this.findSafePosition((x / d) * (maxR - 1), 0, (z / d) * (maxR - 1), 0.9);
+        x = pulled.x;
+        z = pulled.z;
+      }
+      return { ...ez, x, y: safe.y, z, radius: ez.radius || 3.4 };
+    });
+    this.extractionZones = cleaned;
+
+    const group = new THREE.Group();
+    group.name = 'ExtractionZones';
+    const pillarGeo = new THREE.CylinderGeometry(2.7, 3.1, 24, 18, 1, true);
+    const ringGeo = new THREE.RingGeometry(2.6, 3.3, 24);
+    this.extractionZoneGeos.push(pillarGeo, ringGeo);
+
+    for (const ez of this.extractionZones) {
+      const zGroup = new THREE.Group();
+      zGroup.position.set(ez.x, ez.y, ez.z);
+
+      const pillar = new THREE.Mesh(pillarGeo, this.mats.extractGlow);
+      pillar.position.y = 12;
+
+      const ring = new THREE.Mesh(ringGeo, this.mats.extractGlow);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.05;
+
+      zGroup.add(pillar, ring);
+      group.add(zGroup);
+    }
+    this.extractionRoot.add(group);
+    this.extractionZoneGroup = group;
+
+    if (announce && this.extractionZones.length > 0) {
+      const names = this.extractionZones.map((z) => z.name).join(' / ');
+      this.triggerGlobalBroadcast(`✦ 撤离点已随机刷新至安全区内：【${names}】`, 'extract', 5200);
+    }
+  }
+
   private rebuildExtractionObjects(
     openedIds?: string[],
-    dynamicCrates?: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>
+    dynamicCrates?: Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>,
+    serverZones?: ExtractionZoneDef[]
   ) {
     this.clearExtractionObjects();
     if (this.gameMode !== 'extraction' || !this.scene || !this.mats) return;
@@ -1010,9 +1159,6 @@ export class CSGameEngine {
     this.extractionRoot = root;
 
     const openedSet = new Set(openedIds || []);
-    const bp = MAP_EXTRACTION_BLUEPRINTS[this.mapId] ?? MAP_EXTRACTION_BLUEPRINTS.dust2;
-    this.extractionZones = bp.extractionZones.map((z) => ({ ...z }));
-
     const initialCrates = createInitialLootStates(this.mapId);
     for (const c of initialCrates) {
       if (openedSet.has(c.id)) continue; // Already opened crates are vanished
@@ -1038,26 +1184,14 @@ export class CSGameEngine {
     }
 
     this.offlineNextCrateRespawnAt = performance.now() + 15000;
+    this.offlineNextExtractRefreshAt = performance.now() + 55000;
 
-    // Glowing emerald Ghibli extraction beacon pillars
-    const pillarGeo = new THREE.CylinderGeometry(2.7, 3.1, 24, 18, 1, true);
-    const ringGeo = new THREE.RingGeometry(2.6, 3.3, 24);
-    this.extractionGeos.push(pillarGeo, ringGeo);
-
-    for (const ez of this.extractionZones) {
-      const zGroup = new THREE.Group();
-      zGroup.position.set(ez.x, ez.y, ez.z);
-
-      const pillar = new THREE.Mesh(pillarGeo, this.mats.extractGlow);
-      pillar.position.y = 12;
-
-      const ring = new THREE.Mesh(ringGeo, this.mats.extractGlow);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.05;
-
-      zGroup.add(pillar, ring);
-      root.add(zGroup);
-    }
+    // Random extraction zones strictly inside the current safe zone
+    const initialZones =
+      Array.isArray(serverZones) && serverZones.length > 0
+        ? serverZones
+        : this.generateOfflineSafeExtractionZones(Math.max(7, this.stormRadius - 3.5));
+    this.updateExtractionZones(initialZones, false);
 
     // Shrinking wind-storm boundary cylinder (吃鸡缩圈风墙)
     const stormGeo = new THREE.CylinderGeometry(1, 1, 28, 36, 1, true);
@@ -1239,10 +1373,13 @@ export class CSGameEngine {
     for (const item of rolled) {
       if (item.kind === 'score') {
         scoreBonus += item.value;
-        this.player.score += item.value;
+        this.pendingScore += item.value;
+        if (crate.state.isDropBag) {
+          this.dropBagPendingBonus += item.value;
+        }
         this.backpackItems = [item, ...this.backpackItems].slice(0, 14);
         this.backpackValue += item.value;
-        notes.push(`积分 +${item.value}`);
+        notes.push(`暂存积分 +${item.value}`);
       } else if (item.kind === 'weapon' && item.weaponKey) {
         const wKey = item.weaponKey;
         const spec = WEAPONS[wKey];
@@ -1276,11 +1413,15 @@ export class CSGameEngine {
     }
 
     audioEngine.playLootPickup(crate.state.tier);
-    this.showBuyMessage(`搜获：${notes.join(' · ')}`);
+    this.showBuyMessage(`搜获：${notes.join(' · ')}${scoreBonus > 0 ? '（撤离后可用）' : ''}`);
     this.emitHud(true);
   }
 
-  private triggerGlobalBroadcast(text: string, tone: 'nuke' | 'claimed', durationMs = 7600) {
+  private triggerGlobalBroadcast(
+    text: string,
+    tone: 'nuke' | 'claimed' | 'extract',
+    durationMs = 7600
+  ) {
     this.globalBroadcast = { text, tone };
     window.clearTimeout(this.globalBroadcastTimer);
     this.globalBroadcastTimer = window.setTimeout(() => {
@@ -1564,30 +1705,89 @@ export class CSGameEngine {
     }
   }
 
-  public restartExtractionRaid() {
+  private resetForNextExtractionMatch(
+    serverZones?: ExtractionZoneDef[],
+    serverSpawn?: { x: number; y: number; z: number; yaw?: number }
+  ) {
+    this.raidEndedUntil = 0;
+    this.raidFinalBoard = [];
     this.extractionSummary = null;
     this.backpackItems = [];
     this.backpackValue = 0;
+    this.pendingScore = 0;
+    this.raidKillScore = 0;
+    this.dropBagPendingBonus = 0;
     this.raidKills = 0;
     this.extractProgress = 0;
     this.extractZoneName = null;
+    this.wasInExtractZone = false;
+    this.extractCooldownUntil = 0;
+    this.entityPendingScores.clear();
     this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
     this.stormRadius = field(this.mapId).storm;
     this.inStorm = false;
+    this.offlineNextNukeAt = performance.now() + 18000 + Math.random() * 12000;
 
-    this.rebuildExtractionObjects();
-    this.sendWs({ type: 'resetRaid' });
+    this.player.score = 0;
+    this.player.kills = 0;
+    this.player.deaths = 0;
+    this.player.headshots = 0;
+    this.player.killStreak = 0;
 
-    const sp = this.pickSpawnForTeam(this.player.team);
-    this.player.pos.copy(this.findSafePosition(sp.pos.x, sp.pos.y, sp.pos.z));
-    this.player.yaw = sp.yaw;
+    this.loadout.primaryWeapon = null;
+    this.loadout.secondaryWeapon = 'usps';
+    this.loadout.activeSlot = 2;
+    this.loadout.grenades = { smoke: 0, flash: 0, molotov: 0, frag: 0 };
+    this.loadout.reloading = false;
+    window.clearTimeout(this.loadout.reloadTimer);
+    this.setScopeLevel(0, false);
+
+    if (this.destroyedObstacleIds.size > 0) {
+      this.buildCurrentMap(this.mapId);
+    }
+    this.activeNukeDrop = null;
+    this.removeNukeDropVisual();
+    this.rebuildExtractionObjects([], [], serverZones);
+
+    this.entities.forEach((ent) => {
+      ent.score = 0;
+      ent.kills = 0;
+      ent.deaths = 0;
+      ent.headshots = 0;
+      if (ent.isBot) {
+        const bsp = this.pickSpawnForTeam(ent.team);
+        const bsafe = this.findSafePosition(bsp.pos.x, 0, bsp.pos.z, 0.66);
+        ent.pos.copy(bsafe);
+        ent.targetPos.copy(bsafe);
+        ent.hp = 100;
+        ent.blindTimer = 0;
+        ent.alive = true;
+        ent.triggerRespawnAnim();
+        ent.group.position.copy(ent.pos);
+      }
+    });
+
+    if (serverSpawn) {
+      this.player.pos.copy(this.findSafePosition(serverSpawn.x, serverSpawn.y, serverSpawn.z));
+      this.player.yaw = serverSpawn.yaw || 0;
+    } else {
+      const sp = this.pickSpawnForTeam(this.player.team);
+      this.player.pos.copy(this.findSafePosition(sp.pos.x, sp.pos.y, sp.pos.z));
+      this.player.yaw = sp.yaw;
+    }
     this.resetLocalVitals();
     this.syncHeldViewModel();
+    this.triggerGlobalBroadcast('✦ 新一局搜打撤已开始！搜刮物资并在安全区撤离点入账积分！', 'extract', 4500);
+    this.emitHud(true);
+  }
+
+  public restartExtractionRaid() {
+    this.resetForNextExtractionMatch();
+    this.sendWs({ type: 'resetRaid' });
     this.renderer?.domElement.focus({ preventScroll: true });
     if (!this.dragLookFallback) {
       void this.requestPointerLockSafe();
     }
-    this.emitHud(true);
   }
 
   public setMap(mapId: MapId) {
@@ -1619,10 +1819,10 @@ export class CSGameEngine {
       const swScale08 = preset === 'auto' ? Math.min(1,800/vw,480/vh) : 1;
       this.renderer.setSize(Math.round(vw*swScale08),Math.round(vh*swScale08),false);
     } else if (preset === 'auto') {
-      // Auto quality: iOS caps <=1024x640, other touch <=1280x720, desktop <=1920x1080
-      const maxDpr = this.isIOS ? 1.15 : this.isTouchDevice ? 1.25 : 1.5;
-      const maxW = this.isIOS ? 1024 : this.isTouchDevice ? 1280 : 1920;
-      const maxH = this.isIOS ? 640 : this.isTouchDevice ? 720 : 1080;
+      // Auto quality: memory-lean defaults (iOS <=960x600, touch <=1152x648, desktop <=1600x900)
+      const maxDpr = this.isIOS ? 1.0 : this.isTouchDevice ? 1.15 : 1.25;
+      const maxW = this.isIOS ? 960 : this.isTouchDevice ? 1152 : 1600;
+      const maxH = this.isIOS ? 600 : this.isTouchDevice ? 648 : 900;
       const minW = this.isTouchDevice ? 420 : 640;
       const minH = this.isTouchDevice ? 280 : 360;
       const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -1639,16 +1839,16 @@ export class CSGameEngine {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     } else if (preset === '4k') {
       this.renderer.setPixelRatio(1);
-      this.renderer.setSize(3840, 2160, false);
-      this.sunLight.shadow.mapSize.set(4096, 4096);
+      this.renderer.setSize(2560, 1440, false);
+      this.sunLight.shadow.mapSize.set(2048, 2048);
     } else if (preset === '1080p') {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(1920, 1080, false);
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.setSize(vw, vh, false);
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
     }
 
     const aspect = vw / Math.max(1, vh);
@@ -1726,8 +1926,8 @@ export class CSGameEngine {
   public setTouchFire(down: boolean) {
     if (down) {
       audioEngine.unlock();
-      if (!this.player.alive || !this.isControlActive() || this.footwork.blocked) return;
-      this.footwork.cancelRun();
+      if (!this.player.alive || !this.isControlActive()) return;
+      if (!this.footwork.blocked) this.footwork.cancelRun();
       if (this.loadout.activeSlot === 4) {
         if (this.loadout.grenades[this.loadout.activeGrenade] > 0) {
           this.loadout.grenadeCharging = 'high';
@@ -1750,8 +1950,8 @@ export class CSGameEngine {
   public setTouchSecondary(down: boolean) {
     if (down) {
       audioEngine.unlock();
-      if (!this.player.alive || !this.isControlActive() || this.footwork.blocked) return;
-      this.footwork.cancelRun();
+      if (!this.player.alive || !this.isControlActive()) return;
+      if (!this.footwork.blocked) this.footwork.cancelRun();
       if (this.loadout.activeSlot === 4) {
         if (this.loadout.grenades[this.loadout.activeGrenade] > 0) {
           this.loadout.grenadeCharging = 'low';
@@ -1850,7 +2050,8 @@ export class CSGameEngine {
     quality: QualityPreset,
     mapId: MapId,
     gameMode: GameMode,
-    teamChoice: TeamChoice
+    teamChoice: TeamChoice,
+    squadChoice: SquadChoice = 'auto'
   ) {
     audioEngine.unlock();
     this.serverError = null;
@@ -1858,11 +2059,17 @@ export class CSGameEngine {
     const targetRoom = roomId.trim().slice(0, 24).toLowerCase() || 'dust2-public';
     this.player.roomId = targetRoom;
     this.player.preferredTeam = teamChoice;
+    this.player.preferredSquad = squadChoice;
     this.gameMode = gameMode;
     this.buyMenuOpen = false;
 
     if (teamChoice === 'CT' || teamChoice === 'T') {
       this.player.team = teamChoice;
+    }
+    if (squadChoice === 1 || squadChoice === 2 || squadChoice === 3 || squadChoice === 4) {
+      this.player.squadId = squadChoice;
+    } else {
+      this.player.squadId = 1;
     }
 
     if (mapId !== this.mapId || this.destroyedObstacleIds.size > 0) {
@@ -1874,12 +2081,20 @@ export class CSGameEngine {
 
     // Prepare Extraction mode fresh raid state (respect user's explicit bot count choice!)
     this.extractionSummary = null;
+    this.raidEndedUntil = 0;
+    this.raidFinalBoard = [];
     this.extractProgress = 0;
     this.extractZoneName = null;
+    this.extractCooldownUntil = 0;
+    this.entityPendingScores.clear();
     if (this.gameMode === 'extraction') {
       this.backpackItems = [];
       this.backpackValue = 0;
+      this.pendingScore = 0;
+      this.raidKillScore = 0;
+      this.dropBagPendingBonus = 0;
       this.raidKills = 0;
+      this.wasInExtractZone = false;
       this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
       this.stormRadius = field(this.mapId).storm;
       this.inStorm = false;
@@ -1891,8 +2106,12 @@ export class CSGameEngine {
           this.syncRoomBotCount(4);
         }
       }
+      this.rebalanceBotSquads();
     } else {
       this.clearExtractionObjects();
+      this.entities.forEach((ent) => {
+        if (ent.squadId !== undefined) ent.setSquad(undefined);
+      });
     }
 
     // Place at safe spawn locally (will reconcile with server joined message)
@@ -1908,6 +2127,7 @@ export class CSGameEngine {
       mapId: this.mapId,
       gameMode: this.gameMode,
       team: teamChoice,
+      squadId: squadChoice,
       botCount: this.getBotCount(),
     });
 
@@ -2254,7 +2474,8 @@ export class CSGameEngine {
     if (!this.player.alive || this.playMode !== 'playing' || this.buyMenuOpen) return;
     const key = this.getActiveWeaponKey();
     if (!key || !WEAPONS[key].canScope || this.loadout.reloading) return;
-    const next = ((this.loadout.scopeLevel + 1) % 3) as 0 | 1 | 2;
+    const maxLevels = WEAPONS[key].kind === 'sniper' ? 3 : 2;
+    const next = ((this.loadout.scopeLevel + 1) % maxLevels) as 0 | 1 | 2;
     this.setScopeLevel(next, true);
   }
 
@@ -2279,6 +2500,49 @@ export class CSGameEngine {
     return count;
   }
 
+  private pickNextBotSquad(): SquadId {
+    const counts = [0, 0, 0, 0];
+    counts[this.player.squadId - 1] += 1;
+    this.entities.forEach((e) => {
+      if (e.squadId) {
+        counts[e.squadId - 1] += 1;
+      }
+    });
+    let bestSquad: SquadId = 1;
+    let bestCount = Infinity;
+    for (const s of [1, 2, 3, 4] as const) {
+      if (counts[s - 1] < 4 && counts[s - 1] < bestCount) {
+        bestCount = counts[s - 1];
+        bestSquad = s;
+      }
+    }
+    return bestSquad;
+  }
+
+  private rebalanceBotSquads() {
+    if (this.gameMode !== 'extraction') return;
+    const counts = [0, 0, 0, 0];
+    counts[this.player.squadId - 1] += 1;
+    this.entities.forEach((e) => {
+      if (!e.isBot && e.squadId) {
+        counts[e.squadId - 1] += 1;
+      }
+    });
+    this.entities.forEach((e) => {
+      if (!e.isBot) return;
+      let bestSquad: SquadId = 1;
+      let bestCount = Infinity;
+      for (const s of [1, 2, 3, 4] as const) {
+        if (counts[s - 1] < 4 && counts[s - 1] < bestCount) {
+          bestCount = counts[s - 1];
+          bestSquad = s;
+        }
+      }
+      counts[bestSquad - 1] += 1;
+      e.setSquad(bestSquad);
+    });
+  }
+
   private spawnBotLocal(forcedTeam?: TeamId) {
     if (!this.mats) return;
     const id = `bot-${this.botSeq++}`;
@@ -2299,8 +2563,15 @@ export class CSGameEngine {
         botTeam = ctBots <= tBots ? 'CT' : 'T';
       }
     }
+    const botSquad: SquadId | undefined =
+      this.gameMode === 'extraction' ? this.pickNextBotSquad() : undefined;
 
-    const ent = createCombatEntity(this.scene, this.mats, id, name, botTeam, true);
+    const ent = createCombatEntity(this.scene, this.mats, id, name, botTeam, true, botSquad);
+    const botArsenal: WeaponKey[] =
+      botTeam === 'CT'
+        ? ['m4a1s', 'aug', 'famas', 'mp9', 'ssg08']
+        : ['ak47', 'mac10', 'p90', 'xm1014', 'deagle'];
+    ent.setWeapon(botArsenal[(this.botSeq - 2) % botArsenal.length]);
     const sp = this.pickSpawnForTeam(botTeam);
     const safe = this.findSafePosition(
       sp.pos.x + (Math.random() - 0.5) * 2.6,
@@ -2364,7 +2635,11 @@ export class CSGameEngine {
   }
 
   private isFriendlyEntity(ent: CombatEntity): boolean {
-    return this.gameMode === 'tdm' && ent.team === this.player.team;
+    if (this.gameMode === 'tdm') return ent.team === this.player.team;
+    if (this.gameMode === 'extraction') {
+      return ent.squadId !== undefined && ent.squadId === this.player.squadId;
+    }
+    return false;
   }
 
   // ==================== WebSocket Multiplayer ====================
@@ -2392,6 +2667,7 @@ export class CSGameEngine {
           mapId: this.mapId,
           gameMode: this.gameMode,
           team: this.player.preferredTeam,
+          squadId: this.player.preferredSquad,
           botCount: this.getBotCount(),
         });
       }
@@ -2435,10 +2711,18 @@ export class CSGameEngine {
       } else if (msg.type === 'joined') {
         this.player.roomId = String(msg.roomId || 'dust2-public');
         this.player.team = msg.team === 'T' ? 'T' : 'CT';
+        if (msg.squadId === 1 || msg.squadId === 2 || msg.squadId === 3 || msg.squadId === 4) {
+          this.player.squadId = msg.squadId;
+        }
         if (msg.gameMode === 'tdm' || msg.gameMode === 'ffa' || msg.gameMode === 'extraction') {
           this.gameMode = msg.gameMode;
         }
         if (typeof msg.score === 'number') this.player.score = msg.score;
+        if (typeof msg.pendingScore === 'number') {
+          this.pendingScore = msg.pendingScore;
+        } else {
+          this.pendingScore = 0;
+        }
         if (typeof msg.ctScore === 'number') this.ctScore = msg.ctScore;
         if (typeof msg.tScore === 'number') this.tScore = msg.tScore;
         this.teamWinner = msg.teamWinner === 'CT' || msg.teamWinner === 'T' ? msg.teamWinner : null;
@@ -2454,6 +2738,7 @@ export class CSGameEngine {
           this.syncRoomBotCount(msg.botCount);
         }
         if (this.gameMode === 'extraction') {
+          this.rebalanceBotSquads();
           // Recompute current storm radius immediately from synced raidTimeLeft before spawn checks
           const elapsedJoin = EXTRACTION_CONFIG.RAID_DURATION_SEC - this.raidTimeLeft;
           if (elapsedJoin <= EXTRACTION_CONFIG.STORM_START_DELAY_SEC) {
@@ -2467,11 +2752,14 @@ export class CSGameEngine {
           const dynCrates = Array.isArray(msg.dynamicCrates)
             ? (msg.dynamicCrates as Array<{ id: string; x: number; y: number; z: number; tier: LootTier; label: string }>)
             : [];
+          const serverZones = Array.isArray(msg.extractionZones)
+            ? (msg.extractionZones as ExtractionZoneDef[])
+            : undefined;
           const serverDestroyed = Array.isArray(msg.destroyedObstacles)
             ? (msg.destroyedObstacles as string[])
             : [];
           this.reconcileDestroyedObstacles(serverDestroyed, false);
-          this.rebuildExtractionObjects(opened, dynCrates);
+          this.rebuildExtractionObjects(opened, dynCrates, serverZones);
           if (msg.activeNukeDrop && typeof msg.activeNukeDrop === 'object') {
             const drop = msg.activeNukeDrop as NukeDropInfo;
             if (!drop.claimedBy) {
@@ -2572,15 +2860,55 @@ export class CSGameEngine {
             true
           );
         }
+      } else if (msg.type === 'extractZonesUpdated') {
+        if (this.gameMode === 'extraction' && Array.isArray(msg.zones)) {
+          this.updateExtractionZones(msg.zones as ExtractionZoneDef[], true);
+          this.emitHud(true);
+        }
+      } else if (msg.type === 'playerExtracting') {
+        if (this.gameMode === 'extraction') {
+          const pName = String(msg.playerName || '战士');
+          const zName = String(msg.zoneName || '撤离点');
+          if (msg.state === 'start') {
+            audioEngine.playExtractTick(0.75);
+            this.triggerGlobalBroadcast(
+              `⚠ 撤离警报：【${pName}】正在【${zName}】撤离！查看雷达绿标前往拦截！`,
+              'extract',
+              6800
+            );
+          } else if (msg.state === 'complete') {
+            this.triggerGlobalBroadcast(
+              `✦ 【${pName}】已从【${zName}】成功携物资撤离！`,
+              'extract',
+              4500
+            );
+          }
+        }
+      } else if (msg.type === 'raidEnded') {
+        if (this.gameMode === 'extraction') {
+          const sec = Math.max(1, Number(msg.countdownSec) || 3);
+          this.raidTimeLeft = 0;
+          this.raidEndedUntil = performance.now() + sec * 1000;
+          this.raidFinalBoard = this.buildScoreboard();
+          this.mouseDown = false;
+          this.weaponCtrl.clearInputs(false);
+          this.extractProgress = 0;
+          this.extractZoneName = null;
+          this.wasInExtractZone = false;
+          audioEngine.playExtractSuccess();
+          this.emitHud(true);
+        }
       } else if (msg.type === 'raidReset') {
         if (this.gameMode === 'extraction') {
-          this.raidTimeLeft = typeof msg.raidTimeLeft === 'number' ? msg.raidTimeLeft : EXTRACTION_CONFIG.RAID_DURATION_SEC;
-          if (this.destroyedObstacleIds.size > 0) {
-            this.buildCurrentMap(this.mapId);
-          }
-          this.activeNukeDrop = null;
-          this.removeNukeDropVisual();
-          this.rebuildExtractionObjects([]);
+          const serverZones = Array.isArray(msg.extractionZones)
+            ? (msg.extractionZones as ExtractionZoneDef[])
+            : undefined;
+          const spawnsMap =
+            msg.spawns && typeof msg.spawns === 'object'
+              ? (msg.spawns as Record<string, { x: number; y: number; z: number; yaw?: number }>)
+              : undefined;
+          const mySpawn = this.player.id && spawnsMap ? spawnsMap[this.player.id] : undefined;
+          this.resetForNextExtractionMatch(serverZones, mySpawn);
         }
       } else if (msg.type === 'nukeDrop') {
         if (msg.drop && typeof msg.drop === 'object') {
@@ -2625,6 +2953,9 @@ export class CSGameEngine {
         }
       } else if (msg.type === 'extracted') {
         if (typeof msg.score === 'number') this.player.score = msg.score;
+        this.pendingScore = 0;
+        this.raidKillScore = 0;
+        this.dropBagPendingBonus = 0;
         this.emitHud(true);
       } else if (msg.type === 'teamWin') {
         this.teamWinner = msg.winner === 'T' ? 'T' : 'CT';
@@ -2664,9 +2995,29 @@ export class CSGameEngine {
         }
         if (this.gameMode === 'extraction') {
           if (typeof msg.raidTimeLeft === 'number') this.raidTimeLeft = msg.raidTimeLeft;
+          if (typeof msg.raidEndedCountdown === 'number' && msg.raidEndedCountdown > 0) {
+            if (this.raidEndedUntil === 0) {
+              this.raidFinalBoard = this.buildScoreboard();
+              this.mouseDown = false;
+              this.weaponCtrl.clearInputs(false);
+            }
+            this.raidEndedUntil = performance.now() + msg.raidEndedCountdown * 1000;
+          } else if (this.raidEndedUntil > 0 && msg.raidTimeLeft && Number(msg.raidTimeLeft) > 5) {
+            this.raidEndedUntil = 0;
+            this.raidFinalBoard = [];
+          }
           if (Array.isArray(msg.openedCrates)) {
             for (const cid of msg.openedCrates as string[]) {
               this.markCrateOpenedVisual(cid);
+            }
+          }
+          if (Array.isArray(msg.extractionZones) && msg.extractionZones.length > 0) {
+            const snapZones = msg.extractionZones as ExtractionZoneDef[];
+            const sameZones =
+              snapZones.length === this.extractionZones.length &&
+              snapZones.every((sz, idx) => this.extractionZones[idx]?.id === sz.id);
+            if (!sameZones) {
+              this.updateExtractionZones(snapZones, false);
             }
           }
           if (msg.activeNukeDrop && typeof msg.activeNukeDrop === 'object') {
@@ -2685,27 +3036,37 @@ export class CSGameEngine {
           id: string;
           name: string;
           team: TeamId;
+          squadId?: SquadId;
           lifeId?: number;
           x: number;
           y: number;
           z: number;
           yaw: number;
           crouching?: boolean;
+          airborne?: boolean;
           m?: number;
           hp: number;
           armor: number;
           hasHelmet?: boolean;
           score?: number;
+          pendingScore?: number;
           alive: boolean;
           kills: number;
           deaths: number;
           headshots: number;
+          weaponKey?: string;
         }>;
         this.roomPlayerCount = players.length;
 
         for (const p of players) {
+          const remoteSquad: SquadId | undefined =
+            this.gameMode === 'extraction' &&
+            (p.squadId === 1 || p.squadId === 2 || p.squadId === 3 || p.squadId === 4)
+              ? p.squadId
+              : undefined;
           if (p.id === this.player.id) {
             this.player.team = p.team;
+            if (remoteSquad) this.player.squadId = remoteSquad;
             this.player.kills = p.kills;
             this.player.deaths = p.deaths;
             this.player.headshots = p.headshots;
@@ -2713,6 +3074,9 @@ export class CSGameEngine {
             this.player.armor = p.armor;
             if (typeof p.hasHelmet === 'boolean') this.player.hasHelmet = p.hasHelmet;
             if (typeof p.score === 'number') this.player.score = p.score;
+            if (this.gameMode === 'extraction' && typeof p.pendingScore === 'number') {
+              this.pendingScore = p.pendingScore + this.dropBagPendingBonus;
+            }
             continue;
           }
           activeIds.add(p.id);
@@ -2724,13 +3088,14 @@ export class CSGameEngine {
           }
           let newlyCreated = false;
           if (!ent && this.mats) {
-            ent = createCombatEntity(this.scene, this.mats, p.id, p.name, p.team, false);
+            ent = createCombatEntity(this.scene, this.mats, p.id, p.name, p.team, false, remoteSquad);
             ent.pos.set(p.x, p.y, p.z);
             this.entities.set(p.id, ent);
             this.hitboxes.push(ent.bodyMesh, ent.headMesh);
             newlyCreated = true;
           }
           if (!ent) continue;
+          ent.setSquad(remoteSquad);
 
           const prevAlive = ent.alive;
           const prevLife = ent.lifeId;
@@ -2743,9 +3108,16 @@ export class CSGameEngine {
           }
           ent.targetYaw = p.yaw;
           ent.crouching = Boolean(p.crouching);
+          ent.airborne = Boolean(p.airborne);
+          if (typeof p.weaponKey === 'string' && p.weaponKey !== ent.weaponKey) {
+            ent.setWeapon(p.weaponKey);
+          }
           ent.tactical = p.m ?? 0;
           ent.hp = p.hp;
           ent.score = typeof p.score === 'number' ? p.score : ent.score;
+          if (typeof p.pendingScore === 'number') {
+            this.entityPendingScores.set(p.id, p.pendingScore);
+          }
           ent.kills = p.kills;
           ent.deaths = p.deaths;
           ent.headshots = p.headshots;
@@ -2793,8 +3165,8 @@ export class CSGameEngine {
           const spec = WEAPONS[wKey];
           this.spawnTracer(from, to, spec.tracerColor);
 
-          // Reproduce seeded decorative pellet fan for remote Nova shotgun blasts
-          if (wKey === 'nova' && typeof msg.seed === 'number') {
+          // Reproduce seeded decorative pellet fan for remote shotgun blasts (Nova / XM1014)
+          if ((wKey === 'nova' || wKey === 'xm1014') && typeof msg.seed === 'number') {
             const rng = createSeededRng(msg.seed);
             const mainDir = _tmpVecA.subVectors(to, from);
             const distLen = Math.min(spec.range, mainDir.length());
@@ -2861,10 +3233,21 @@ export class CSGameEngine {
         });
         if (msg.killerId === this.player.id && msg.victimId !== this.player.id) {
           if (typeof msg.killerScore === 'number') this.player.score = msg.killerScore;
+          if (this.gameMode === 'extraction') {
+            const reward = ECONOMY.KILL_REWARD + (msg.isHead ? ECONOMY.HEADSHOT_BONUS : 0);
+            this.raidKills += 1;
+            this.raidKillScore += reward;
+            if (typeof msg.killerPendingScore === 'number') {
+              this.pendingScore = msg.killerPendingScore + this.dropBagPendingBonus;
+            } else {
+              this.pendingScore += reward;
+            }
+          }
           this.handleKillStreakBonus(Boolean(msg.isHead));
         }
         if (msg.victimId === this.player.id) {
           if (typeof msg.victimScore === 'number') this.player.score = msg.victimScore;
+          if (this.gameMode === 'extraction') this.pendingScore = 0;
           this.handleLocalElimination();
         }
       } else if (msg.type === 'respawn') {
@@ -2881,6 +3264,7 @@ export class CSGameEngine {
           }
         }
         if (typeof msg.score === 'number') this.player.score = msg.score;
+        if (typeof msg.pendingScore === 'number') this.pendingScore = msg.pendingScore;
         this.resetLocalVitals();
       }
     };
@@ -2911,16 +3295,19 @@ export class CSGameEngine {
   private handleKillStreakBonus(isHead: boolean) {
     this.player.killStreak += 1;
     const reward = ECONOMY.KILL_REWARD + (isHead ? ECONOMY.HEADSHOT_BONUS : 0);
+    const suffix = this.gameMode === 'extraction' ? ' 暂存' : '';
     if (this.player.killStreak === 2) {
-      this.triggerStreakBanner(`双杀 DOUBLE KILL  +${reward}`);
+      this.triggerStreakBanner(`双杀 DOUBLE KILL  +${reward}${suffix}`);
     } else if (this.player.killStreak === 3) {
-      this.triggerStreakBanner(`三杀 TRIPLE KILL  +${reward}`);
+      this.triggerStreakBanner(`三杀 TRIPLE KILL  +${reward}${suffix}`);
     } else if (this.player.killStreak === 4) {
-      this.triggerStreakBanner(`四杀 QUAD KILL  +${reward}`);
+      this.triggerStreakBanner(`四杀 QUAD KILL  +${reward}${suffix}`);
     } else if (this.player.killStreak >= 5) {
-      this.triggerStreakBanner(`暴走 RAMPAGE ×${this.player.killStreak}  +${reward}`);
+      this.triggerStreakBanner(`暴走 RAMPAGE ×${this.player.killStreak}  +${reward}${suffix}`);
     } else if (isHead) {
-      this.triggerStreakBanner(`爆头击杀 HEADSHOT  +${reward}`);
+      this.triggerStreakBanner(`爆头击杀 HEADSHOT  +${reward}${suffix}`);
+    } else if (this.gameMode === 'extraction') {
+      this.triggerStreakBanner(`击杀赏金 +${reward}（暂存 · 撤离可用）`);
     }
   }
 
@@ -2950,16 +3337,20 @@ export class CSGameEngine {
     this.loadout.reloading = false;
     window.clearTimeout(this.loadout.reloadTimer);
 
-    // Extraction mode: dying drops un-extracted raid backpack loot (banked stash stays safe!)
+    // Extraction mode: dying drops un-extracted raid backpack loot & clears un-extracted pending score
     if (this.gameMode === 'extraction') {
-      if (this.backpackValue > 0) {
+      if (this.backpackValue > 0 || this.pendingScore > 0) {
         this.spawnDropBagAt(this.player.pos, `${this.player.name} 的遗落物资包`, 2);
       }
       this.backpackItems = [];
       this.backpackValue = 0;
+      this.pendingScore = 0;
+      this.raidKillScore = 0;
+      this.dropBagPendingBonus = 0;
       this.raidKills = 0;
       this.extractProgress = 0;
       this.extractZoneName = null;
+      this.wasInExtractZone = false;
     }
 
     this.syncHeldViewModel();
@@ -3023,8 +3414,10 @@ export class CSGameEngine {
             : THREE.MathUtils.clamp((z - r.minZ) / Math.max(0.01, r.maxZ - r.minZ), 0, 1);
         const surfY = THREE.MathUtils.lerp(r.yStart, r.yEnd, t);
         const undersideY = surfY - 0.28;
+        // If feet are near or above the ramp top deck, the player is walking ON the ramp, not underneath it
+        if (y >= surfY - 0.55) continue;
         // Player/bot is strictly underneath the sloped deck and their head intersects the ramp slab
-        if (y < undersideY - 0.2 && y + height > undersideY) {
+        if (y + height > undersideY) {
           return true;
         }
       }
@@ -3035,7 +3428,11 @@ export class CSGameEngine {
   private getRampFloorY(x: number, y: number, z: number): number | null {
     for (let i = 0; i < this.ramps.length; i++) {
       const r = this.ramps[i];
-      if (x >= r.minX - 0.25 && x <= r.maxX + 0.25 && z >= r.minZ - 0.25 && z <= r.maxZ + 0.25) {
+      const inBounds =
+        r.axis === 'z'
+          ? x >= r.minX + 0.08 && x <= r.maxX - 0.08 && z >= r.minZ - 0.25 && z <= r.maxZ + 0.25
+          : x >= r.minX - 0.25 && x <= r.maxX + 0.25 && z >= r.minZ + 0.08 && z <= r.maxZ - 0.08;
+      if (inBounds) {
         const t =
           r.axis === 'x'
             ? THREE.MathUtils.clamp((x - r.minX) / Math.max(0.01, r.maxX - r.minX), 0, 1)
@@ -3071,22 +3468,69 @@ export class CSGameEngine {
     return new THREE.Vector3(cx, y, cz);
   }
 
-  /** Anti-stuck depenetration safeguard: gently slide player out if ever overlapping a collider */
+  /** Anti-stuck depenetration safeguard: gently slide player out if ever overlapping a collider or ramp underside */
   private resolveStuck(height: number, radius = 0.56) {
     for (let iter = 0; iter < 3; iter++) {
       const b = this.checkAabb(this.player.pos.x, this.player.pos.y + 0.08, this.player.pos.z, height, radius);
-      if (!b) return;
-      const penLeft = this.player.pos.x + radius - b.minX;
-      const penRight = b.maxX - (this.player.pos.x - radius);
-      const penFront = this.player.pos.z + radius - b.minZ;
-      const penBack = b.maxZ - (this.player.pos.z - radius);
-      const minPen = Math.min(penLeft, penRight, penFront, penBack);
-      if (minPen > 0.65) break; // Ignore deep vertical overlap (e.g., ceiling)
-      const eps = 0.02;
-      if (minPen === penLeft) this.player.pos.x -= penLeft + eps;
-      else if (minPen === penRight) this.player.pos.x += penRight + eps;
-      else if (minPen === penFront) this.player.pos.z -= penFront + eps;
-      else this.player.pos.z += penBack + eps;
+      if (b) {
+        const penLeft = this.player.pos.x + radius - b.minX;
+        const penRight = b.maxX - (this.player.pos.x - radius);
+        const penFront = this.player.pos.z + radius - b.minZ;
+        const penBack = b.maxZ - (this.player.pos.z - radius);
+        const minPen = Math.min(penLeft, penRight, penFront, penBack);
+        if (minPen > 0.65) break; // Ignore deep vertical overlap (e.g., ceiling)
+        const eps = 0.02;
+        if (minPen === penLeft) this.player.pos.x -= penLeft + eps;
+        else if (minPen === penRight) this.player.pos.x += penRight + eps;
+        else if (minPen === penFront) this.player.pos.z -= penFront + eps;
+        else this.player.pos.z += penBack + eps;
+        continue;
+      }
+
+      // Also depenetrate cleanly if ever clipped into a ramp underside wedge
+      let pushedRamp = false;
+      const rRad = 0.52;
+      for (let i = 0; i < this.ramps.length; i++) {
+        const r = this.ramps[i];
+        if (
+          this.player.pos.x + rRad > r.minX &&
+          this.player.pos.x - rRad < r.maxX &&
+          this.player.pos.z + rRad > r.minZ &&
+          this.player.pos.z - rRad < r.maxZ
+        ) {
+          const t =
+            r.axis === 'x'
+              ? THREE.MathUtils.clamp((this.player.pos.x - r.minX) / Math.max(0.01, r.maxX - r.minX), 0, 1)
+              : THREE.MathUtils.clamp((this.player.pos.z - r.minZ) / Math.max(0.01, r.maxZ - r.minZ), 0, 1);
+          const surfY = THREE.MathUtils.lerp(r.yStart, r.yEnd, t);
+          if (this.player.pos.y < surfY - 0.55 && this.player.pos.y + height > surfY - 0.28) {
+            if (r.axis === 'z') {
+              const highDir = r.yEnd > r.yStart ? 1 : -1;
+              const toLeft = this.player.pos.x + rRad - r.minX;
+              const toRight = r.maxX - (this.player.pos.x - rRad);
+              if (Math.min(toLeft, toRight) < 1.15) {
+                if (toLeft < toRight) this.player.pos.x -= Math.min(toLeft + 0.03, 0.28);
+                else this.player.pos.x += Math.min(toRight + 0.03, 0.28);
+              } else {
+                this.player.pos.z += highDir * 0.16;
+              }
+            } else {
+              const highDir = r.yEnd > r.yStart ? 1 : -1;
+              const toFront = this.player.pos.z + rRad - r.minZ;
+              const toBack = r.maxZ - (this.player.pos.z - rRad);
+              if (Math.min(toFront, toBack) < 1.15) {
+                if (toFront < toBack) this.player.pos.z -= Math.min(toFront + 0.03, 0.28);
+                else this.player.pos.z += Math.min(toBack + 0.03, 0.28);
+              } else {
+                this.player.pos.x += highDir * 0.16;
+              }
+            }
+            pushedRamp = true;
+            break;
+          }
+        }
+      }
+      if (!pushedRamp) return;
     }
   }
 
@@ -3178,6 +3622,7 @@ export class CSGameEngine {
     if (this.extractionSummary) return;
 
     if (this.jumpPadCooldown > 0) this.jumpPadCooldown = Math.max(0, this.jumpPadCooldown - dt);
+    if (this.jumpPadAirTimer > 0) this.jumpPadAirTimer = Math.max(0, this.jumpPadAirTimer - dt);
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
 
     this.fovImpulse = THREE.MathUtils.damp(this.fovImpulse, 0, 7.5, dt);
@@ -3217,9 +3662,10 @@ export class CSGameEngine {
       if (this.touchCrouched) wantCrouch = true;
     }
 
-    // Prevent standing up if under a vent tunnel roof (ceiling clearance < 1.75m)
+    // Prevent standing up if under a vent tunnel roof or sloped bridge ramp (ceiling clearance < 1.75m)
     const standingBlockedHere = Boolean(
-      this.checkAabb(this.player.pos.x, this.player.pos.y + 0.06, this.player.pos.z, 1.75)
+      this.checkAabb(this.player.pos.x, this.player.pos.y + 0.06, this.player.pos.z, 1.75) ||
+        this.hitsRampUnderside(this.player.pos.x, this.player.pos.y, this.player.pos.z, 1.75)
     );
     if (!wantCrouch && standingBlockedHere) {
       wantCrouch = true;
@@ -3240,27 +3686,40 @@ export class CSGameEngine {
     }
     if (_moveDir.lengthSq() > 1) _moveDir.normalize();
 
-    // Smart Auto-Crouch Entry Assist: walking smoothly into a vent tunnel automatically ducks instead of snagging!
+    // Smart Auto-Crouch Entry Assist: walking smoothly into a vent tunnel or low bridge ramp ducks instead of snagging!
     if (!wantCrouch && this.player.onGround && _moveDir.lengthSq() > 0.01) {
       const probeX = this.player.pos.x + _moveDir.x * 0.42;
       const probeZ = this.player.pos.z + _moveDir.z * 0.42;
-      const hitStanding = this.checkAabb(probeX, this.player.pos.y + 0.08, probeZ, 1.75);
-      const clearCrouched = !this.checkAabb(probeX, this.player.pos.y + 0.08, probeZ, 1.25);
+      const hitStanding =
+        Boolean(this.checkAabb(probeX, this.player.pos.y + 0.08, probeZ, 1.75)) ||
+        this.hitsRampUnderside(probeX, this.player.pos.y, probeZ, 1.75);
+      const clearCrouched =
+        !this.checkAabb(probeX, this.player.pos.y + 0.08, probeZ, 1.25) &&
+        !this.hitsRampUnderside(probeX, this.player.pos.y, probeZ, 1.25);
       if (hitStanding && clearCrouched) {
         wantCrouch = true;
       }
     }
 
     this.player.crouching = wantCrouch;
+    const isJumpCrouching = wantCrouch && !this.player.onGround;
     const playerHeight = wantCrouch ? 1.25 : 1.75;
-    const targetEye = wantCrouch ? 1.08 : 1.58;
+    const targetEye = isJumpCrouching ? 1.26 : wantCrouch ? 1.08 : 1.58;
     this.player.eyeHeight = THREE.MathUtils.damp(this.player.eyeHeight, targetEye, 14, dt);
 
     const activeWeaponKey = this.getActiveWeaponKey();
     const activeSpec = activeWeaponKey ? WEAPONS[activeWeaponKey] : null;
     const isKnife = activeWeaponKey === 'knife';
-    const isHeavy = activeWeaponKey === 'awp' || activeWeaponKey === 'negev' || activeWeaponKey === 'laser_cannon';
-    const isSmg = activeWeaponKey === 'mp9' || activeWeaponKey === 'p90';
+    const isHeavy =
+      activeWeaponKey === 'awp' ||
+      activeWeaponKey === 'scar20' ||
+      activeWeaponKey === 'negev' ||
+      activeWeaponKey === 'laser_cannon';
+    const isSmg =
+      activeWeaponKey === 'mp9' ||
+      activeWeaponKey === 'p90' ||
+      activeWeaponKey === 'mac10' ||
+      activeWeaponKey === 'ssg08';
     const isWalking = active && Boolean(this.keys[kb.walk]);
 
     let moveSpeed = wantCrouch
@@ -3301,7 +3760,8 @@ export class CSGameEngine {
     );
     this.keys[kb.sprint] = prevSprintKey;
     this.keys[kb.jump] = prevJumpKey;
-    const horizDamp = fw.accel;
+    const padGlide = this.jumpPadAirTimer > 0 && !this.player.onGround && _moveDir.lengthSq() < 0.01;
+    const horizDamp = padGlide ? 0.32 : fw.accel;
     this.player.vel.x = THREE.MathUtils.damp(this.player.vel.x, _moveDir.x * moveSpeed, horizDamp, dt);
     this.player.vel.z = THREE.MathUtils.damp(this.player.vel.z, _moveDir.z * moveSpeed, horizDamp, dt);
 
@@ -3336,12 +3796,15 @@ export class CSGameEngine {
 
     for (let s = 0; s < subSteps; s++) {
       this.player.pos.x += stepDx;
-      if (
-        this.checkAabb(this.player.pos.x, this.player.pos.y + 0.08, this.player.pos.z, playerHeight) ||
-        this.hitsRampUnderside(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight)
-      ) {
-        // Allow small smooth step-up (<= 0.42m, e.g. container-to-pipe seam) only when NOT under a low ceiling
+      const hitAabbX = Boolean(
+        this.checkAabb(this.player.pos.x, this.player.pos.y + 0.08, this.player.pos.z, playerHeight)
+      );
+      const hitRampX = this.hitsRampUnderside(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight);
+      if (hitAabbX || hitRampX) {
+        // Allow small smooth step-up (<= 0.42m) ONLY for solid AABBs, NEVER into a sloped ramp underside!
         const canStep =
+          hitAabbX &&
+          !hitRampX &&
           this.player.onGround &&
           !standingBlockedHere &&
           !this.checkAabb(this.player.pos.x, this.player.pos.y + 0.46, this.player.pos.z, playerHeight) &&
@@ -3355,11 +3818,14 @@ export class CSGameEngine {
       }
 
       this.player.pos.z += stepDz;
-      if (
-        this.checkAabb(this.player.pos.x, this.player.pos.y + 0.08, this.player.pos.z, playerHeight) ||
-        this.hitsRampUnderside(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight)
-      ) {
+      const hitAabbZ = Boolean(
+        this.checkAabb(this.player.pos.x, this.player.pos.y + 0.08, this.player.pos.z, playerHeight)
+      );
+      const hitRampZ = this.hitsRampUnderside(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight);
+      if (hitAabbZ || hitRampZ) {
         const canStep =
+          hitAabbZ &&
+          !hitRampZ &&
           this.player.onGround &&
           !standingBlockedHere &&
           !this.checkAabb(this.player.pos.x, this.player.pos.y + 0.46, this.player.pos.z, playerHeight) &&
@@ -3445,6 +3911,10 @@ export class CSGameEngine {
     this.prevVelY = this.player.vel.y;
     this.landingDip = THREE.MathUtils.damp(this.landingDip, 0, 14, dt);
 
+    if (this.player.onGround) {
+      this.jumpPadAirTimer = 0;
+    }
+
     // Interactive Jump Pad trigger with AAA wind-shockwave burst & speed FOV warp
     if (this.jumpPadCooldown <= 0) {
       for (let i = 0; i < this.jumpPads.length; i++) {
@@ -3452,11 +3922,12 @@ export class CSGameEngine {
         const dist = Math.hypot(this.player.pos.x - pad.x, this.player.pos.z - pad.z);
         if (dist < pad.radius && Math.abs(this.player.pos.y - pad.y) < 1.2) {
           this.player.vel.y = pad.launchY;
-          this.player.vel.x += pad.boostX;
-          this.player.vel.z += pad.boostZ;
+          if (pad.boostX !== 0) this.player.vel.x = pad.boostX;
+          if (pad.boostZ !== 0) this.player.vel.z = pad.boostZ;
           this.player.onGround = false;
           this.toggleCrouched = false;
           this.jumpPadCooldown = 0.45;
+          this.jumpPadAirTimer = 1.15;
           this.fovImpulse = 10.5;
           audioEngine.playJumpPad();
           this.spawnRadialBurst(
@@ -3531,7 +4002,7 @@ export class CSGameEngine {
     const airPenalty = !this.player.onGround ? 1.0 : 0;
     const landPenalty = Math.min(0.65, this.landingDip * 8.5);
     const fwNet = fw.net ?? 0;
-    const maneuverPenalty = fw.blocked ? 0.95 : fwNet > 200 && fwNet <= 300 ? 0.45 : 0;
+    const maneuverPenalty = fw.blocked ? 0.58 : fwNet > 200 && fwNet <= 300 ? 0.45 : 0;
     const turnPenalty = Math.min(0.55, this.aimTurnRate * 0.22);
     const targetInstab = THREE.MathUtils.clamp(
       speedNorm + airPenalty + landPenalty + maneuverPenalty + turnPenalty,
@@ -3647,6 +4118,8 @@ export class CSGameEngine {
         }
       }
 
+      // Keep weapon visibly aimed forward when firing mid-roll
+      const rollAimBlend = fw.blocked && (this.mouseDown || sinceShotMs < 240) ? 0.36 : 1;
       const targetX = Math.cos(t) * swayAmt + reloadPosX - strafeInput * 0.012;
       const targetY =
         Math.abs(Math.sin(t)) * swayAmt +
@@ -3656,8 +4129,8 @@ export class CSGameEngine {
         (this.loadout.grenadeCharging === 'low' ? 0.05 : 0);
       const targetZ = chargePull + reloadPosZ;
       this.weaponRig.pivot.position.x = THREE.MathUtils.damp(this.weaponRig.pivot.position.x, targetX, 15, dt);
-      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY + fw.drop, 15, dt);
-      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ + fw.pull, 16, dt);
+      this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY + fw.drop * rollAimBlend, 15, dt);
+      this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ + fw.pull * rollAimBlend, 16, dt);
 
       const targetRotX = this.weaponCtrl.isReloading()
         ? reloadRotX
@@ -3672,9 +4145,9 @@ export class CSGameEngine {
       const targetRotZ = this.weaponCtrl.isReloading()
         ? reloadRotZ
         : (isKnife ? 0 : inspectPhase * 0.36) - strafeInput * 0.04;
-      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX + fw.pitch, 13, dt);
+      this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX + fw.pitch * rollAimBlend, 13, dt);
       this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 11, dt);
-      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ + fw.cant, 11, dt);
+      this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ + fw.cant * rollAimBlend, 11, dt);
       this.weaponRig.updateMuzzleFlash(dt);
     }
 
@@ -3696,11 +4169,27 @@ export class CSGameEngine {
   }
 
   private updateExtractionGameplay(dt: number) {
+    // End-of-raid 3-second leaderboard showcase phase
+    if (this.raidEndedUntil > 0) {
+      if (!this.connected && performance.now() >= this.raidEndedUntil) {
+        this.resetForNextExtractionMatch();
+      }
+      return;
+    }
+
     if (!this.connected) {
       this.raidTimeLeft = Math.max(0, this.raidTimeLeft - dt);
       if (this.raidTimeLeft <= 0) {
-        this.raidTimeLeft = EXTRACTION_CONFIG.RAID_DURATION_SEC;
-        this.rebuildExtractionObjects([]);
+        this.raidEndedUntil = performance.now() + 3000;
+        this.raidFinalBoard = this.buildScoreboard();
+        this.mouseDown = false;
+        this.weaponCtrl.clearInputs(false);
+        this.extractProgress = 0;
+        this.extractZoneName = null;
+        this.wasInExtractZone = false;
+        audioEngine.playExtractSuccess();
+        this.emitHud(true);
+        return;
       }
     }
 
@@ -3736,6 +4225,19 @@ export class CSGameEngine {
       }
     } else {
       this.stormTickAccum = 0;
+    }
+
+    // Offline dynamic random extraction zone refresh strictly inside the active safe zone
+    if (!this.connected && this.raidTimeLeft > 8) {
+      const curSafeR = Math.max(7, this.stormRadius - 3.5);
+      const anyOutside =
+        this.extractionZones.length === 0 ||
+        this.extractionZones.some((ez) => Math.hypot(ez.x, ez.z) > curSafeR);
+      if (anyOutside || performance.now() >= this.offlineNextExtractRefreshAt) {
+        this.offlineNextExtractRefreshAt = performance.now() + 55000;
+        const freshZones = this.generateOfflineSafeExtractionZones(curSafeR);
+        this.updateExtractionZones(freshZones, true);
+      }
     }
 
     // Offline periodic supply crate replenishment inside the active safe zone
@@ -3852,20 +4354,43 @@ export class CSGameEngine {
     }
 
     if (insideZone) {
+      const hasPending = this.pendingScore > 0 || this.backpackValue > 0;
+      const cooldownReady = performance.now() >= this.extractCooldownUntil;
       this.extractZoneName = insideZone.name;
-      this.extractProgress = Math.min(
-        1,
-        this.extractProgress + dt / EXTRACTION_CONFIG.EXTRACT_HOLD_SEC
-      );
-      this.extractTickSoundAccum += dt;
-      if (this.extractTickSoundAccum >= 0.85) {
+      if (hasPending && cooldownReady) {
+        if (!this.wasInExtractZone) {
+          this.wasInExtractZone = true;
+          this.sendWs({
+            type: 'extractAlert',
+            state: 'start',
+            zoneName: insideZone.name,
+            x: insideZone.x,
+            z: insideZone.z,
+          });
+          this.showBuyMessage(`正在【${insideZone.name}】发送撤离信号，周围玩家已收到警报！`);
+        }
+        this.extractProgress = Math.min(
+          1,
+          this.extractProgress + dt / EXTRACTION_CONFIG.EXTRACT_HOLD_SEC
+        );
+        this.extractTickSoundAccum += dt;
+        if (this.extractTickSoundAccum >= 0.85) {
+          this.extractTickSoundAccum = 0;
+          audioEngine.playExtractTick(this.extractProgress);
+        }
+        if (this.extractProgress >= 1) {
+          this.completeExtraction();
+        }
+      } else {
+        this.extractProgress = 0;
         this.extractTickSoundAccum = 0;
-        audioEngine.playExtractTick(this.extractProgress);
-      }
-      if (this.extractProgress >= 1) {
-        this.completeExtraction();
+        if (!this.wasInExtractZone && cooldownReady) {
+          this.wasInExtractZone = true;
+          this.showBuyMessage(`已进入【${insideZone.name}】，当前暂无可入账的暂存积分（击杀或开箱后可撤离入账）`);
+        }
       }
     } else {
+      this.wasInExtractZone = false;
       this.extractZoneName = null;
       this.extractProgress = Math.max(0, this.extractProgress - dt * 1.4);
       this.extractTickSoundAccum = 0;
@@ -3873,29 +4398,40 @@ export class CSGameEngine {
   }
 
   private completeExtraction() {
-    const killBonus = this.raidKills * 200;
-    const totalEarned = this.backpackValue + killBonus;
+    const lootValue = this.backpackValue;
+    const killBonus = Math.max(this.raidKillScore, Math.max(0, this.pendingScore - lootValue));
+    const totalEarned = Math.max(this.pendingScore, lootValue + killBonus);
+    if (totalEarned <= 0) {
+      this.extractProgress = 0;
+      return;
+    }
+    const zoneName = this.extractZoneName || '撤离点';
     this.saveStashTotal(this.stashTotal + totalEarned);
     this.player.score += totalEarned;
-    this.sendWs({ type: 'extractSuccess', payout: totalEarned });
+    this.sendWs({
+      type: 'extractSuccess',
+      payout: totalEarned,
+      dropBagBonus: this.dropBagPendingBonus,
+      zoneName,
+    });
     audioEngine.playExtractSuccess();
 
-    this.extractionSummary = {
-      status: 'extracted',
-      lootCount: this.backpackItems.length,
-      lootValue: this.backpackValue,
-      killBonus,
-      totalEarned,
-      stashTotal: this.stashTotal,
-      items: [...this.backpackItems],
-    };
+    // Seamless in-match score banking: no room reset, no blocking modal, match continues on timer!
+    this.pendingScore = 0;
+    this.raidKillScore = 0;
+    this.dropBagPendingBonus = 0;
+    this.backpackItems = [];
+    this.backpackValue = 0;
+    this.raidKills = 0;
+    this.extractProgress = 0;
+    this.wasInExtractZone = true;
+    this.extractCooldownUntil = performance.now() + 2500;
 
-    this.mouseDown = false;
-    this.keys = {};
-    this.setScopeLevel(0, false);
-    if (document.pointerLockElement === this.renderer?.domElement) {
-      document.exitPointerLock?.();
-    }
+    this.triggerGlobalBroadcast(
+      `✦ 撤离入账成功！+${totalEarned} 积分已转为实际积分（当前：${this.player.score}）· 对局继续`,
+      'extract',
+      4800
+    );
     this.emitHud(true);
   }
 
@@ -4456,7 +4992,7 @@ export class CSGameEngine {
     return {
       getActiveWeapon: () =>
         this.loadout.activeSlot === 4 ? null : this.getActiveWeaponKey(),
-      canFireNow: () => !this.footwork.blocked &&
+      canFireNow: () =>
         this.player.alive &&
         this.isControlActive() &&
         this.loadout.activeSlot !== 4 &&
@@ -4937,7 +5473,8 @@ export class CSGameEngine {
       }
     }
 
-    if (spec.canScope && this.loadout.scopeLevel > 0) {
+    // Bolt-action snipers (AWP / SSG-08) unscope to cycle the bolt; auto-scoped rifles/DMRs (AUG / SCAR-20) stay scoped!
+    if (spec.canScope && !spec.auto && this.loadout.scopeLevel > 0) {
       this.setScopeLevel(0, false);
     }
 
@@ -5172,9 +5709,18 @@ export class CSGameEngine {
     if (killer !== 'player' && bot.hp > 0) {
       bot.triggerHitFlash();
     }
+    // Reactive AI tactical dodge-roll when taking fire (if off cooldown)
+    if (bot.hp > 0 && bot.botRollTimer < 0 && bot.botRollCooldown <= 0 && bot.blindTimer <= 0) {
+      const attackerPos = killer === 'player' ? this.player.pos : killer.pos;
+      if (Math.random() < 0.72) {
+        this.triggerBotTacticalRoll(bot, attackerPos, true);
+      }
+    }
     if (bot.hp <= 0) {
       bot.deaths += 1;
-      bot.score -= ECONOMY.DEATH_PENALTY;
+      if (this.gameMode !== 'extraction') {
+        bot.score -= ECONOMY.DEATH_PENALTY;
+      }
       bot.triggerDownAnim();
 
       if (killer === 'player') {
@@ -5182,7 +5728,12 @@ export class CSGameEngine {
         this.player.kills += 1;
         this.raidKills += 1;
         if (isHead) this.player.headshots += 1;
-        this.player.score += reward;
+        if (this.gameMode === 'extraction') {
+          this.raidKillScore += reward;
+          this.pendingScore += reward;
+        } else {
+          this.player.score += reward;
+        }
         this.sendWs({ type: 'botScore', delta: reward, isHead });
         if (!this.connected && this.gameMode === 'tdm') {
           this.incrementLocalTeamScore(this.player.team);
@@ -5211,7 +5762,9 @@ export class CSGameEngine {
         });
       } else {
         killer.kills += 1;
-        killer.score += ECONOMY.KILL_REWARD;
+        if (this.gameMode !== 'extraction') {
+          killer.score += ECONOMY.KILL_REWARD;
+        }
         if (!this.connected && this.gameMode === 'tdm' && (killer.team === 'CT' || killer.team === 'T')) {
           this.incrementLocalTeamScore(killer.team);
         }
@@ -5280,7 +5833,9 @@ export class CSGameEngine {
 
     if (this.player.hp <= 0) {
       this.player.deaths += 1;
-      this.player.score -= ECONOMY.DEATH_PENALTY;
+      if (this.gameMode !== 'extraction') {
+        this.player.score -= ECONOMY.DEATH_PENALTY;
+      }
       this.sendWs({ type: 'botScore', delta: -ECONOMY.DEATH_PENALTY, isHead: false });
       if (!this.connected && this.gameMode === 'tdm') {
         this.incrementLocalTeamScore(this.player.team === 'CT' ? 'T' : 'CT');
@@ -5311,8 +5866,74 @@ export class CSGameEngine {
     this.emitHud(true);
   }
 
+  private triggerBotTacticalRoll(
+    bot: CombatEntity,
+    threatPos: THREE.Vector3 | null,
+    reactive: boolean
+  ): boolean {
+    if (!bot.alive || bot.blindTimer > 0 || bot.botRollTimer >= 0 || bot.botRollCooldown > 0) {
+      return false;
+    }
+    let yaw = bot.yaw;
+    if (threatPos) {
+      const dx = threatPos.x - bot.pos.x;
+      const dz = threatPos.z - bot.pos.z;
+      if (dx * dx + dz * dz > 0.04) {
+        yaw = Math.atan2(-dx, -dz);
+        bot.yaw = yaw;
+      }
+    }
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+
+    // 0=Forward, 1=Backward, 2=Left, 3=Right
+    const candidates: Array<0 | 1 | 2 | 3> = reactive
+      ? Math.random() < 0.5
+        ? [2, 3, 1, 0]
+        : [3, 2, 1, 0]
+      : Math.random() < 0.45
+        ? [2, 3, 0, 1]
+        : Math.random() < 0.78
+          ? [3, 2, 0, 1]
+          : [0, 2, 3, 1];
+
+    const limits = field(this.mapId);
+    for (const dir of candidates) {
+      const vx = dir === 0 ? fwdX : dir === 1 ? -fwdX : dir === 2 ? -rightX : rightX;
+      const vz = dir === 0 ? fwdZ : dir === 1 ? -fwdZ : dir === 2 ? -rightZ : rightZ;
+      // Probe 1.3m and 2.5m ahead so bot always rolls into clear walkable terrain
+      let clear = true;
+      for (const dist of [1.25, 2.4]) {
+        const px = bot.pos.x + vx * dist;
+        const pz = bot.pos.z + vz * dist;
+        if (
+          Math.abs(px) >= limits.limitX - 0.5 ||
+          Math.abs(pz) >= limits.limitZ - 0.5 ||
+          this.checkAabb(px, 0.12, pz, 1.72, 0.64) ||
+          this.hitsRampUnderside(px, 0, pz, 1.72, 0.64)
+        ) {
+          clear = false;
+          break;
+        }
+      }
+      if (clear) {
+        bot.botRollDir = dir;
+        bot.botRollVecX = vx;
+        bot.botRollVecZ = vz;
+        bot.botRollTimer = 0;
+        bot.botRollCooldown = reactive ? 3.8 + Math.random() * 2.6 : 4.8 + Math.random() * 3.8;
+        return true;
+      }
+    }
+    bot.botRollCooldown = 1.4;
+    return false;
+  }
+
   private updateEntities(dt: number) {
     const safeDt = Math.max(dt, 0.001);
+    const BOT_ROLL_DURATION = 0.64;
     this.entities.forEach((ent) => {
       if (!ent.isBot) {
         if (!ent.alive) {
@@ -5349,6 +5970,9 @@ export class CSGameEngine {
       if (ent.blindTimer > 0) {
         ent.blindTimer = Math.max(0, ent.blindTimer - dt);
       }
+      if (ent.botRollCooldown > 0) {
+        ent.botRollCooldown = Math.max(0, ent.botRollCooldown - dt);
+      }
 
       ent.aiTimer -= dt;
       if (ent.aiTimer <= 0) {
@@ -5361,12 +5985,37 @@ export class CSGameEngine {
 
       const prevBotX = ent.pos.x;
       const prevBotZ = ent.pos.z;
-      const closing=ent.pos.distanceTo(this.player.pos)>27 && ent.blindTimer<=0;
-      const speed=ent.blindTimer>0?1.8:closing?7.6:4.2;
-      ent.tactical=closing ? 1+Math.floor((ent.walkPhase%4.41)/4.41*99) : 0;
-      const step = speed * dt;
-      let nx = ent.pos.x + ent.aiDir.x * step;
-      let nz = ent.pos.z + ent.aiDir.z * step;
+      const rolling = ent.botRollTimer >= 0;
+      let nx = ent.pos.x;
+      let nz = ent.pos.z;
+
+      if (rolling) {
+        ent.botRollTimer += dt;
+        const q = THREE.MathUtils.clamp(ent.botRollTimer / BOT_ROLL_DURATION, 0, 1);
+        const baseCode =
+          ent.botRollDir === 0
+            ? 101
+            : ent.botRollDir === 1
+              ? 301
+              : ent.botRollDir === 2
+                ? 401
+                : 501;
+        ent.tactical = baseCode + Math.min(99, Math.floor(q * 99));
+        const rollSpeed = 4.2 + 7.4 * Math.sin(Math.PI * q);
+        nx += ent.botRollVecX * rollSpeed * dt;
+        nz += ent.botRollVecZ * rollSpeed * dt;
+        if (ent.botRollTimer >= BOT_ROLL_DURATION) {
+          ent.botRollTimer = -1;
+          ent.tactical = 0;
+        }
+      } else {
+        const closing = ent.pos.distanceTo(this.player.pos) > 27 && ent.blindTimer <= 0;
+        const speed = ent.blindTimer > 0 ? 1.8 : closing ? 7.6 : 4.2;
+        ent.tactical = closing ? 1 + Math.floor(((ent.walkPhase % 4.41) / 4.41) * 99) : 0;
+        const step = speed * dt;
+        nx += ent.aiDir.x * step;
+        nz += ent.aiDir.z * step;
+      }
 
       // Soft entity-entity & entity-player radial separation so operators never clip through each other
       const minSep = 1.02;
@@ -5400,20 +6049,24 @@ export class CSGameEngine {
       ) {
         ent.pos.x = nx;
         ent.pos.z = nz;
-        ent.walkPhase += dt * 9;
+        if (!rolling) ent.walkPhase += dt * 9;
       } else {
+        if (rolling) {
+          ent.botRollTimer = -1;
+          ent.tactical = 0;
+        }
         ent.aiTimer = 0;
       }
 
       const botMoved = Math.hypot(ent.pos.x - prevBotX, ent.pos.z - prevBotZ);
       ent.moveSpeed = THREE.MathUtils.damp(ent.moveSpeed, botMoved / safeDt, 12, dt);
 
-      // Find nearest hostile target (respecting TDM teams: allied bots fight enemy bots!)
+      // Find nearest hostile target (respecting TDM teams and Extraction 4-player squads!)
       let targetPos: THREE.Vector3 | null = null;
       let targetEntity: CombatEntity | 'player' | null = null;
       let bestDist = this.mapId==='dust2'?54:this.mapId==='warehouse'?29:40;
 
-      const playerIsHostile = this.gameMode !== 'tdm' || ent.team !== this.player.team;
+      const playerIsHostile = !this.isFriendlyEntity(ent);
       if (this.playMode === 'playing' && this.player.alive && playerIsHostile) {
         const dPlayer = ent.pos.distanceTo(this.player.pos);
         if (dPlayer < bestDist) {
@@ -5425,7 +6078,12 @@ export class CSGameEngine {
 
       this.entities.forEach((other) => {
         if (other === ent || !other.alive || !other.isBot) return;
-        const hostile = this.gameMode !== 'tdm' || other.team !== ent.team;
+        const hostile =
+          this.gameMode === 'tdm'
+            ? other.team !== ent.team
+            : this.gameMode === 'extraction'
+              ? other.squadId !== ent.squadId
+              : true;
         if (!hostile) return;
         const dOther = ent.pos.distanceTo(other.pos);
         if (dOther < bestDist) {
@@ -5440,7 +6098,7 @@ export class CSGameEngine {
       } else if (targetPos) {
         _tmpVecB.subVectors(targetPos, ent.pos);
         ent.yaw = Math.atan2(-_tmpVecB.x, -_tmpVecB.z);
-      } else {
+      } else if (!rolling) {
         ent.yaw = Math.atan2(-ent.aiDir.x, -ent.aiDir.z);
       }
 
@@ -5461,6 +6119,15 @@ export class CSGameEngine {
             const wallHits = this.raycaster.intersectObjects(this.wallMeshes, false);
 
             if (wallHits.length === 0) {
+              // Periodic combat tactical dodge-roll when engaging at close/mid range
+              if (
+                bestDist < 26 &&
+                ent.botRollTimer < 0 &&
+                ent.botRollCooldown <= 0 &&
+                Math.random() < 0.38
+              ) {
+                this.triggerBotTacticalRoll(ent, targetPos, false);
+              }
               ent.triggerFireAnim();
               const aimEnd = _tmpVecC
                 .clone()
@@ -5472,13 +6139,15 @@ export class CSGameEngine {
                   )
                 );
               this.spawnTracer(_tmpVecA.clone(), aimEnd, 0xffe066);
+              const botWKey = (ent.weaponKey in WEAPONS ? ent.weaponKey : 'ak47') as WeaponKey;
+              const botWName = WEAPONS[botWKey].name;
               const dToMe = ent.pos.distanceTo(this.player.pos);
-              audioEngine.playShot('ak47', Math.max(0.03, 0.25 * (1 - dToMe / 55)));
+              audioEngine.playShot(botWKey, Math.max(0.03, 0.25 * (1 - dToMe / 55)));
               if (Math.random() < 0.32) {
                 if (targetEntity === 'player') {
-                  this.applyLocalDamage(15, ent.name, ent.team, 'AK-47', false);
+                  this.applyLocalDamage(15, ent.name, ent.team, botWName, false);
                 } else {
-                  this.applyDamageToBot(targetEntity, 26, false, 'AK-47', ent);
+                  this.applyDamageToBot(targetEntity, 26, false, botWName, ent);
                 }
               }
             }
@@ -6138,10 +6807,12 @@ export class CSGameEngine {
         id: this.player.id || 'local',
         name: this.player.name,
         team: this.player.team,
+        squadId: this.gameMode === 'extraction' ? this.player.squadId : undefined,
         isSelf: true,
         isBot: false,
         alive: this.player.alive,
         score: this.player.score,
+        pendingScore: this.gameMode === 'extraction' ? this.pendingScore : undefined,
         kills: this.player.kills,
         deaths: this.player.deaths,
         headshots: this.player.headshots,
@@ -6152,10 +6823,15 @@ export class CSGameEngine {
         id: ent.id,
         name: ent.name,
         team: ent.team,
+        squadId: this.gameMode === 'extraction' ? ent.squadId : undefined,
         isSelf: false,
         isBot: ent.isBot,
         alive: ent.alive,
         score: ent.score,
+        pendingScore:
+          this.gameMode === 'extraction' && !ent.isBot
+            ? (this.entityPendingScores.get(ent.id) ?? 0)
+            : undefined,
         kills: ent.kills,
         deaths: ent.deaths,
         headshots: ent.headshots,
@@ -6163,6 +6839,80 @@ export class CSGameEngine {
     });
     rows.sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
     return rows;
+  }
+
+  private isSegmentBlockedBySmoke(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    if (this.smokeClouds.length === 0) return false;
+    const abX = b.x - a.x;
+    const abY = b.y - a.y;
+    const abZ = b.z - a.z;
+    const abLenSq = abX * abX + abY * abY + abZ * abZ;
+    if (abLenSq < 0.0001) return false;
+    for (let i = 0; i < this.smokeClouds.length; i++) {
+      const s = this.smokeClouds[i];
+      const t = THREE.MathUtils.clamp(
+        ((s.center.x - a.x) * abX + (s.center.y - a.y) * abY + (s.center.z - a.z) * abZ) / abLenSq,
+        0,
+        1
+      );
+      const cx = a.x + abX * t - s.center.x;
+      const cy = a.y + abY * t - s.center.y;
+      const cz = a.z + abZ * t - s.center.z;
+      const r = s.radius * 0.88;
+      if (cx * cx + cy * cy + cz * cz <= r * r) return true;
+    }
+    return false;
+  }
+
+  private isEntityInPlayerFOV(ent: CombatEntity): boolean {
+    const eyeX = this.player.pos.x;
+    const eyeY = this.player.pos.y + this.player.eyeHeight;
+    const eyeZ = this.player.pos.z;
+    const targetY = ent.pos.y + (ent.crouching ? 0.92 : 1.38);
+    const dx = ent.pos.x - eyeX;
+    const dy = targetY - eyeY;
+    const dz = ent.pos.z - eyeZ;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > 95) return false;
+    if (dist < 0.35) return true;
+
+    const cosP = Math.cos(this.player.pitch);
+    const fwdX = -Math.sin(this.player.yaw) * cosP;
+    const fwdY = Math.sin(this.player.pitch);
+    const fwdZ = -Math.cos(this.player.yaw) * cosP;
+    const dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / dist;
+    // ~126° horizontal/cone FOV (cos 63° ≈ 0.454), matching wide viewport camera
+    if (dot < 0.454) return false;
+
+    _tmpVecA.set(eyeX, eyeY, eyeZ);
+    _tmpVecB.set(ent.pos.x, targetY, ent.pos.z);
+    if (this.isSegmentBlockedBySmoke(_tmpVecA, _tmpVecB)) return false;
+
+    const prevFar = this.raycaster.far;
+    this.raycaster.near = 0.1;
+    this.raycaster.far = Math.max(0.1, dist - 0.35);
+    this.raycaster.set(_tmpVecA, _tmpVecC.set(dx / dist, dy / dist, dz / dist));
+    const chestHits = this.raycaster.intersectObjects(this.wallMeshes, false);
+    if (chestHits.length === 0) {
+      this.raycaster.far = prevFar;
+      return true;
+    }
+
+    // Secondary head-peek LOS check so partially exposed enemies behind cover still show when seen
+    const headY = ent.pos.y + (ent.crouching ? 1.26 : 1.74);
+    const hdy = headY - eyeY;
+    const hDist = Math.hypot(dx, hdy, dz);
+    _tmpVecB.set(ent.pos.x, headY, ent.pos.z);
+    if (!this.isSegmentBlockedBySmoke(_tmpVecA, _tmpVecB)) {
+      this.raycaster.far = Math.max(0.1, hDist - 0.35);
+      this.raycaster.set(_tmpVecA, _tmpVecC.set(dx / hDist, hdy / hDist, dz / hDist));
+      const headHits = this.raycaster.intersectObjects(this.wallMeshes, false);
+      this.raycaster.far = prevFar;
+      return headHits.length === 0;
+    }
+
+    this.raycaster.far = prevFar;
+    return false;
   }
 
   private buildRadarBlips(): RadarBlip[] {
@@ -6199,11 +6949,26 @@ export class CSGameEngine {
     });
     this.entities.forEach((ent) => {
       if (!ent.alive) return;
+      const friendly = this.isFriendlyEntity(ent);
+      if (this.gameMode === 'tdm' || this.gameMode === 'extraction') {
+        if (friendly) {
+          blips.push({ id: ent.id, x: ent.pos.x, z: ent.pos.z, kind: 'ally' });
+        } else if (this.isEntityInPlayerFOV(ent)) {
+          blips.push({ id: ent.id, x: ent.pos.x, z: ent.pos.z, kind: 'enemy' });
+        }
+        return;
+      }
+      if (this.gameMode === 'ffa') {
+        if (this.isEntityInPlayerFOV(ent)) {
+          blips.push({ id: ent.id, x: ent.pos.x, z: ent.pos.z, kind: 'enemy' });
+        }
+        return;
+      }
       blips.push({
         id: ent.id,
         x: ent.pos.x,
         z: ent.pos.z,
-        kind: this.isFriendlyEntity(ent) ? 'ally' : 'enemy',
+        kind: friendly ? 'ally' : 'enemy',
       });
     });
     this.smokeClouds.forEach((s, i) => {
@@ -6305,6 +7070,7 @@ export class CSGameEngine {
       mapId: this.mapId,
       gameMode: this.gameMode,
       playerTeam: this.player.team,
+      playerSquad: this.player.squadId,
       ctScore: this.ctScore,
       tScore: this.tScore,
       teamWinner: this.teamWinner,
@@ -6338,6 +7104,7 @@ export class CSGameEngine {
       inStorm: this.inStorm,
       backpackItems: this.backpackItems,
       backpackValue: this.backpackValue,
+      pendingScore: this.pendingScore,
       stashTotal: this.stashTotal,
       nearbyLootLabel: this.nearbyNukeDrop
         ? '☢ 核能激光炮空投箱 (1发穿障)'
@@ -6346,6 +7113,11 @@ export class CSGameEngine {
       extractProgress: this.extractProgress,
       extractZoneName: this.extractZoneName,
       extractionSummary: this.extractionSummary,
+      raidEndedCountdown:
+        this.gameMode === 'extraction' && this.raidEndedUntil > now
+          ? Math.max(1, Math.ceil((this.raidEndedUntil - now) / 1000))
+          : 0,
+      raidFinalBoard: this.raidFinalBoard,
       keyBindings: { ...this.keyBindings },
       sniperInstability: this.sniperInstability,
       scopeSwayX: this.scopeSwayX,
@@ -6394,7 +7166,10 @@ export class CSGameEngine {
 
     this.syncInterval = window.setInterval(() => {
       if (this.playMode === 'playing' && this.player.id && this.player.alive) {
-        const activeKey = this.getActiveWeaponKey() || 'usps';
+        const heldItem =
+          this.loadout.activeSlot === 4
+            ? `grenade_${this.loadout.activeGrenade}`
+            : this.getActiveWeaponKey() || 'usps';
         this.sendWs({
           type: 'state',
           x: this.player.pos.x,
@@ -6403,8 +7178,9 @@ export class CSGameEngine {
           yaw: this.player.yaw,
           pitch: this.player.pitch,
           crouching: this.player.crouching,
+          airborne: !this.player.onGround,
           ...(this.footwork.net?{m:this.footwork.net}:{}),
-          weaponKey: activeKey,
+          weaponKey: heldItem,
         });
       }
     }, 40);
@@ -6490,8 +7266,7 @@ export class CSGameEngine {
 
   private handleMouseDown = (e: MouseEvent) => {
     if (this.isTouchControlsActive()) return;
-    if (this.footwork.blocked) return;
-    this.footwork.cancelRun();
+    if (!this.footwork.blocked) this.footwork.cancelRun();
     if (this.playMode !== 'playing' || this.buyMenuOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.renderer?.domElement) return;

@@ -59,18 +59,20 @@ export function rollLootReward(tier: LootTier): LootItem[] {
     });
 
     // Top-tier weapon
-    const topGuns = ['awp', 'ak47', 'negev', 'm4a1s'] as const;
+    const topGuns = ['awp', 'scar20', 'aug', 'ak47', 'negev', 'm4a1s', 'ssg08'] as const;
     const gun = topGuns[Math.floor(Math.random() * topGuns.length)];
+    const topLabels: Record<(typeof topGuns)[number], string> = {
+      awp: 'AWP 狙击步枪',
+      scar20: 'SCAR-20 连发狙击',
+      aug: 'AUG A3 光学步枪',
+      ak47: 'AK-47 突击步枪',
+      negev: 'Negev 轻机枪',
+      m4a1s: 'M4A1-S 消音步枪',
+      ssg08: 'SSG 08 鸟狙',
+    };
     items.push({
       id: mkId(),
-      name:
-        gun === 'awp'
-          ? 'AWP 狙击步枪'
-          : gun === 'ak47'
-            ? 'AK-47 突击步枪'
-            : gun === 'negev'
-              ? 'Negev 轻机枪'
-              : 'M4A1-S 消音步枪',
+      name: topLabels[gun],
       value: 350,
       tier: 3,
       kind: 'weapon',
@@ -110,18 +112,21 @@ export function rollLootReward(tier: LootTier): LootItem[] {
     });
 
     // Mid-tier weapon
-    const midGuns = ['m4a1s', 'ak47', 'p90', 'deagle'] as const;
+    const midGuns = ['famas', 'm4a1s', 'ak47', 'p90', 'xm1014', 'ssg08', 'deagle', 'revolver'] as const;
     const gun = midGuns[Math.floor(Math.random() * midGuns.length)];
+    const midLabels: Record<(typeof midGuns)[number], string> = {
+      famas: 'FAMAS F1 步枪',
+      m4a1s: 'M4A1-S 消音步枪',
+      ak47: 'AK-47 突击步枪',
+      p90: 'P90 冲锋枪',
+      xm1014: 'XM1014 连发霰弹枪',
+      ssg08: 'SSG 08 鸟狙',
+      deagle: 'Desert Eagle 沙鹰',
+      revolver: 'R8 Revolver 左轮',
+    };
     items.push({
       id: mkId(),
-      name:
-        gun === 'p90'
-          ? 'P90 冲锋枪'
-          : gun === 'deagle'
-            ? 'Desert Eagle 沙鹰'
-            : gun === 'ak47'
-              ? 'AK-47 突击步枪'
-              : 'M4A1-S 消音步枪',
+      name: midLabels[gun],
       value: 240,
       tier: 2,
       kind: 'weapon',
@@ -164,11 +169,18 @@ export function rollLootReward(tier: LootTier): LootItem[] {
 
     const roll = Math.random();
     if (roll < 0.42) {
-      const lightGuns = ['mp9', 'nova', 'glock'] as const;
+      const lightGuns = ['mac10', 'mp9', 'nova', 'glock', 'fiveseven'] as const;
       const gun = lightGuns[Math.floor(Math.random() * lightGuns.length)];
+      const lightLabels: Record<(typeof lightGuns)[number], string> = {
+        mac10: 'MAC-10 冲锋枪',
+        mp9: 'MP9 冲锋枪',
+        nova: 'Nova 霰弹枪',
+        glock: 'Glock-18 手枪',
+        fiveseven: 'Five-SeveN 穿甲手枪',
+      };
       items.push({
         id: mkId(),
-        name: gun === 'mp9' ? 'MP9 冲锋枪' : gun === 'nova' ? 'Nova 霰弹枪' : 'Glock-18 手枪',
+        name: lightLabels[gun],
         value: 140,
         tier: 1,
         kind: 'weapon',

@@ -15,6 +15,20 @@ export type TeamChoice = 'auto' | 'CT' | 'T';
 
 export type TeamId = 'CT' | 'T';
 
+export type SquadId = 1 | 2 | 3 | 4;
+
+export type SquadChoice = 'auto' | SquadId;
+
+export const SQUAD_META: Record<
+  SquadId,
+  { id: SquadId; name: string; shortName: string; color: string; bgHex: string }
+> = {
+  1: { id: 1, name: '1队 · 蓝翼小队', shortName: '1队', color: '#5bc0eb', bgHex: 'rgba(13, 46, 68, 0.88)' },
+  2: { id: 2, name: '2队 · 赤焰小队', shortName: '2队', color: '#ff7d4d', bgHex: 'rgba(84, 24, 20, 0.88)' },
+  3: { id: 3, name: '3队 · 翠风小队', shortName: '3队', color: '#6ee7b7', bgHex: 'rgba(12, 58, 46, 0.88)' },
+  4: { id: 4, name: '4队 · 金隼小队', shortName: '4队', color: '#ffd166', bgHex: 'rgba(78, 52, 16, 0.88)' },
+};
+
 export type LootTier = 1 | 2 | 3;
 
 export interface LootItem {
@@ -94,14 +108,22 @@ export const MAPS: Record<MapId, MapMeta> = {
 export type WeaponKey =
   | 'usps'
   | 'glock'
+  | 'fiveseven'
   | 'deagle'
-  | 'nova'
+  | 'revolver'
+  | 'mac10'
   | 'mp9'
+  | 'nova'
+  | 'xm1014'
   | 'p90'
+  | 'famas'
   | 'm4a1s'
   | 'ak47'
+  | 'aug'
   | 'negev'
+  | 'ssg08'
   | 'awp'
+  | 'scar20'
   | 'laser_cannon'
   | 'knife';
 
@@ -190,6 +212,29 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     range: 115,
     reloadMs: 1100,
   },
+  fiveseven: {
+    key: 'fiveseven',
+    slot: 2,
+    name: 'Five-SeveN',
+    shortName: 'FN57',
+    subtitle: '20发高穿甲手枪 · 近中距爆头利器',
+    kind: 'pistol',
+    cost: 250,
+    damage: 30,
+    headshotDamage: 92,
+    fireRateMs: 145,
+    magSize: 20,
+    maxReserve: 80,
+    baseSpread: 0.0042,
+    recoilPitch: 0.022,
+    recoilYaw: 0.0055,
+    recoilResetRate: 13.5,
+    moveInaccuracyScale: 0.55,
+    tracerColor: 0xbae6fd,
+    auto: false,
+    range: 130,
+    reloadMs: 1180,
+  },
   deagle: {
     key: 'deagle',
     slot: 2,
@@ -212,6 +257,65 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     auto: false,
     range: 145,
     reloadMs: 1280,
+  },
+  revolver: {
+    key: 'revolver',
+    slot: 2,
+    name: 'R8 Revolver',
+    shortName: 'R8 左轮',
+    subtitle: '重型左轮手炮 · 超高单发破甲伤害',
+    kind: 'pistol',
+    cost: 350,
+    damage: 68,
+    headshotDamage: 142,
+    fireRateMs: 420,
+    magSize: 8,
+    maxReserve: 32,
+    baseSpread: 0.0026,
+    recoilPitch: 0.082,
+    recoilYaw: 0.012,
+    recoilResetRate: 4.6,
+    moveInaccuracyScale: 1.05,
+    tracerColor: 0xf59e0b,
+    auto: false,
+    range: 165,
+    reloadMs: 1550,
+  },
+  mac10: {
+    key: 'mac10',
+    slot: 1,
+    name: 'MAC-10',
+    shortName: 'MAC-10',
+    subtitle: '超高射速轻型冲锋枪 · 极速突脸',
+    kind: 'smg',
+    cost: 350,
+    damage: 22,
+    headshotDamage: 68,
+    fireRateMs: 62,
+    magSize: 30,
+    maxReserve: 120,
+    baseSpread: 0.0092,
+    recoilPitch: 0.018,
+    recoilYaw: 0.011,
+    recoilResetRate: 12.5,
+    moveInaccuracyScale: 0.34,
+    falloffStart: 24,
+    tracerColor: 0xfde047,
+    sprayPattern: [
+      [0.0, 0.0],
+      [0.014, 0.005],
+      [0.03, -0.006],
+      [0.044, 0.012],
+      [0.056, 0.02],
+      [0.064, 0.006],
+      [0.068, -0.016],
+      [0.07, -0.024],
+      [0.072, -0.008],
+      [0.072, 0.018],
+    ],
+    auto: true,
+    range: 98,
+    reloadMs: 1200,
   },
   mp9: {
     key: 'mp9',
@@ -274,6 +378,31 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     range: 42,
     reloadMs: 1650,
   },
+  xm1014: {
+    key: 'xm1014',
+    slot: 1,
+    name: 'XM1014 连喷',
+    shortName: 'XM1014',
+    subtitle: '全自动 6 发弹丸连喷 · 巷战清点神器',
+    kind: 'shotgun',
+    cost: 520,
+    damage: 16,
+    headshotDamage: 30,
+    pellets: 6,
+    fireRateMs: 310,
+    magSize: 7,
+    maxReserve: 35,
+    baseSpread: 0.064,
+    recoilPitch: 0.056,
+    recoilYaw: 0.015,
+    recoilResetRate: 7.8,
+    moveInaccuracyScale: 0.52,
+    falloffStart: 12,
+    tracerColor: 0xfb923c,
+    auto: true,
+    range: 38,
+    reloadMs: 1750,
+  },
   p90: {
     key: 'p90',
     slot: 1,
@@ -311,6 +440,41 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     auto: true,
     range: 118,
     reloadMs: 1600,
+  },
+  famas: {
+    key: 'famas',
+    slot: 1,
+    name: 'FAMAS F1',
+    shortName: 'FAMAS',
+    subtitle: '高射速经济步枪 · 稳定短点射',
+    kind: 'rifle',
+    cost: 500,
+    damage: 29,
+    headshotDamage: 90,
+    fireRateMs: 88,
+    magSize: 25,
+    maxReserve: 75,
+    baseSpread: 0.0044,
+    recoilPitch: 0.022,
+    recoilYaw: 0.007,
+    recoilResetRate: 12.2,
+    moveInaccuracyScale: 0.92,
+    tracerColor: 0xe2e8f0,
+    sprayPattern: [
+      [0.0, 0.0],
+      [0.012, -0.002],
+      [0.026, 0.003],
+      [0.04, 0.008],
+      [0.052, -0.005],
+      [0.06, -0.014],
+      [0.064, -0.008],
+      [0.066, 0.009],
+      [0.068, 0.016],
+      [0.068, 0.004],
+    ],
+    auto: true,
+    range: 155,
+    reloadMs: 1380,
   },
   m4a1s: {
     key: 'm4a1s',
@@ -390,6 +554,44 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     range: 170,
     reloadMs: 1450,
   },
+  aug: {
+    key: 'aug',
+    slot: 1,
+    name: 'AUG A3',
+    shortName: 'AUG 光学步枪',
+    subtitle: '配战术瞄镜 · 中远距稳健连射',
+    kind: 'rifle',
+    cost: 780,
+    damage: 33,
+    headshotDamage: 102,
+    fireRateMs: 98,
+    magSize: 30,
+    maxReserve: 90,
+    baseSpread: 0.0042,
+    scopedSpread: 0.0014,
+    recoilPitch: 0.023,
+    recoilYaw: 0.0065,
+    recoilResetRate: 11.8,
+    moveInaccuracyScale: 1.0,
+    tracerColor: 0x86efac,
+    sprayPattern: [
+      [0.0, 0.0],
+      [0.011, 0.001],
+      [0.024, 0.003],
+      [0.038, -0.002],
+      [0.05, -0.009],
+      [0.058, -0.014],
+      [0.062, -0.006],
+      [0.064, 0.008],
+      [0.065, 0.015],
+      [0.065, 0.006],
+      [0.064, -0.005],
+    ],
+    auto: true,
+    canScope: true,
+    range: 185,
+    reloadMs: 1520,
+  },
   negev: {
     key: 'negev',
     slot: 1,
@@ -427,6 +629,31 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     range: 155,
     reloadMs: 2250,
   },
+  ssg08: {
+    key: 'ssg08',
+    slot: 1,
+    name: 'SSG 08 鸟狙',
+    shortName: 'SSG 08',
+    subtitle: '轻便高机动狙击 · 爆头必杀',
+    kind: 'sniper',
+    cost: 650,
+    damage: 78,
+    headshotDamage: 195,
+    fireRateMs: 980,
+    magSize: 10,
+    maxReserve: 40,
+    baseSpread: 0.064,
+    scopedSpread: 0.0005,
+    recoilPitch: 0.065,
+    recoilYaw: 0.01,
+    recoilResetRate: 7.2,
+    moveInaccuracyScale: 1.65,
+    tracerColor: 0xe0f2fe,
+    auto: false,
+    canScope: true,
+    range: 220,
+    reloadMs: 1650,
+  },
   awp: {
     key: 'awp',
     slot: 1,
@@ -451,6 +678,31 @@ export const WEAPONS: Record<WeaponKey, WeaponSpec> = {
     canScope: true,
     range: 240,
     reloadMs: 1950,
+  },
+  scar20: {
+    key: 'scar20',
+    slot: 1,
+    name: 'SCAR-20 连狙',
+    shortName: 'SCAR-20',
+    subtitle: '20发半自动狙击步枪 · 火力封锁线',
+    kind: 'sniper',
+    cost: 1150,
+    damage: 62,
+    headshotDamage: 150,
+    fireRateMs: 265,
+    magSize: 20,
+    maxReserve: 60,
+    baseSpread: 0.072,
+    scopedSpread: 0.0009,
+    recoilPitch: 0.052,
+    recoilYaw: 0.011,
+    recoilResetRate: 7.6,
+    moveInaccuracyScale: 2.05,
+    tracerColor: 0xfef08a,
+    auto: true,
+    canScope: true,
+    range: 230,
+    reloadMs: 1900,
   },
   laser_cannon: {
     key: 'laser_cannon',
@@ -560,14 +812,22 @@ export const GRENADES: Record<GrenadeType, GrenadeSpec> = {
 
 export type BuyItemId =
   | 'glock'
+  | 'fiveseven'
   | 'deagle'
+  | 'revolver'
+  | 'mac10'
   | 'mp9'
   | 'nova'
+  | 'xm1014'
   | 'p90'
+  | 'famas'
   | 'm4a1s'
   | 'ak47'
+  | 'aug'
   | 'negev'
+  | 'ssg08'
   | 'awp'
+  | 'scar20'
   | 'armor'
   | 'smoke'
   | 'flash'
@@ -576,7 +836,7 @@ export type BuyItemId =
 
 export interface BuyCatalogItem {
   id: BuyItemId;
-  category: 'pistols' | 'smg_shotgun' | 'rifles' | 'gear' | 'grenades';
+  category: 'pistols' | 'smg_shotgun' | 'rifles' | 'heavy_sniper' | 'gear' | 'grenades';
   name: string;
   subtitle: string;
   cost: number;
@@ -585,14 +845,22 @@ export interface BuyCatalogItem {
 
 export const BUY_CATALOG: BuyCatalogItem[] = [
   { id: 'glock', category: 'pistols', name: 'Glock-18 手枪', subtitle: '20发高弹容 · 快速点射', cost: 200, hotkey: '1' },
+  { id: 'fiveseven', category: 'pistols', name: 'Five-SeveN 穿甲手枪', subtitle: '20发高穿甲 · 近中距爆头利器', cost: 250 },
   { id: 'deagle', category: 'pistols', name: 'Desert Eagle 沙鹰', subtitle: '.50 AE 重型手枪 · 高爆头伤害', cost: 300, hotkey: '2' },
-  { id: 'mp9', category: 'smg_shotgun', name: 'MP9 冲锋枪', subtitle: '超高射速 · 移动射击稳定', cost: 400, hotkey: '3' },
+  { id: 'revolver', category: 'pistols', name: 'R8 Revolver 左轮', subtitle: '8发重型左轮手炮 · 超高单发伤害', cost: 350 },
+  { id: 'mac10', category: 'smg_shotgun', name: 'MAC-10 冲锋枪', subtitle: '极速射速 · 贴脸突击利器', cost: 350 },
+  { id: 'mp9', category: 'smg_shotgun', name: 'MP9 冲锋枪', subtitle: '高射速 · 移动射击稳定', cost: 400, hotkey: '3' },
   { id: 'nova', category: 'smg_shotgun', name: 'Nova 霰弹枪', subtitle: '8发弹丸散射 · 近战一喷秒杀', cost: 450, hotkey: '4' },
+  { id: 'xm1014', category: 'smg_shotgun', name: 'XM1014 连喷', subtitle: '全自动 6 发弹丸 · 巷战清点', cost: 520 },
   { id: 'p90', category: 'smg_shotgun', name: 'P90 冲锋枪', subtitle: '50发大弹匣 · 跑打压制神器', cost: 550, hotkey: '5' },
+  { id: 'famas', category: 'rifles', name: 'FAMAS F1 步枪', subtitle: '高射速经济步枪 · 稳定短点射', cost: 500 },
   { id: 'm4a1s', category: 'rifles', name: 'M4A1-S 消音步枪', subtitle: '极低后坐力 · 精准消音连射', cost: 600, hotkey: '6' },
-  { id: 'ak47', category: 'rifles', name: 'AK-47 突击步枪', subtitle: '经典高伤害 · 一枪爆头', cost: 700, hotkey: '7' },
-  { id: 'negev', category: 'rifles', name: 'Negev 轻机枪', subtitle: '100发重火力弹链持续扫射', cost: 850, hotkey: '8' },
-  { id: 'awp', category: 'rifles', name: 'AWP 狙击步枪', subtitle: '无盲射准星 · 急停开镜瞬杀', cost: 1000, hotkey: '9' },
+  { id: 'ak47', category: 'rifles', name: 'AK-47 突击步枪', subtitle: '经典 7 字弹道 · 一枪爆头', cost: 700, hotkey: '7' },
+  { id: 'aug', category: 'rifles', name: 'AUG A3 光学步枪', subtitle: '带战术倍镜 · 精准中远距压制', cost: 780 },
+  { id: 'ssg08', category: 'heavy_sniper', name: 'SSG 08 鸟狙', subtitle: '10发高机动狙击 · 轻便爆头秒杀', cost: 650 },
+  { id: 'negev', category: 'heavy_sniper', name: 'Negev 轻机枪', subtitle: '100发重火力弹链持续扫射', cost: 850, hotkey: '8' },
+  { id: 'awp', category: 'heavy_sniper', name: 'AWP 狙击步枪', subtitle: '无盲射准星 · 急停开镜瞬杀', cost: 1000, hotkey: '9' },
+  { id: 'scar20', category: 'heavy_sniper', name: 'SCAR-20 连狙', subtitle: '20发半自动连发狙击 · 封锁通道', cost: 1150 },
   { id: 'armor', category: 'gear', name: '全套防弹衣 + 头盔', subtitle: '补满 100 护甲并装备头盔减伤', cost: 250, hotkey: '0' },
   { id: 'smoke', category: 'grenades', name: '烟雾弹 Smoke', subtitle: '浓烟封锁视野与 AI 索敌', cost: 150 },
   { id: 'flash', category: 'grenades', name: '闪光弹 Flashbang', subtitle: '爆闪致盲视野内敌人与 AI', cost: 150 },
@@ -615,6 +883,7 @@ export interface RoomSummary {
   botCount: number;
   ctCount: number;
   tCount: number;
+  squadCounts?: [number, number, number, number];
   count: number;
   max: number;
 }
@@ -628,8 +897,10 @@ export interface KillFeedEntry {
   id: string;
   killerName: string;
   killerTeam: 'CT' | 'T' | 'BOT';
+  killerSquad?: SquadId;
   victimName: string;
   victimTeam: 'CT' | 'T' | 'BOT';
+  victimSquad?: SquadId;
   weapon: string;
   isHead: boolean;
   timestamp: number;
@@ -639,10 +910,12 @@ export interface ScoreboardRow {
   id: string;
   name: string;
   team: 'CT' | 'T' | 'BOT';
+  squadId?: SquadId;
   isSelf: boolean;
   isBot: boolean;
   alive: boolean;
   score: number;
+  pendingScore?: number;
   kills: number;
   deaths: number;
   headshots: number;
@@ -708,6 +981,7 @@ export interface HudSnapshot {
   mapId: MapId;
   gameMode: GameMode;
   playerTeam: TeamId;
+  playerSquad: SquadId;
   ctScore: number;
   tScore: number;
   teamWinner: TeamId | null;
@@ -740,7 +1014,7 @@ export interface HudSnapshot {
   sniperInstability: number;
   scopeSwayX: number;
   scopeSwayY: number;
-  globalBroadcast: { text: string; tone: 'nuke' | 'claimed' } | null;
+  globalBroadcast: { text: string; tone: 'nuke' | 'claimed' | 'extract' } | null;
   nukeDropStatus: { zoneName: string; claimedBy: string | null } | null;
   // Extraction ("搜/打/撤") state
   raidTimeLeft: number;
@@ -748,12 +1022,15 @@ export interface HudSnapshot {
   inStorm: boolean;
   backpackItems: LootItem[];
   backpackValue: number;
+  pendingScore: number;
   stashTotal: number;
   nearbyLootLabel: string | null;
   nearbyLootTier: LootTier | null;
   extractProgress: number; // 0..1
   extractZoneName: string | null;
   extractionSummary: ExtractionSummary | null;
+  raidEndedCountdown: number; // 3..1 during end-of-raid leaderboard display, else 0
+  raidFinalBoard: ScoreboardRow[];
   isTouchDevice: boolean;
   touchMode: TouchControlMode;
   touchControlsActive: boolean;

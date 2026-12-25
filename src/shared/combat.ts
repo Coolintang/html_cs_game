@@ -130,8 +130,11 @@ export function resolveArmorDamage(params: {
       weaponKey !== 'molotov' &&
       weaponKey !== 'frag' &&
       weaponKey !== 'awp' &&
+      weaponKey !== 'ssg08' &&
+      weaponKey !== 'scar20' &&
       weaponKey !== 'ak47' &&
       weaponKey !== 'deagle' &&
+      weaponKey !== 'revolver' &&
       hasHelmet &&
       curArmor > 0;
     if (helmetBlocks) {

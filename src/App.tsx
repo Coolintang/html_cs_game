@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnnouncementModal } from './components/AnnouncementModal';
 import { BuyMenu } from './components/BuyMenu';
 import { GameHud } from './components/GameHud';
 import { IosFullscreenModal } from './components/IosFullscreenModal';
@@ -22,6 +23,7 @@ import type {
   HudSnapshot,
   MapId,
   QualityPreset,
+  SquadChoice,
   TeamChoice,
   TouchControlMode,
   WeaponSlot,
@@ -78,6 +80,7 @@ const INITIAL_HUD: HudSnapshot = {
   mapId: 'dust2',
   gameMode: 'tdm',
   playerTeam: 'CT',
+  playerSquad: 1,
   ctScore: 0,
   tScore: 0,
   teamWinner: null,
@@ -125,12 +128,15 @@ const INITIAL_HUD: HudSnapshot = {
   inStorm: false,
   backpackItems: [],
   backpackValue: 0,
+  pendingScore: 0,
   stashTotal: 0,
   nearbyLootLabel: null,
   nearbyLootTier: null,
   extractProgress: 0,
   extractZoneName: null,
   extractionSummary: null,
+  raidEndedCountdown: 0,
+  raidFinalBoard: [],
   keyBindings: typeof window !== 'undefined' ? loadKeyBindings() : { ...DEFAULT_KEYBINDINGS },
   sniperInstability: 0,
   scopeSwayX: 0,
@@ -158,6 +164,7 @@ export default function App() {
   const [mapId, setMapId] = useState<MapId>('dust2');
   const [gameMode, setGameMode] = useState<GameMode>('tdm');
   const [teamChoice, setTeamChoice] = useState<TeamChoice>('auto');
+  const [squadChoice, setSquadChoice] = useState<SquadChoice>('auto');
   const [quality, setQuality] = useState<QualityPreset>('auto');
   const [sensitivity, setSensitivity] = useState(0.0022);
   const [muted, setMuted] = useState(false);
@@ -165,6 +172,7 @@ export default function App() {
   const [mobileScoreboardOpen, setMobileScoreboardOpen] = useState(false);
   const [fullMapOpen, setFullMapOpen] = useState(false);
   const [keybindOpen, setKeybindOpen] = useState(false);
+  const [announcementOpen, setAnnouncementOpen] = useState(false);
 
   const [mobileLayout, setMobileLayout] = useState<MobileLayoutConfig>(() => loadMobileLayout());
   const [editingMobileLayout, setEditingMobileLayout] = useState(false);
@@ -300,7 +308,16 @@ export default function App() {
 
   const handleDeploy = () => {
     setEditingMobileLayout(false);
-    void engineRef.current?.deploy(playerName, roomId, quality, mapId, gameMode, teamChoice);
+    setAnnouncementOpen(false);
+    void engineRef.current?.deploy(
+      playerName,
+      roomId,
+      quality,
+      mapId,
+      gameMode,
+      teamChoice,
+      squadChoice
+    );
   };
 
   const handleSelectSlot = (slot: WeaponSlot, grenade?: GrenadeType) => {
@@ -478,6 +495,7 @@ export default function App() {
               mapId={mapId}
               gameMode={gameMode}
               teamChoice={teamChoice}
+              squadChoice={squadChoice}
               quality={quality}
               sensitivity={sensitivity}
               muted={muted}
@@ -488,6 +506,7 @@ export default function App() {
               onChangeMap={handleMapChange}
               onChangeGameMode={handleGameModeChange}
               onChangeTeamChoice={setTeamChoice}
+              onChangeSquadChoice={setSquadChoice}
               onChangeQuality={handleQualityChange}
               onChangeSensitivity={handleSensitivityChange}
               onChangeCrouchBinding={(mode: CrouchBinding) => engineRef.current?.setCrouchBinding(mode)}
@@ -497,6 +516,7 @@ export default function App() {
               onAddBot={() => engineRef.current?.addBot()}
               onClearBots={() => engineRef.current?.clearBots()}
               onOpenKeybinds={handleOpenKeybinds}
+              onOpenAnnouncement={() => setAnnouncementOpen(true)}
               onRequestFullscreen={handleSmartFullscreen}
               onOpenMobileLayoutEditor={() => handleToggleEditLayout(true)}
             />
@@ -599,6 +619,10 @@ export default function App() {
           onOpenLayoutEditor={() => handleToggleEditLayout(true)}
           onClose={() => setIosGuideOpen(false)}
         />
+      )}
+
+      {announcementOpen && (
+        <AnnouncementModal onClose={() => setAnnouncementOpen(false)} />
       )}
     </main>
   );

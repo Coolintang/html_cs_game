@@ -97,9 +97,10 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
   const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
+  c.width = 512;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
+  ctx.scale(0.5, 0.5);
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   if (mapId === 'warehouse') {
@@ -232,7 +233,7 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
  * site plazas, and warm flagstone detail directly into the floor for rich visual depth!
  */
 export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE.CanvasTexture {
-  const N = 1024;
+  const N = 512;
   const c = document.createElement('canvas');
   c.width = N;
   c.height = N;
@@ -254,50 +255,86 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
   };
 
   if (mapId === 'warehouse') {
-    // Coastal Adriatic harbor quay: warm slate-blue stone plaza + sandy harbour lanes
-    g.fillStyle = '#7e969e';
+    // 5-district harbor quay paving: Cold-Chain Navy-Frost (W), Shipyard Rust (E), Fuel Depot Slate (N), Timber Wharf (S), Customs Tarmac (Center)
+    g.fillStyle = '#7b929b';
     g.fillRect(-44, -44, 88, 88);
-    // Subtle sunlit stone tiles
+    // West Cold-Chain Maritime Dock (cool frost concrete)
+    g.fillStyle = '#8faec0';
+    g.fillRect(-44, -20, 32, 40);
+    // East Shipyard Drydock (warm weathered ochre-rust grating)
+    g.fillStyle = '#9c8372';
+    g.fillRect(12, -20, 32, 40);
+    // North Fuel Depot Concrete Pad (steel-slate)
+    g.fillStyle = '#6c7e8c';
+    g.fillRect(-44, -44, 88, 24);
+    // South Customs Timber Wharf (warm planked wood)
+    g.fillStyle = '#b49268';
+    g.fillRect(-44, 20, 88, 24);
+    // Timber plank seams on South Wharf
+    g.strokeStyle = 'rgba(72,46,24,0.28)';
+    g.lineWidth = 0.14;
+    for (let z = 20; z <= 44; z += 1.6) {
+      g.beginPath();
+      g.moveTo(-44, z);
+      g.lineTo(44, z);
+      g.stroke();
+    }
+    // Subtle sunlit stone tiles across upper & side docks
     for (let x = -44; x < 44; x += 4) {
-      for (let z = -44; z < 44; z += 4) {
-        g.fillStyle = rand() > 0.5 ? 'rgba(255,248,224,0.10)' : 'rgba(42,68,80,0.08)';
+      for (let z = -44; z < 20; z += 4) {
+        g.fillStyle = rand() > 0.5 ? 'rgba(255,248,224,0.08)' : 'rgba(32,54,66,0.08)';
         g.fillRect(x + 0.14, z + 0.14, 3.72, 3.72);
-        g.strokeStyle = 'rgba(46,66,76,0.22)';
+        g.strokeStyle = 'rgba(46,66,76,0.20)';
         g.lineWidth = 0.12;
         g.strokeRect(x, z, 4, 4);
       }
     }
-    for (const [x,z,w,d] of routes08){
-      g.fillStyle = '#d9c89f';
+    for (const [x, z, w, d] of routes08) {
+      const isCenter = Math.abs(x) < 10 && Math.abs(z) < 16;
+      g.fillStyle = isCenter ? '#62717d' : x < -14 ? '#c7dbe2' : x > 14 ? '#d4b596' : '#d9c89f';
       g.fillRect(x - w / 2, z - d / 2, w, d);
-      g.strokeStyle = '#9aa89e';
-      g.lineWidth = 0.35;
+      g.strokeStyle = isCenter ? '#f4c451aa' : '#9aa89e';
+      g.lineWidth = isCenter ? 0.45 : 0.32;
       g.strokeRect(x - w / 2, z - d / 2, w, d);
     }
-    // Grassy harbour edge flower strips
-    for (let i = 0; i < 420; i++) {
-      const px = (rand() - 0.5) * 86;
-      const pz = (rand() - 0.5) * 86;
-      if (Math.abs(px) < 36 && Math.abs(pz) < 36) continue;
-      oval(px, pz, 0.7 + rand() * 1.4, 0.5 + rand() * 1.1, i % 2 ? '#5d9a5444' : '#9cc45448', rand() * 3);
+    // Central Customs Inspection Crosshair Pad
+    g.strokeStyle = '#f4c451';
+    g.lineWidth = 0.45;
+    g.strokeRect(-7, -7, 14, 14);
+    // North Fuel Depot hazard warning stripe
+    g.fillStyle = 'rgba(224, 162, 54, 0.34)';
+    for (let x = -38; x <= 38; x += 6) {
+      g.fillRect(x, -21.5, 3, 1.2);
     }
   } else if (mapId === 'mirage') {
-    // Sunlit Howl's twilight courtyard: warm terracotta-apricot tiles + honey sandstone plaza roads
+    // 5-district twilight garden paving: Bamboo Jade (W), Maple Cedar (E), Lotus Cerulean Marble (N), Bell Gold Plaza (S), Royal Promenade (Center)
     g.fillStyle = '#dfb882';
     g.fillRect(-44, -44, 88, 88);
+    // West Jade Bamboo Garden
+    g.fillStyle = '#99b886';
+    g.fillRect(-44, -20, 34, 40);
+    // East Crimson Maple Courtyard
+    g.fillStyle = '#d89f76';
+    g.fillRect(10, -20, 34, 40);
+    // North Cerulean Lotus Marble Terrace
+    g.fillStyle = '#a3c1ca';
+    g.fillRect(-44, -44, 88, 24);
+    // South Golden Bell Temple Plaza
+    g.fillStyle = '#e7bd7c';
+    g.fillRect(-44, 20, 88, 24);
     // Warm painterly stone dabs
-    for (let i = 0; i < 1200; i++) {
+    for (let i = 0; i < 1000; i++) {
       oval(
         (rand() - 0.5) * 86,
         (rand() - 0.5) * 86,
-        0.8 + rand() * 2.2,
-        0.6 + rand() * 1.5,
-        i % 2 ? 'rgba(255,244,212,0.16)' : 'rgba(182,110,68,0.12)',
+        0.8 + rand() * 2.1,
+        0.6 + rand() * 1.4,
+        i % 2 ? 'rgba(255,248,224,0.14)' : 'rgba(130,90,60,0.09)',
         rand() * 3
       );
     }
     // Courtyard geometric flagstone grid
-    g.strokeStyle = 'rgba(136,88,58,0.22)';
+    g.strokeStyle = 'rgba(98,74,56,0.20)';
     g.lineWidth = 0.12;
     for (let x = -44; x <= 44; x += 3.5) {
       g.beginPath();
@@ -311,93 +348,108 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
       g.lineTo(44, z);
       g.stroke();
     }
-    for (const [x,z,w,d] of routes08){
-      g.fillStyle = '#f5dbb0';
+    for (const [x, z, w, d] of routes08) {
+      g.fillStyle = z < -20 ? '#d8e9ee' : x < -12 ? '#d7e3c5' : x > 12 ? '#f0cba6' : '#f5dbb0';
       g.fillRect(x - w / 2, z - d / 2, w, d);
-      g.strokeStyle = '#c47b4a88';
+      g.strokeStyle = z < -20 ? '#4d8fb288' : x < -12 ? '#4c8e6388' : '#c4634288';
       g.lineWidth = 0.45;
       g.strokeRect(x - w / 2, z - d / 2, w, d);
     }
-    // Lush courtyard moss & garden tufts along edges
-    for (let i = 0; i < 520; i++) {
-      const px = (rand() - 0.5) * 84;
-      const pz = (rand() - 0.5) * 84;
-      if (Math.abs(px) < 6 || Math.abs(pz) < 5) continue;
-      oval(px, pz, 0.5 + rand() * 1.2, 0.4 + rand() * 0.9, i % 3 === 0 ? '#6aa84f40' : '#99be5238');
+    // Central Vermilion-Gold Royal Carpet Runner along Bridge Axis
+    g.fillStyle = 'rgba(184, 53, 42, 0.45)';
+    g.fillRect(-2.4, -34, 4.8, 68);
+    g.strokeStyle = 'rgba(244, 196, 81, 0.72)';
+    g.lineWidth = 0.28;
+    g.strokeRect(-2.4, -34, 4.8, 68);
+    // Fallen autumn crimson/gold maple leaves in East Courtyard
+    for (let i = 0; i < 240; i++) {
+      oval(12 + rand() * 30, -18 + rand() * 36, 0.22 + rand() * 0.25, 0.16 + rand() * 0.2, i % 2 ? '#d44734aa' : '#f4c451aa', rand() * 3);
+    }
+    // Lotus pond ripples in North Terrace
+    for (const lx of [-24, 0, 24]) {
+      oval(lx, -33, 5.2, 2.6, 'rgba(62, 146, 178, 0.34)');
+      oval(lx, -33, 3.1, 1.5, 'rgba(131, 235, 193, 0.28)');
     }
   } else {
-    // Windpost signature sunlit summer meadow (#97be51) + warm ochre village high street & plazas (#eed29c)!
+    // Windpost dust2: 5 unmistakable interior district grounds!
+    // Base meadow
     g.fillStyle = '#97be51';
     g.fillRect(-44, -44, 88, 88);
+    // West Crimson Bazaar District (warm terracotta courtyard base)
+    g.fillStyle = '#d39b78';
+    g.fillRect(-44, -20, 32, 40);
+    // East Aegean Blue Wind-Alley District (cool limestone & sea-mist tiles)
+    g.fillStyle = '#b4cfd0';
+    g.fillRect(12, -20, 32, 40);
+    // North Cliff Fortress District (cool rugged mountain slate)
+    g.fillStyle = '#899488';
+    g.fillRect(-44, -44, 88, 24);
+    // South Caravan Depot District (golden sunlit sand yard)
+    g.fillStyle = '#dec082';
+    g.fillRect(-44, 20, 88, 24);
 
-    // Dappled emerald & sunlit lime-gold painterly grass ovals
-    for (let i = 0; i < 1800; i++) {
+    // Subtle painterly texture strokes across districts
+    for (let i = 0; i < 1400; i++) {
       oval(
         (rand() - 0.5) * 88,
         (rand() - 0.5) * 88,
-        0.5 + rand() * 2.1,
-        0.4 + rand() * 1.6,
-        i % 2 ? 'rgba(67,135,80,0.18)' : 'rgba(220,233,94,0.22)',
+        0.5 + rand() * 2.0,
+        0.4 + rand() * 1.5,
+        i % 2 ? 'rgba(255,248,220,0.14)' : 'rgba(56,78,64,0.10)',
         rand() * Math.PI
       );
     }
 
-    // Windpost warm ochre village avenues, mid plaza, and A/B courtyards
+    // Distinct district roads
     const roads = routes08;
     for (const [x, z, w, d] of roads) {
-      g.fillStyle = '#eed29c';
+      g.fillStyle =
+        x < -14 ? '#ebbfa0' : x > 14 ? '#dceced' : z < -20 ? '#b7bfb5' : '#eed29c';
       g.fillRect(x - w / 2, z - d / 2, w, d);
-      // Feathered sandy road edges
-      const edgeDots = Math.min(260, Math.floor((w + d) * 4));
-      for (let i = 0; i < edgeDots; i++) {
-        let u = rand() - 0.5;
-        let v = rand() - 0.5;
-        if (rand() < w / (w + d)) v = Math.sign(v || 1) * 0.5;
-        else u = Math.sign(u || 1) * 0.5;
-        oval(x + u * w, z + v * d, 0.28 + rand() * 0.55, 0.28 + rand() * 0.55, 'rgba(226,199,129,0.68)');
-      }
-      // Subtle Windpost wagon ruts along avenues
-      g.fillStyle = 'rgba(193,132,70,0.19)';
+      g.strokeStyle =
+        x < -14 ? '#b84a3677' : x > 14 ? '#287d8377' : z < -20 ? '#5b665c77' : '#c68a4466';
+      g.lineWidth = 0.42;
+      g.strokeRect(x - w / 2, z - d / 2, w, d);
+      // Subtle wagon ruts / tile runners along avenues
+      g.fillStyle = 'rgba(150,104,60,0.16)';
       if (d > w) {
-        g.fillRect(x - 1.45, z - d / 2, 0.34, d);
-        g.fillRect(x + 1.11, z - d / 2, 0.34, d);
+        g.fillRect(x - 1.45, z - d / 2, 0.32, d);
+        g.fillRect(x + 1.13, z - d / 2, 0.32, d);
       } else {
-        g.fillRect(x - w / 2, z - 1.35, w, 0.34);
-        g.fillRect(x - w / 2, z + 1.01, w, 0.34);
+        g.fillRect(x - w / 2, z - 1.35, w, 0.32);
+        g.fillRect(x - w / 2, z + 1.03, w, 0.32);
       }
     }
 
-    // Center village cobblestone compass circle
+    // Center Clockwork Plaza ornate golden compass circle
     g.beginPath();
-    g.arc(0, 0, 6.2, 0, Math.PI * 2);
+    g.arc(0, 0, 7.6, 0, Math.PI * 2);
     g.fillStyle = '#f3ddb0';
     g.fill();
-    g.strokeStyle = 'rgba(164,124,78,0.42)';
-    g.lineWidth = 0.4;
+    g.strokeStyle = '#c88c38';
+    g.lineWidth = 0.55;
+    g.stroke();
+    g.beginPath();
+    g.arc(0, 0, 5.2, 0, Math.PI * 2);
+    g.strokeStyle = '#287d83';
+    g.lineWidth = 0.35;
     g.stroke();
 
-    // Fine warm pebble & sunlit grass blade speckles
-    for (let i = 0; i < 6500; i++) {
+    // West Bazaar patterned terracotta mosaic strips
+    g.fillStyle = 'rgba(184, 53, 42, 0.24)';
+    g.fillRect(-35, -16, 4.5, 32);
+    // East Wind-Alley turquoise canal mosaic strip
+    g.fillStyle = 'rgba(30, 118, 148, 0.26)';
+    g.fillRect(29, -16, 4.5, 32);
+
+    // Fine pebble & grass speckles
+    for (let i = 0; i < 4200; i++) {
       oval(
         (rand() - 0.5) * 86,
         (rand() - 0.5) * 86,
         0.08 + rand() * 0.16,
         0.05 + rand() * 0.11,
-        i % 2 ? 'rgba(114,71,40,0.13)' : 'rgba(255,253,184,0.28)'
-      );
-    }
-
-    // Scattered wildflower dots in meadow islands
-    for (let i = 0; i < 240; i++) {
-      const fx = (rand() - 0.5) * 82;
-      const fz = (rand() - 0.5) * 82;
-      if (Math.abs(fx) < 6 || Math.abs(fz) < 5.5 || Math.abs(Math.abs(fx) - 26) < 4.5) continue;
-      oval(
-        fx,
-        fz,
-        0.16 + rand() * 0.14,
-        0.16 + rand() * 0.14,
-        i % 3 === 0 ? '#fffbd4' : i % 3 === 1 ? '#ffcf6b' : '#ff6846'
+        i % 2 ? 'rgba(104,68,40,0.11)' : 'rgba(255,253,196,0.22)'
       );
     }
   }
@@ -428,12 +480,14 @@ function createGhibliCanvasTexture(
   seed: number
 ): THREE.CanvasTexture {
   const size = kind === 'gunMetal' || kind === 'gunWood' ? 256 : 512;
+  const outSize = kind === 'gunMetal' || kind === 'gunWood' ? 128 : 256;
   const rand = seededRandom(seed);
 
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = outSize;
+  canvas.height = outSize;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(outSize / size, outSize / size);
 
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
@@ -611,9 +665,10 @@ function createGhibliCanvasTexture(
 function createSiteDecalMaterial(letter: 'A' | 'B', maxAniso: number): THREE.MeshBasicMaterial {
   const size = 256;
   const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d')!;
+  ctx.scale(0.5, 0.5);
   ctx.clearRect(0, 0, size, size);
 
   const strokeCol = letter === 'A' ? '#dd4e2e' : '#2680a8';

@@ -82,25 +82,38 @@ class TacticalAudioEngine {
 
     const isSilenced = weaponKey === 'usps' || weaponKey === 'm4a1s';
     const isAwp = weaponKey === 'awp';
-    const isShotgun = weaponKey === 'nova';
-    const isDeagle = weaponKey === 'deagle';
-    const isSmg = weaponKey === 'mp9' || weaponKey === 'p90';
+    const isLightSniper = weaponKey === 'ssg08';
+    const isAutoSniper = weaponKey === 'scar20';
+    const isSniper = isAwp || isLightSniper || isAutoSniper;
+    const isPumpShotgun = weaponKey === 'nova';
+    const isAutoShotgun = weaponKey === 'xm1014';
+    const isShotgun = isPumpShotgun || isAutoShotgun;
+    const isHeavyPistol = weaponKey === 'deagle' || weaponKey === 'revolver';
+    const isSmg = weaponKey === 'mp9' || weaponKey === 'p90' || weaponKey === 'mac10';
     const isLmg = weaponKey === 'negev';
-    const isGlock = weaponKey === 'glock';
+    const isLightPistol = weaponKey === 'glock' || weaponKey === 'fiveseven';
 
     const dur = isAwp
       ? 0.42
-      : isShotgun
-        ? 0.31
-        : isDeagle
-          ? 0.23
-          : isSilenced
-            ? 0.095
-            : isGlock || isSmg
-              ? 0.1
-              : isLmg
-                ? 0.14
-                : 0.16;
+      : isLightSniper
+        ? 0.34
+        : isAutoSniper
+          ? 0.27
+          : isShotgun
+            ? isAutoShotgun
+              ? 0.25
+              : 0.31
+            : isHeavyPistol
+              ? weaponKey === 'revolver'
+                ? 0.28
+                : 0.23
+              : isSilenced
+                ? 0.095
+                : isLightPistol || isSmg
+                  ? 0.1
+                  : isLmg
+                    ? 0.14
+                    : 0.16;
 
     if (this.noiseBuffer) {
       const noise = ctx.createBufferSource();
@@ -109,7 +122,21 @@ class TacticalAudioEngine {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(
-        isSilenced ? 1600 : isAwp ? 4200 : isShotgun ? 2900 : isSmg ? 3900 : 3200,
+        isSilenced
+          ? 1600
+          : isAwp
+            ? 4200
+            : isSniper
+              ? 3900
+              : isShotgun
+                ? 2900
+                : isSmg
+                  ? weaponKey === 'mac10'
+                    ? 4300
+                    : 3900
+                  : weaponKey === 'aug'
+                    ? 3450
+                    : 3200,
         t
       );
       lp.frequency.exponentialRampToValueAtTime(isSilenced ? 360 : 180, t + dur);
@@ -120,9 +147,11 @@ class TacticalAudioEngine {
           ? volume * 0.55
           : isAwp
             ? Math.min(0.85, volume * 1.45)
-            : isShotgun
-              ? Math.min(0.82, volume * 1.32)
-              : volume,
+            : isSniper || isShotgun
+              ? Math.min(0.82, volume * 1.28)
+              : isHeavyPistol
+                ? Math.min(0.8, volume * 1.18)
+                : volume,
         t
       );
       g.gain.exponentialRampToValueAtTime(0.006, t + dur);
@@ -133,25 +162,49 @@ class TacticalAudioEngine {
       noise.start(t, Math.random() * 0.7, dur);
     }
 
-    // Breech punch / AWP thunderous boom / Shotgun thump
+    // Breech punch / Sniper thunderous boom / Shotgun thump
     const osc = ctx.createOscillator();
     const og = ctx.createGain();
-    osc.type = isAwp || isShotgun ? 'sawtooth' : 'triangle';
+    osc.type = isSniper || isShotgun || weaponKey === 'revolver' ? 'sawtooth' : 'triangle';
     osc.frequency.setValueAtTime(
-      isAwp ? 125 : isShotgun ? 145 : isDeagle ? 215 : isLmg ? 155 : isSilenced ? 260 : 175,
+      isAwp
+        ? 125
+        : isLightSniper
+          ? 155
+          : isAutoSniper
+            ? 148
+            : isShotgun
+              ? 145
+              : isHeavyPistol
+                ? weaponKey === 'revolver'
+                  ? 188
+                  : 215
+                : isLmg
+                  ? 155
+                  : isSilenced
+                    ? 260
+                    : weaponKey === 'mac10'
+                      ? 235
+                      : 175,
       t
     );
-    osc.frequency.exponentialRampToValueAtTime(isAwp ? 28 : isShotgun ? 34 : 42, t + (isAwp ? 0.28 : isShotgun ? 0.19 : 0.1));
-    og.gain.setValueAtTime(isSilenced ? volume * 0.35 : isAwp || isShotgun ? volume * 1.25 : volume, t);
-    og.gain.exponentialRampToValueAtTime(0.006, t + (isAwp ? 0.29 : isShotgun ? 0.2 : 0.11));
+    osc.frequency.exponentialRampToValueAtTime(
+      isAwp ? 28 : isShotgun || isSniper ? 34 : 42,
+      t + (isAwp ? 0.28 : isShotgun || isLightSniper ? 0.19 : 0.11)
+    );
+    og.gain.setValueAtTime(
+      isSilenced ? volume * 0.35 : isAwp || isShotgun ? volume * 1.25 : isSniper || isHeavyPistol ? volume * 1.1 : volume,
+      t
+    );
+    og.gain.exponentialRampToValueAtTime(0.006, t + (isAwp ? 0.29 : isShotgun || isLightSniper ? 0.2 : 0.12));
     osc.connect(og);
     og.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + (isAwp ? 0.3 : isShotgun ? 0.21 : 0.12));
+    osc.stop(t + (isAwp ? 0.3 : isShotgun || isLightSniper ? 0.21 : 0.13));
 
-    // AWP bolt-action or Nova shotgun pump-action rack clack
-    if ((isAwp || isShotgun) && volume > 0.35) {
-      const boltTimes = isAwp ? [0.46, 0.72] : [0.28, 0.42];
+    // Bolt-action (AWP / SSG-08) or Nova shotgun pump-action rack clack
+    if ((isAwp || isLightSniper || isPumpShotgun) && volume > 0.35) {
+      const boltTimes = isAwp ? [0.46, 0.72] : isLightSniper ? [0.32, 0.52] : [0.28, 0.42];
       for (const off of boltTimes) {
         const b = ctx.createOscillator();
         const bg = ctx.createGain();

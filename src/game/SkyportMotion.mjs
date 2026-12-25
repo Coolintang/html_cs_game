@@ -30,7 +30,7 @@ export class Footwork{
    this.roll+=dt
    if(this.roll>=rollTime||low||busy||(!ground&&p.vel.y>2)){this.roll=-1;this.lock=.14}
   }
-  if(this.request>0&&this.cool===0&&ground&&!busy&&!low&&!trigger&&!walking&&!keys[jumpCode]){
+  if(this.request>0&&this.cool===0&&ground&&!busy&&!low&&!walking&&!keys[jumpCode]){
    if(moving){
     const len=Math.hypot(dir.x,dir.z)||1
     this.dx=dir.x/len;this.dz=dir.z/len
@@ -97,6 +97,9 @@ export function pose(model,action,seconds,weight=1){
  const phase=run?(seconds/sprintCycle)%1:t
  animateSkyport(model,run?'Run':'Idle',run?phase*.64:0)
  j.Hips.position.x=0;j.Hips.position.z=0
+ j.Hips.rotation.set(0,0,0)
+ j.ShinL.rotation.y=0;j.ShinL.rotation.z=0
+ j.ShinR.rotation.y=0;j.ShinR.rotation.z=0
  const p=phase*2*pi,lean=run?weight:roll?1:brake?Math.sin(pi*t)*(1-.52*t):0
  if(run){
   j.Torso.rotation.x+=.16*lean;j.Torso.rotation.y+=.105*Math.sin(p)*lean
@@ -181,16 +184,42 @@ export function animateEntity(ent,base,time,dt){
  if(n!==j.last||!mode){j.t=sample*span;j.last=n;j.age=0}
  else {j.t+=dt;j.age+=dt}
  j.Hips.position.x=0;j.Hips.position.z=0
+ j.Hips.rotation.set(0,0,0)
+ j.ShinL.rotation.y=0;j.ShinL.rotation.z=0
+ j.ShinR.rotation.y=0;j.ShinR.rotation.z=0
  if(mode&&j.age<.18&&(isRoll||base!=='Fire'&&base!=='Hit')){
   pose(model,mode,j.t)
  }else ent.skyportSkin.play(base,time)
- // 用屈膝承接蹲姿，头部与射线同步，不把靴子整体埋入地面。
- if(ent.alive&&ent.crouchBlend>.001){
-  const c=ent.crouchBlend
-  j.Hips.position.y-=.32*c;j.Torso.rotation.x+=.39*c;j.Head.rotation.x-=.31*c
-  for(const [hip,knee] of [[j.ThighL,j.ShinL],[j.ThighR,j.ShinR]]){
-   hip.rotation.x=hip.rotation.x*(1-.68*c)-.875*c
-   knee.rotation.x=knee.rotation.x*(1-.68*c)+1.76*c
+ // 地面蹲姿、跳跃姿态与空中跳蹲（收腿团膝）平滑融合，保持头部与躯干射线同步。
+ if(ent.alive&&!isRoll){
+  const c=clamp(ent.crouchBlend||0)
+  const a=clamp(ent.airBlend||0)
+  const gC=c*(1-a)
+  const jOnly=a*(1-c)
+  const jc=a*c
+  if(gC>.001){
+   j.Hips.position.y-=.32*gC;j.Torso.rotation.x+=.39*gC;j.Head.rotation.x-=.31*gC
+   for(const [hip,knee] of [[j.ThighL,j.ShinL],[j.ThighR,j.ShinR]]){
+    hip.rotation.x=hip.rotation.x*(1-.68*gC)-.875*gC
+    knee.rotation.x=knee.rotation.x*(1-.68*gC)+1.76*gC
+   }
+  }
+  if(jOnly>.001){
+   j.Hips.position.y+=.06*jOnly
+   j.Torso.rotation.x+=.16*jOnly;j.Head.rotation.x-=.12*jOnly
+   j.ThighL.rotation.x=j.ThighL.rotation.x*(1-.8*jOnly)-.74*jOnly
+   j.ShinL.rotation.x=j.ShinL.rotation.x*(1-.8*jOnly)+1.02*jOnly
+   j.ThighR.rotation.x=j.ThighR.rotation.x*(1-.8*jOnly)-.38*jOnly
+   j.ShinR.rotation.x=j.ShinR.rotation.x*(1-.8*jOnly)+.68*jOnly
+  }
+  if(jc>.001){
+   // 经典 CS 空中跳蹲：高抬膝盖紧贴胸前、小腿大幅后折，轮廓紧凑且可跨越高箱。
+   j.Hips.position.y+=.19*jc
+   j.Torso.rotation.x+=.44*jc;j.Head.rotation.x-=.32*jc
+   for(const [hip,knee] of [[j.ThighL,j.ShinL],[j.ThighR,j.ShinR]]){
+    hip.rotation.x=hip.rotation.x*(1-.92*jc)-1.74*jc
+    knee.rotation.x=knee.rotation.x*(1-.92*jc)+2.28*jc
+   }
   }
  }
  if(ent.alive){follow(j.Head,ent.headMesh,j,0);follow(j.Torso,ent.bodyMesh,j,-.06)}

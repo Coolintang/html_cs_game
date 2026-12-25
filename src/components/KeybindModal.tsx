@@ -60,8 +60,14 @@ export function KeybindModal({ bindings, onChange, onReset, onClose }: KeybindMo
   }, [bindings, capturing, onChange, onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#061822]/82 p-3 sm:p-4 safe-top safe-bottom">
-      <div className="w-full max-w-[760px] max-h-[90dvh] overflow-y-auto overscroll-contain rounded-[14px] border border-[#ffdfa9]/55 bg-gradient-to-b from-[#163844] to-[#0d2430] p-4 sm:p-5 shadow-2xl">
+    <div
+      className="fixed top-0 left-0 right-0 z-50 flex items-center justify-center bg-[#061822]/82 p-3 sm:p-4 safe-top safe-bottom"
+      style={{ height: 'var(--app-h, 100dvh)' }}
+    >
+      <div
+        className="ios-scroll w-full max-w-[760px] overflow-y-auto overscroll-contain rounded-[14px] border border-[#ffdfa9]/55 bg-gradient-to-b from-[#163844] to-[#0d2430] p-4 sm:p-5 shadow-2xl"
+        style={{ maxHeight: 'calc(var(--app-h, 100dvh) - 1.5rem)' }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b border-[#fff6d7]/18 pb-3.5">
           <div className="flex items-center gap-3">

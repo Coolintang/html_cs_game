@@ -5,6 +5,7 @@ import {
   BotIcon as Bot,
   MapIcon,
   MaximizeIcon,
+  MegaphoneIcon,
   PlayIcon as Play,
   SlidersHorizontalIcon as SlidersHorizontal,
   Trash2Icon as Trash2,
@@ -14,11 +15,13 @@ import {
 } from './Icons';
 import {
   MAPS,
+  SQUAD_META,
   type CrouchBinding,
   type GameMode,
   type HudSnapshot,
   type MapId,
   type QualityPreset,
+  type SquadChoice,
   type TeamChoice,
   type TouchControlMode,
 } from '../game/types';
@@ -31,6 +34,7 @@ interface LobbyOverlayProps {
   mapId: MapId;
   gameMode: GameMode;
   teamChoice: TeamChoice;
+  squadChoice: SquadChoice;
   quality: QualityPreset;
   sensitivity: number;
   muted: boolean;
@@ -39,6 +43,7 @@ interface LobbyOverlayProps {
   onChangeMap: (m: MapId) => void;
   onChangeGameMode: (mode: GameMode) => void;
   onChangeTeamChoice: (team: TeamChoice) => void;
+  onChangeSquadChoice: (squad: SquadChoice) => void;
   onChangeQuality: (q: QualityPreset) => void;
   onChangeSensitivity: (s: number) => void;
   onChangeCrouchBinding: (mode: CrouchBinding) => void;
@@ -48,6 +53,7 @@ interface LobbyOverlayProps {
   onAddBot: () => void;
   onClearBots: () => void;
   onOpenKeybinds: () => void;
+  onOpenAnnouncement: () => void;
   isIOS: boolean;
   isStandalone: boolean;
   onRequestFullscreen: () => void;
@@ -79,6 +85,7 @@ export function LobbyOverlay({
   mapId,
   gameMode,
   teamChoice,
+  squadChoice,
   quality,
   sensitivity,
   muted,
@@ -87,6 +94,7 @@ export function LobbyOverlay({
   onChangeMap,
   onChangeGameMode,
   onChangeTeamChoice,
+  onChangeSquadChoice,
   onChangeQuality,
   onChangeSensitivity,
   onChangeCrouchBinding,
@@ -96,6 +104,7 @@ export function LobbyOverlay({
   onAddBot,
   onClearBots,
   onOpenKeybinds,
+  onOpenAnnouncement,
   isIOS,
   isStandalone,
   onRequestFullscreen,
@@ -108,7 +117,9 @@ export function LobbyOverlay({
 
   const teamLabel =
     gameMode === 'extraction'
-      ? '搜打撤撤离战'
+      ? squadChoice === 'auto'
+        ? '搜打撤 · 4人小队(自动)'
+        : `搜打撤 · ${SQUAD_META[squadChoice].shortName}`
       : gameMode === 'ffa'
         ? '个人混战'
         : teamChoice === 'CT'
@@ -118,10 +129,10 @@ export function LobbyOverlay({
             : '团队竞技 (自动分队)';
 
   return (
-    <div className="ios-scroll fixed inset-0 z-30 flex items-start md:items-center justify-between p-3 sm:p-4 md:p-8 safe-top safe-bottom safe-inset-x pointer-events-none overflow-y-auto overscroll-contain">
+    <>
       {/* Windpost directional coastal-teal scrim keeping sunlit windmill & valley bright on the right */}
       <div
-        className="pointer-events-none fixed inset-0 -z-10"
+        className="pointer-events-none fixed inset-0 z-20"
         style={{
           background:
             'linear-gradient(90deg, rgba(3, 27, 41, 0.86) 0%, rgba(7, 36, 54, 0.60) 36%, rgba(18, 57, 72, 0.14) 64%, transparent 82%)',
@@ -129,7 +140,7 @@ export function LobbyOverlay({
       />
 
       {/* Subtle drifting sunlit golden pollen motes (compositor-only CSS animation) */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+      <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden" aria-hidden="true">
         {LOBBY_MOTES.map((m, i) => (
           <span
             key={i}
@@ -157,6 +168,16 @@ export function LobbyOverlay({
           right: 'max(0.75rem, env(safe-area-inset-right))',
         }}
       >
+        <button
+          type="button"
+          onClick={onOpenAnnouncement}
+          aria-label="查看游戏公告"
+          title="查看游戏公告"
+          className="inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-full border border-[#ffcf6b]/65 bg-[#112e3d]/90 px-3.5 text-xs font-bold text-[#ffe59c] hover:border-[#ffcf6b] hover:bg-[#194357] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <MegaphoneIcon className="h-4 w-4 text-[#ffcf6b] shrink-0" />
+          <span>游戏公告</span>
+        </button>
         <button
           type="button"
           onClick={onToggleMute}
@@ -190,8 +211,14 @@ export function LobbyOverlay({
         </button>
       </div>
 
-      {/* Left-Anchored Windpost Editorial Deployment Column */}
-      <div className="pointer-events-auto my-auto w-full max-w-[504px] pt-12 pb-6 sm:py-2">
+      {/* Dedicated iOS-friendly full-screen scroll container (pointer-events-auto + explicit visualViewport height) */}
+      <div
+        className="ios-scroll pointer-events-auto fixed top-0 left-0 right-0 z-30 overflow-y-auto overflow-x-hidden overscroll-contain"
+        style={{ height: 'var(--app-h, 100dvh)' }}
+      >
+        <div className="min-h-full w-full flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-3 sm:p-4 md:p-8 safe-top safe-bottom safe-inset-x">
+          {/* Left-Anchored Windpost Editorial Deployment Column */}
+          <div className="w-full max-w-[504px] shrink-0 pt-12 pb-16 sm:pt-4 sm:pb-6 lg:py-2">
         {/* Windpost Winged Crest + Brand Lockup */}
         <div className="mb-3.5">
           <div className="flex items-center gap-2 text-xs tracking-[0.22em] text-[#ffcf6b]">
@@ -434,11 +461,37 @@ export function LobbyOverlay({
                 ))}
               </div>
             ) : gameMode === 'extraction' ? (
-              <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[#83ebc1]/40 bg-[#0c353a]/80 px-3 py-2 text-xs text-[#dcf7eb]">
-                <span>开箱获积分/枪械/护甲/手雷 · 争夺随机核能激光炮空投 · 翠绿光柱撤离</span>
-                <span className="font-mono-num font-bold text-[#83ebc1] whitespace-nowrap shrink-0">
-                  仓库 {hud.stashTotal}
-                </span>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-5 gap-1 rounded-[8px] border border-[#83ebc1]/35 bg-[#071e2a]/85 p-1">
+                  {(
+                    [
+                      { id: 'auto', label: '自动分队', activeClass: 'bg-[#83ebc1] text-[#0f2c33]' },
+                      { id: 1, label: '1队 蓝翼', activeClass: 'bg-[#5bc0eb] text-[#0c2633]' },
+                      { id: 2, label: '2队 赤焰', activeClass: 'bg-[#ff7d4d] text-[#1f1611]' },
+                      { id: 3, label: '3队 翠风', activeClass: 'bg-[#6ee7b7] text-[#0d2b22]' },
+                      { id: 4, label: '4队 金隼', activeClass: 'bg-[#ffd166] text-[#211a0a]' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.id)}
+                      type="button"
+                      onClick={() => onChangeSquadChoice(opt.id)}
+                      className={`rounded-[6px] px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        squadChoice === opt.id
+                          ? opt.activeClass
+                          : 'text-[#d9e7df] hover:bg-white/8 hover:text-[#fff7dd]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[#83ebc1]/35 bg-[#0c353a]/80 px-3 py-1.5 text-xs text-[#dcf7eb]">
+                  <span>4人一小队 · 16人满房 (4支小队) · 队内无友伤 · 击杀暂存撤离入账</span>
+                  <span className="font-mono-num font-bold text-[#83ebc1] whitespace-nowrap shrink-0">
+                    仓库 {hud.stashTotal}
+                  </span>
+                </div>
               </div>
             ) : (
               <div className="flex h-[32px] items-center justify-center rounded-[8px] border border-[#ffdfa9]/22 bg-[#071e2a]/75 px-2 text-xs text-[#c5dcd4]">
@@ -709,7 +762,7 @@ export function LobbyOverlay({
       </div>
 
       {/* Windpost Bottom-Right Valley Atmosphere Caption */}
-      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none pb-1">
+      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none pb-1 shrink-0">
         <div
           className="font-serif-display text-2xl font-black tracking-widest text-[#fff7dd]"
           style={{ textShadow: '0 2px 14px rgba(8, 30, 42, 0.85)' }}
@@ -722,9 +775,12 @@ export function LobbyOverlay({
         >
           <span style={{ fontFamily: 'Georgia, serif' }}>{currentMap.englishName}</span>
           <span aria-hidden="true">·</span>
-          <span>{MAP_WEATHER[mapId]}</span></div><div className="mt-2 text-xs text-[#fff4c8]">{currentMap.tagline}
+          <span>{MAP_WEATHER[mapId]}</span>
+        </div>
+        <div className="mt-2 text-xs text-[#fff4c8]">{currentMap.tagline}</div>
+      </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

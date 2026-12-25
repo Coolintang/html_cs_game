@@ -1,5 +1,5 @@
 // SKYPORT08
-import {field} from './src/game/SkyportMaps.mjs';
+import {field, callout} from './src/game/SkyportMaps.mjs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -17,6 +17,8 @@ const MAX_WS_BUFFERED_BYTES = 65536;
 type MapId = 'dust2' | 'warehouse' | 'mirage';
 type GameMode = 'tdm' | 'ffa' | 'extraction';
 type TeamId = 'CT' | 'T';
+type SquadId = 1 | 2 | 3 | 4;
+const EXTRACTION_SQUAD_SIZE = 4;
 
 interface SpawnPoint {
   x: number;
@@ -35,6 +37,7 @@ interface ServerPlayer {
   roomId: string | null;
   name: string;
   team: TeamId;
+  squadId: SquadId;
   lifeId: number;
   x: number;
   y: number;
@@ -42,11 +45,14 @@ interface ServerPlayer {
   yaw: number;
   pitch: number;
   crouching: boolean;
+  airborne: boolean;
   tactical?: number;
   hp: number;
   armor: number;
   hasHelmet: boolean;
   score: number;
+  pendingScore: number;
+  lastExtractAlertAt: number;
   alive: boolean;
   kills: number;
   deaths: number;
@@ -73,6 +79,15 @@ interface DynamicCrateState {
   label: string;
 }
 
+interface ExtractionZoneState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 interface RoomState {
   mapId: MapId;
   gameMode: GameMode;
@@ -86,11 +101,14 @@ interface RoomState {
   openedCrates: Set<string>;
   dynamicCrates: DynamicCrateState[];
   nextCrateRespawnAt: number;
+  extractionZones: ExtractionZoneState[];
+  nextExtractRefreshAt: number;
   destroyedObstacles: Set<string>;
   activeNukeDrop: NukeDropState | null;
   nextNukeDropAt: number;
   processedShots: Map<string, number>;
   raidStartedAt: number;
+  raidEndedUntil: number;
   players: Map<string, ServerPlayer>;
 }
 
@@ -102,14 +120,22 @@ const EXTRACTION_STORM_MIN_RADIUS = 15;
 
 const ITEM_COSTS: Record<string, number> = {
   glock: 200,
+  fiveseven: 250,
   deagle: 300,
+  revolver: 350,
+  mac10: 350,
   mp9: 400,
   nova: 450,
+  xm1014: 520,
   p90: 550,
+  famas: 500,
   m4a1s: 600,
   ak47: 700,
+  aug: 780,
+  ssg08: 650,
   negev: 850,
   awp: 1000,
+  scar20: 1150,
   armor: 250,
   smoke: 150,
   flash: 150,
@@ -120,22 +146,39 @@ const ITEM_COSTS: Record<string, number> = {
 const WEAPON_MAX_DMG: Record<string, { body: number; head: number; label: string }> = {
   usps: { body: 32, head: 95, label: 'USP-S' },
   glock: { body: 28, head: 86, label: 'Glock-18' },
+  fiveseven: { body: 34, head: 100, label: 'Five-SeveN' },
   deagle: { body: 60, head: 132, label: 'Desert Eagle' },
+  revolver: { body: 74, head: 150, label: 'R8 Revolver' },
+  mac10: { body: 26, head: 74, label: 'MAC-10' },
   mp9: { body: 28, head: 82, label: 'MP9' },
   nova: { body: 165, head: 240, label: 'Nova' },
+  xm1014: { body: 118, head: 198, label: 'XM1014' },
   p90: { body: 30, head: 84, label: 'P90' },
+  famas: { body: 33, head: 98, label: 'FAMAS' },
   m4a1s: { body: 36, head: 104, label: 'M4A1-S' },
   ak47: { body: 40, head: 120, label: 'AK-47' },
+  aug: { body: 37, head: 110, label: 'AUG A3' },
   negev: { body: 34, head: 92, label: 'Negev' },
+  ssg08: { body: 85, head: 210, label: 'SSG 08' },
   awp: { body: 125, head: 280, label: 'AWP' },
+  scar20: { body: 68, head: 162, label: 'SCAR-20' },
   laser_cannon: { body: 360, head: 500, label: '核能激光炮' },
   knife: { body: 155, head: 185, label: 'M9 Bayonet' },
   molotov: { body: 22, head: 22, label: '燃烧弹' },
   frag: { body: 112, head: 112, label: '破片手雷' },
 };
 
+const VALID_HELD_ITEMS = new Set<string>([
+  ...Object.keys(WEAPON_MAX_DMG),
+  'grenade_smoke',
+  'grenade_flash',
+  'grenade_molotov',
+  'grenade_frag',
+]);
+
 let nukeDropSeq = 1;
 let dynamicCrateSeq = 1;
+let extractZoneSeq = 1;
 const NUKE_ZONE_NAMES = ['中央交火区', 'A区补给枢纽', 'B区高地要塞', '西翼风道口', '东翼广场', '核心抢夺点'];
 
 function getRoomStormRadius(room: RoomState, now = Date.now()): number {
@@ -212,6 +255,93 @@ function createReplenishCrates(room: RoomState, safeRadius: number, count: numbe
     occupied.push({ x: created.x, z: created.z });
   }
   return out;
+}
+
+function createSafeExtractionZones(
+  mapId: MapId,
+  safeRadius: number,
+  count = 2
+): ExtractionZoneState[] {
+  const m = field(mapId);
+  const maxR = Math.max(6, safeRadius - 4.2);
+  const blocks: Array<[number, number, number, number, number]> = m.blocks ?? [];
+  const isClear = (x: number, z: number) => {
+    if (Math.abs(x) > m.limitX - 3.2 || Math.abs(z) > m.limitZ - 3.2) return false;
+    for (const [bx, bz, bw, bd] of blocks) {
+      if (Math.abs(x - bx) < bw * 0.5 + 2.1 && Math.abs(z - bz) < bd * 0.5 + 2.1) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const candidates: Array<[number, number]> = [];
+  for (const [gx, gz] of [...(m.sites ?? []), ...(m.goals ?? []), ...(m.exits ?? [])]) {
+    if (Math.hypot(gx, gz) <= maxR && isClear(gx, gz)) {
+      candidates.push([gx, gz]);
+    }
+  }
+  for (let i = 0; i < 36; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const minRad = Math.min(maxR * 0.35, 5);
+    const rad = minRad + Math.random() * Math.max(1.5, maxR - minRad);
+    const rx = Math.round(Math.cos(ang) * rad * 10) / 10;
+    const rz = Math.round(Math.sin(ang) * rad * 10) / 10;
+    if (isClear(rx, rz)) {
+      candidates.push([rx, rz]);
+    }
+  }
+
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+
+  const chosen: Array<[number, number]> = [];
+  const targetCount = Math.max(1, count);
+  const minSep = maxR >= 22 ? 14 : 7.5;
+  for (const [cx, cz] of candidates) {
+    if (chosen.length >= targetCount) break;
+    if (chosen.every(([px, pz]) => Math.hypot(px - cx, pz - cz) >= minSep)) {
+      chosen.push([cx, cz]);
+    }
+  }
+  if (chosen.length === 0) {
+    // Fallback near center within safe zone
+    let fx = 0;
+    let fz = 0;
+    for (let r = 0; r <= Math.min(12, maxR); r += 2) {
+      let found = false;
+      for (let a = 0; a < 8; a++) {
+        const tx = Math.round(Math.cos((a / 8) * Math.PI * 2) * r * 10) / 10;
+        const tz = Math.round(Math.sin((a / 8) * Math.PI * 2) * r * 10) / 10;
+        if (isClear(tx, tz)) {
+          fx = tx;
+          fz = tz;
+          found = true;
+          break;
+        }
+      }
+      if (found) break;
+    }
+    chosen.push([fx, fz]);
+  }
+
+  const nameCounts = new Map<string, number>();
+  return chosen.map(([x, z]) => {
+    const base = `${callout(mapId, x, z)}撤离点`;
+    const seen = (nameCounts.get(base) ?? 0) + 1;
+    nameCounts.set(base, seen);
+    const name = seen > 1 ? `${base}#${seen}` : base;
+    return {
+      id: `ex-${mapId}-${Date.now()}-${extractZoneSeq++}`,
+      name,
+      x,
+      y: 0,
+      z,
+      radius: 3.4,
+    };
+  });
 }
 
 function createRandomNukeDrop(mapId: MapId): NukeDropState {
@@ -308,11 +438,18 @@ function getOrCreateRoom(
       openedCrates: new Set<string>(),
       dynamicCrates: [],
       nextCrateRespawnAt: Date.now() + 15000,
+      extractionZones: createSafeExtractionZones(
+        preferredMap,
+        Number(field(preferredMap).storm) || 56,
+        2
+      ),
+      nextExtractRefreshAt: Date.now() + 55000,
       destroyedObstacles: new Set<string>(),
       activeNukeDrop: null,
       nextNukeDropAt: Date.now() + 18000 + Math.floor(Math.random() * 14000),
       processedShots: new Map<string, number>(),
       raidStartedAt: Date.now(),
+      raidEndedUntil: 0,
       players: new Map<string, ServerPlayer>(),
     };
     rooms.set(roomId, room);
@@ -320,7 +457,7 @@ function getOrCreateRoom(
   return room;
 }
 
-function pickSpawn(room?: RoomState, team?: TeamId): SpawnPoint {
+function pickSpawn(room?: RoomState, team?: TeamId, squadId?: SquadId): SpawnPoint {
   const m = field(room?.mapId ?? 'dust2');
   const SPAWN_POINTS: SpawnPoint[] = m.spawns;
   let pool: SpawnPoint[] =
@@ -350,25 +487,40 @@ function pickSpawn(room?: RoomState, team?: TeamId): SpawnPoint {
       }
       pool = safePts;
     }
+
+    // Prefer quadrant sector per squad (1=NW, 2=NE, 3=SW, 4=SE) when available so 4-player squads drop together
+    if (squadId) {
+      const quadPool = pool.filter((sp) => {
+        if (squadId === 1) return sp.x <= 4 && sp.z <= 4;
+        if (squadId === 2) return sp.x >= -4 && sp.z <= 4;
+        if (squadId === 3) return sp.x <= 4 && sp.z >= -4;
+        return sp.x >= -4 && sp.z >= -4;
+      });
+      if (quadPool.length > 0) {
+        pool = quadPool;
+      }
+    }
   }
 
   if (!room || room.players.size === 0) {
     return pool[Math.floor(Math.random() * pool.length)];
   }
   let best = pool[0];
-  let bestMinDist = -1;
+  let bestScore = -Infinity;
   for (const sp of pool) {
-    let minDist = Infinity;
+    let minEnemyDist = Infinity;
     room.players.forEach((p) => {
       if (!p.alive) return;
+      if (room.gameMode === 'extraction' && squadId && p.squadId === squadId) return;
       const dx = p.x - sp.x;
       const dz = p.z - sp.z;
       const d = dx * dx + dz * dz;
-      if (d < minDist) minDist = d;
+      if (d < minEnemyDist) minEnemyDist = d;
     });
+    const baseDist = Number.isFinite(minEnemyDist) ? minEnemyDist : 400;
     const jitter = Math.random() * 40;
-    if (minDist + jitter > bestMinDist) {
-      bestMinDist = minDist + jitter;
+    if (baseDist + jitter > bestScore) {
+      bestScore = baseDist + jitter;
       best = sp;
     }
   }
@@ -386,6 +538,43 @@ function countRoomTeams(room: RoomState, excludeId?: string): { ctCount: number;
   return { ctCount, tCount };
 }
 
+function countRoomSquads(room: RoomState, excludeId?: string): [number, number, number, number] {
+  const counts: [number, number, number, number] = [0, 0, 0, 0];
+  room.players.forEach((p) => {
+    if (p.id === excludeId) return;
+    const idx = Math.max(0, Math.min(3, (p.squadId || 1) - 1));
+    counts[idx] += 1;
+  });
+  return counts;
+}
+
+function normalizeSquadChoice(raw: unknown): SquadId | 'auto' {
+  const n = Number(raw);
+  if (n === 1 || n === 2 || n === 3 || n === 4) return n;
+  return 'auto';
+}
+
+function assignExtractionSquad(
+  room: RoomState,
+  preferred: SquadId | 'auto',
+  excludeId?: string
+): SquadId {
+  const counts = countRoomSquads(room, excludeId);
+  if (preferred !== 'auto' && counts[preferred - 1] < EXTRACTION_SQUAD_SIZE) {
+    return preferred;
+  }
+  let bestSquad: SquadId = 1;
+  let bestCount = Infinity;
+  for (const s of [1, 2, 3, 4] as const) {
+    const c = counts[s - 1];
+    if (c < EXTRACTION_SQUAD_SIZE && c < bestCount) {
+      bestCount = c;
+      bestSquad = s;
+    }
+  }
+  return bestSquad;
+}
+
 function getLobbyStats() {
   let total = 0;
   const list: Array<{
@@ -395,6 +584,7 @@ function getLobbyStats() {
     botCount: number;
     ctCount: number;
     tCount: number;
+    squadCounts: [number, number, number, number];
     count: number;
     max: number;
   }> = [];
@@ -402,6 +592,7 @@ function getLobbyStats() {
     if (room.players.size > 0) {
       total += room.players.size;
       const { ctCount, tCount } = countRoomTeams(room);
+      const squadCounts = countRoomSquads(room);
       list.push({
         roomId,
         mapId: room.mapId,
@@ -409,6 +600,7 @@ function getLobbyStats() {
         botCount: room.botCount,
         ctCount,
         tCount,
+        squadCounts,
         count: room.players.size,
         max: 16,
       });
@@ -422,6 +614,7 @@ function getLobbyStats() {
       botCount: 3,
       ctCount: 0,
       tCount: 0,
+      squadCounts: [0, 0, 0, 0],
       count: 0,
       max: 16,
     });
@@ -534,6 +727,7 @@ async function startServer() {
       roomId: null,
       name: `Operator_${id.split('-')[1]}`,
       team: nextPlayerSeq % 2 === 0 ? 'CT' : 'T',
+      squadId: 1,
       lifeId: 1,
       x: sp.x,
       y: sp.y,
@@ -541,10 +735,13 @@ async function startServer() {
       yaw: sp.yaw,
       pitch: 0,
       crouching: false,
+      airborne: false,
       hp: 100,
       armor: 0,
       hasHelmet: false,
       score: 0,
+      pendingScore: 0,
+      lastExtractAlertAt: 0,
       alive: true,
       kills: 0,
       deaths: 0,
@@ -623,6 +820,7 @@ async function startServer() {
         const requestedMap = normalizeMapId(msg.mapId);
         const requestedMode = normalizeGameMode(msg.gameMode);
         const preferredTeam = msg.team === 'CT' || msg.team === 'T' ? (msg.team as TeamId) : 'auto';
+        const preferredSquad = normalizeSquadChoice(msg.squadId);
         const hasRequestedBotCount = typeof msg.botCount === 'number' && Number.isFinite(msg.botCount);
         const requestedBotCount = hasRequestedBotCount
           ? Math.max(0, Math.min(12, Math.round(msg.botCount as number)))
@@ -650,7 +848,14 @@ async function startServer() {
             room.destroyedObstacles.clear();
             room.activeNukeDrop = null;
             room.nextCrateRespawnAt = Date.now() + 15000;
+            room.extractionZones = createSafeExtractionZones(
+              requestedMap,
+              Number(field(requestedMap).storm) || 56,
+              2
+            );
+            room.nextExtractRefreshAt = Date.now() + 55000;
             room.raidStartedAt = Date.now();
+            room.raidEndedUntil = 0;
             room.roomEpoch += 1;
           }
           room.mapId = requestedMap;
@@ -667,9 +872,11 @@ async function startServer() {
         } else {
           chosenTeam = ctCount <= tCount ? 'CT' : 'T';
         }
+        const chosenSquad: SquadId = assignExtractionSquad(room, preferredSquad, player.id);
 
         const switchingRoom = player.roomId !== targetRoom;
         const switchingTeam = player.team !== chosenTeam;
+        const switchingSquad = room.gameMode === 'extraction' && player.squadId !== chosenSquad;
 
         if (switchingRoom) {
           leaveCurrentRoom();
@@ -678,14 +885,17 @@ async function startServer() {
         }
 
         player.team = chosenTeam;
+        player.squadId = chosenSquad;
 
-        if (switchingRoom || switchingTeam || changedMap08) {
-          const respawnPt = pickSpawn(room, player.team);
+        if (switchingRoom || switchingTeam || switchingSquad || changedMap08) {
+          const respawnPt = pickSpawn(room, player.team, player.squadId);
           player.x = respawnPt.x;
           player.y = respawnPt.y;
           player.z = respawnPt.z;
           player.yaw = respawnPt.yaw;
           player.tactical=0; player.hp = 100;
+          player.pendingScore = 0;
+          player.lastExtractAlertAt = 0;
           player.alive = true;
           player.lifeId += 1;
         }
@@ -704,12 +914,15 @@ async function startServer() {
             gameMode: room.gameMode,
             botCount: room.botCount,
             team: player.team,
+            squadId: player.squadId,
             score: player.score,
+            pendingScore: player.pendingScore,
             ctScore: room.ctScore,
             tScore: room.tScore,
             teamWinner: room.teamWinner,
             openedCrates: Array.from(room.openedCrates),
             dynamicCrates: room.dynamicCrates,
+            extractionZones: room.extractionZones,
             destroyedObstacles: Array.from(room.destroyedObstacles),
             activeNukeDrop: room.activeNukeDrop,
             raidTimeLeft,
@@ -732,8 +945,9 @@ async function startServer() {
         player.yaw = clampNum(msg.yaw, -100, 100, player.yaw);
         player.pitch = clampNum(msg.pitch, -1.6, 1.6, 0);
         player.crouching = Boolean(msg.crouching);
+        player.airborne = Boolean(msg.airborne);
         player.tactical = Math.round(clampNum(msg.m, 0, 600, 0));
-        if (typeof msg.weaponKey === 'string' && msg.weaponKey in WEAPON_MAX_DMG) {
+        if (typeof msg.weaponKey === 'string' && VALID_HELD_ITEMS.has(msg.weaponKey)) {
           player.weaponKey = msg.weaponKey;
         }
       } else if (msg.type === 'buy') {
@@ -781,23 +995,36 @@ async function startServer() {
         // Reject stray local bot score if room AI has been cleared to 0
         if (room && room.botCount <= 0) return;
         const delta = clampNum(msg.delta, -200, 400, 0);
-        player.score = clampNum(player.score + delta, -5000, 99999, player.score);
-        if (delta > 0) {
-          player.kills += 1;
-          if (msg.isHead) player.headshots += 1;
-          if (room && room.gameMode === 'tdm' && !room.teamWinner) {
-            if (player.team === 'CT') room.ctScore += 1;
-            else room.tScore += 1;
-            checkTdmRoundWin(player.roomId, room);
+        if (room && room.gameMode === 'extraction') {
+          if (delta > 0) {
+            player.pendingScore = clampNum(player.pendingScore + delta, 0, 99999, player.pendingScore);
+            player.kills += 1;
+            if (msg.isHead) player.headshots += 1;
+          } else if (delta < 0) {
+            player.pendingScore = 0;
+            player.deaths += 1;
+            player.armor = 0;
+            player.hasHelmet = false;
           }
-        } else if (delta < 0) {
-          player.deaths += 1;
-          player.armor = 0;
-          player.hasHelmet = false;
-          if (room && room.gameMode === 'tdm' && !room.teamWinner) {
-            if (player.team === 'CT') room.tScore += 1;
-            else room.ctScore += 1;
-            checkTdmRoundWin(player.roomId, room);
+        } else {
+          player.score = clampNum(player.score + delta, -5000, 99999, player.score);
+          if (delta > 0) {
+            player.kills += 1;
+            if (msg.isHead) player.headshots += 1;
+            if (room && room.gameMode === 'tdm' && !room.teamWinner) {
+              if (player.team === 'CT') room.ctScore += 1;
+              else room.tScore += 1;
+              checkTdmRoundWin(player.roomId, room);
+            }
+          } else if (delta < 0) {
+            player.deaths += 1;
+            player.armor = 0;
+            player.hasHelmet = false;
+            if (room && room.gameMode === 'tdm' && !room.teamWinner) {
+              if (player.team === 'CT') room.tScore += 1;
+              else room.ctScore += 1;
+              checkTdmRoundWin(player.roomId, room);
+            }
           }
         }
       } else if (msg.type === 'lootCrate') {
@@ -809,7 +1036,12 @@ async function startServer() {
         room.dynamicCrates = room.dynamicCrates.filter((c) => c.id !== crateId);
         const bonusScore = clampNum(msg.scoreBonus, 0, 1500, 0);
         if (bonusScore > 0) {
-          player.score = clampNum(player.score + Math.round(bonusScore), -5000, 999999, player.score);
+          player.pendingScore = clampNum(
+            player.pendingScore + Math.round(bonusScore),
+            0,
+            999999,
+            player.pendingScore
+          );
         }
         broadcastRoom(player.roomId, {
           type: 'crateOpened',
@@ -867,20 +1099,59 @@ async function startServer() {
           },
           player.id
         );
+      } else if (msg.type === 'extractAlert') {
+        const room = rooms.get(player.roomId);
+        if (!room || room.gameMode !== 'extraction' || !player.alive || room.raidEndedUntil > 0) return;
+        const nowMs = Date.now();
+        if (msg.state === 'start' && nowMs - player.lastExtractAlertAt >= 7000) {
+          player.lastExtractAlertAt = nowMs;
+          const zoneName = sanitizeText(msg.zoneName, '撤离点', 28);
+          broadcastRoom(
+            player.roomId,
+            {
+              type: 'playerExtracting',
+              playerId: player.id,
+              playerName: player.name,
+              zoneName,
+              x: clampNum(msg.x, -bounds08.limitX, bounds08.limitX, player.x),
+              z: clampNum(msg.z, -bounds08.limitZ, bounds08.limitZ, player.z),
+              state: 'start',
+            },
+            player.id
+          );
+        }
       } else if (msg.type === 'extractSuccess') {
         const room = rooms.get(player.roomId);
-        if (!room || room.gameMode !== 'extraction' || !player.alive) return;
-        const payout = clampNum(msg.payout, 0, 12000, 0);
+        if (!room || room.gameMode !== 'extraction' || !player.alive || room.raidEndedUntil > 0) return;
+        const dropBagBonus = clampNum(msg.dropBagBonus, 0, 4000, 0);
+        const clientPayout = clampNum(msg.payout, 0, 12000, 0);
+        const payout = Math.round(
+          player.pendingScore > 0 ? player.pendingScore + dropBagBonus : clientPayout
+        );
+        if (payout <= 0) return;
         player.score = clampNum(player.score + payout, -5000, 999999, player.score);
+        player.pendingScore = 0;
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
               type: 'extracted',
               score: player.score,
+              pendingScore: 0,
               payout,
             })
           );
         }
+        broadcastRoom(
+          player.roomId,
+          {
+            type: 'playerExtracting',
+            playerId: player.id,
+            playerName: player.name,
+            zoneName: sanitizeText(msg.zoneName, '撤离点', 28),
+            state: 'complete',
+          },
+          player.id
+        );
       } else if (msg.type === 'resetRaid') {
         const room = rooms.get(player.roomId);
         if (!room || room.gameMode !== 'extraction') return;
@@ -890,13 +1161,28 @@ async function startServer() {
           room.openedCrates.clear();
           room.dynamicCrates = [];
           room.nextCrateRespawnAt = Date.now() + 15000;
+          room.extractionZones = createSafeExtractionZones(
+            room.mapId,
+            Number(field(room.mapId).storm) || 56,
+            2
+          );
+          room.nextExtractRefreshAt = Date.now() + 55000;
           room.destroyedObstacles.clear();
           room.activeNukeDrop = null;
           room.raidStartedAt = Date.now();
+          room.raidEndedUntil = 0;
           room.nextNukeDropAt = Date.now() + 18000 + Math.floor(Math.random() * 14000);
+          room.players.forEach((rp) => {
+            rp.score = 0;
+            rp.pendingScore = 0;
+            rp.kills = 0;
+            rp.deaths = 0;
+            rp.headshots = 0;
+          });
           broadcastRoom(player.roomId, {
             type: 'raidReset',
             raidTimeLeft: EXTRACTION_RAID_SEC,
+            extractionZones: room.extractionZones,
           });
         }
       } else if (msg.type === 'shoot') {
@@ -955,7 +1241,7 @@ async function startServer() {
         );
       } else if (msg.type === 'hit') {
         const room = rooms.get(player.roomId);
-        if (!room || !player.alive) return;
+        if (!room || !player.alive || room.raidEndedUntil > 0) return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const shotId = typeof msg.shotId === 'string' ? msg.shotId.slice(0, 40) : '';
         const target = room.players.get(targetId);
@@ -987,8 +1273,11 @@ async function startServer() {
           rejectReceipt('stale_life');
           return;
         }
-        // Disable friendly fire in Team Deathmatch mode
-        if (room.gameMode === 'tdm' && target.id !== player.id && target.team === player.team) {
+        // Disable friendly fire in TDM (same team) and Extraction 4-player squads (same squadId)
+        if (
+          (room.gameMode === 'tdm' && target.id !== player.id && target.team === player.team) ||
+          (room.gameMode === 'extraction' && target.id !== player.id && target.squadId === player.squadId)
+        ) {
           rejectReceipt('friendly_fire');
           return;
         }
@@ -1099,13 +1388,21 @@ async function startServer() {
           target.deaths += 1;
           target.armor = 0;
           target.hasHelmet = false;
-          target.score = clampNum(target.score - 200, -5000, 99999, target.score);
+          if (room.gameMode === 'extraction') {
+            target.pendingScore = 0;
+          } else {
+            target.score = clampNum(target.score - 200, -5000, 99999, target.score);
+          }
 
           if (target.id !== player.id) {
             player.kills += 1;
             if (isHead) player.headshots += 1;
             const reward = 300 + (isHead ? 100 : 0);
-            player.score = clampNum(player.score + reward, -5000, 99999, player.score);
+            if (room.gameMode === 'extraction') {
+              player.pendingScore = clampNum(player.pendingScore + reward, 0, 99999, player.pendingScore);
+            } else {
+              player.score = clampNum(player.score + reward, -5000, 99999, player.score);
+            }
 
             if (room.gameMode === 'tdm' && !room.teamWinner) {
               if (player.team === 'CT') room.ctScore += 1;
@@ -1120,11 +1417,15 @@ async function startServer() {
             killerId: player.id,
             killerName: player.name,
             killerTeam: player.team,
+            killerSquad: player.squadId,
             killerScore: player.score,
+            killerPendingScore: player.pendingScore,
             victimId: target.id,
             victimName: target.name,
             victimTeam: target.team,
+            victimSquad: target.squadId,
             victimScore: target.score,
+            victimPendingScore: target.pendingScore,
             weapon: spec.label,
             isHead,
           });
@@ -1133,7 +1434,7 @@ async function startServer() {
           setTimeout(() => {
             const activeRoom = rooms.get(currentRoomId);
             if (!activeRoom || !activeRoom.players.has(target.id)) return;
-            const pt = pickSpawn(activeRoom, target.team);
+            const pt = pickSpawn(activeRoom, target.team, target.squadId);
             target.x = pt.x;
             target.y = pt.y;
             target.z = pt.z;
@@ -1150,6 +1451,7 @@ async function startServer() {
                   lifeId: target.lifeId,
                   spawn: pt,
                   score: target.score,
+                  pendingScore: target.pendingScore,
                 })
               );
             }
@@ -1227,6 +1529,7 @@ async function startServer() {
           id: p.id,
           name: p.name,
           team: p.team,
+          squadId: p.squadId,
           lifeId: p.lifeId,
           x: Math.round(p.x * 100) / 100,
           y: Math.round(p.y * 100) / 100,
@@ -1234,11 +1537,13 @@ async function startServer() {
           yaw: Math.round(p.yaw * 1000) / 1000,
           pitch: Math.round(p.pitch * 1000) / 1000,
           crouching: p.crouching,
+          ...(p.alive && p.airborne ? { airborne: true } : {}),
           ...(p.alive && p.tactical ? {m:p.tactical} : {}),
           hp: p.hp,
           armor: p.armor,
           hasHelmet: p.hasHelmet,
           score: p.score,
+          pendingScore: p.pendingScore,
           alive: p.alive,
           kills: p.kills,
           deaths: p.deaths,
@@ -1248,20 +1553,76 @@ async function startServer() {
       });
       if (room.gameMode === 'extraction') {
         const elapsed = Math.floor((serverTime - room.raidStartedAt) / 1000);
-        if (elapsed >= EXTRACTION_RAID_SEC) {
-          room.openedCrates.clear();
-          room.dynamicCrates = [];
-          room.nextCrateRespawnAt = serverTime + 15000;
-          room.destroyedObstacles.clear();
-          room.activeNukeDrop = null;
-          room.raidStartedAt = serverTime;
-          room.nextNukeDropAt = serverTime + 18000 + Math.floor(Math.random() * 14000);
-          const resetPayload = JSON.stringify({
-            type: 'raidReset',
-            raidTimeLeft: EXTRACTION_RAID_SEC,
+        if (room.raidEndedUntil > 0) {
+          if (serverTime >= room.raidEndedUntil) {
+            room.raidEndedUntil = 0;
+            room.openedCrates.clear();
+            room.dynamicCrates = [];
+            room.nextCrateRespawnAt = serverTime + 15000;
+            room.extractionZones = createSafeExtractionZones(
+              room.mapId,
+              Number(field(room.mapId).storm) || 56,
+              2
+            );
+            room.nextExtractRefreshAt = serverTime + 55000;
+            room.destroyedObstacles.clear();
+            room.activeNukeDrop = null;
+            room.raidStartedAt = serverTime;
+            room.nextNukeDropAt = serverTime + 18000 + Math.floor(Math.random() * 14000);
+            const spawns: Record<string, SpawnPoint> = {};
+            room.players.forEach((rp) => {
+              const pt = pickSpawn(room, rp.team, rp.squadId);
+              rp.x = pt.x;
+              rp.y = pt.y;
+              rp.z = pt.z;
+              rp.yaw = pt.yaw;
+              rp.hp = 100;
+              rp.armor = 0;
+              rp.hasHelmet = false;
+              rp.score = 0;
+              rp.pendingScore = 0;
+              rp.kills = 0;
+              rp.deaths = 0;
+              rp.headshots = 0;
+              rp.tactical = 0;
+              rp.alive = true;
+              rp.lifeId += 1;
+              rp.lastExtractAlertAt = 0;
+              spawns[rp.id] = pt;
+            });
+            const resetPayload = JSON.stringify({
+              type: 'raidReset',
+              raidTimeLeft: EXTRACTION_RAID_SEC,
+              extractionZones: room.extractionZones,
+              spawns,
+            });
+            room.players.forEach((p) => {
+              if (p.ws.readyState === WebSocket.OPEN) p.ws.send(resetPayload);
+            });
+          }
+        } else if (elapsed >= EXTRACTION_RAID_SEC) {
+          room.raidEndedUntil = serverTime + 3000;
+          const standings = Array.from(room.players.values())
+            .map((rp) => ({
+              id: rp.id,
+              name: rp.name,
+              team: rp.team,
+              squadId: rp.squadId,
+              score: rp.score,
+              pendingScore: rp.pendingScore,
+              kills: rp.kills,
+              deaths: rp.deaths,
+              headshots: rp.headshots,
+              alive: rp.alive,
+            }))
+            .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
+          const endPayload = JSON.stringify({
+            type: 'raidEnded',
+            countdownSec: 3,
+            standings,
           });
           room.players.forEach((p) => {
-            if (p.ws.readyState === WebSocket.OPEN) p.ws.send(resetPayload);
+            if (p.ws.readyState === WebSocket.OPEN) p.ws.send(endPayload);
           });
         } else {
           if (
@@ -1277,6 +1638,28 @@ async function startServer() {
             });
             room.players.forEach((p) => {
               if (p.ws.readyState === WebSocket.OPEN) p.ws.send(dropPayload);
+            });
+          }
+
+          // Dynamic random extraction points strictly inside the shrinking safe zone
+          const curSafeR = Math.max(7, getRoomStormRadius(room, serverTime) - 3.5);
+          const anyOutOfSafe =
+            room.extractionZones.length === 0 ||
+            room.extractionZones.some((ez) => Math.hypot(ez.x, ez.z) > curSafeR);
+          if (
+            (anyOutOfSafe || serverTime >= room.nextExtractRefreshAt) &&
+            EXTRACTION_RAID_SEC - elapsed > 8
+          ) {
+            const count = curSafeR >= 24 ? 2 : 1;
+            room.extractionZones = createSafeExtractionZones(room.mapId, curSafeR, count);
+            room.nextExtractRefreshAt = serverTime + 55000;
+            const ezPayload = JSON.stringify({
+              type: 'extractZonesUpdated',
+              zones: room.extractionZones,
+              reason: anyOutOfSafe ? 'storm' : 'rotate',
+            });
+            room.players.forEach((p) => {
+              if (p.ws.readyState === WebSocket.OPEN) p.ws.send(ezPayload);
             });
           }
 
@@ -1312,7 +1695,13 @@ async function startServer() {
       }
       const raidTimeLeft =
         room.gameMode === 'extraction'
-          ? Math.max(0, EXTRACTION_RAID_SEC - Math.floor((serverTime - room.raidStartedAt) / 1000))
+          ? room.raidEndedUntil > 0
+            ? 0
+            : Math.max(0, EXTRACTION_RAID_SEC - Math.floor((serverTime - room.raidStartedAt) / 1000))
+          : 0;
+      const raidEndedCountdown =
+        room.gameMode === 'extraction' && room.raidEndedUntil > serverTime
+          ? Math.max(1, Math.ceil((room.raidEndedUntil - serverTime) / 1000))
           : 0;
       const payload = JSON.stringify({
         type: 'snapshot',
@@ -1325,7 +1714,9 @@ async function startServer() {
         tScore: room.tScore,
         teamWinner: room.teamWinner,
         raidTimeLeft,
+        raidEndedCountdown,
         openedCrates: room.gameMode === 'extraction' ? Array.from(room.openedCrates) : undefined,
+        extractionZones: room.gameMode === 'extraction' ? room.extractionZones : undefined,
         destroyedObstacles:
           room.gameMode === 'extraction' || room.destroyedObstacles.size > 0
             ? Array.from(room.destroyedObstacles)

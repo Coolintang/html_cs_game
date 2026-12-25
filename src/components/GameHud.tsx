@@ -16,6 +16,7 @@ import {
   ECONOMY,
   GRENADES,
   MAPS,
+  SQUAD_META,
   WEAPONS,
   type GrenadeType,
   type HudSnapshot,
@@ -445,10 +446,17 @@ function TacticalRadar({
         g.fillText('☢', b.x * worldToPx, b.z * worldToPx + 1);
         continue;
       }
-      if (b.kind !== 'ally' && b.kind !== 'extract') continue;
-      g.fillStyle = b.kind === 'ally' ? '#97efff' : '#68efaf';
+      if (b.kind !== 'ally' && b.kind !== 'extract' && b.kind !== 'enemy') continue;
+      g.fillStyle =
+        b.kind === 'ally' ? '#97efff' : b.kind === 'enemy' ? '#ff6846' : '#68efaf';
       g.beginPath();
-      g.arc(b.x * worldToPx, b.z * worldToPx, b.kind === 'ally' ? 4 : 10, 0, Math.PI * 2);
+      g.arc(
+        b.x * worldToPx,
+        b.z * worldToPx,
+        b.kind === 'extract' ? 10 : 4.5,
+        0,
+        Math.PI * 2
+      );
       g.fill();
     }
     if (hud.gameMode === 'extraction') {
@@ -958,6 +966,16 @@ export function GameHud({
           }`}
           style={isTouch ? { top: 'max(0.55rem, env(safe-area-inset-top))' } : undefined}
         >
+          <div className="px-2.5 sm:px-3 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">小队</div>
+            <div
+              className="font-mono-num text-sm sm:text-base font-black leading-tight whitespace-nowrap"
+              style={{ color: SQUAD_META[hud.playerSquad]?.color ?? '#83ebc1' }}
+            >
+              {SQUAD_META[hud.playerSquad]?.shortName ?? '1队'}
+            </div>
+          </div>
+
           <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
             <div className="text-[10px] font-semibold tracking-wider text-[#83ebc1]">倒计时</div>
             <div
@@ -984,29 +1002,38 @@ export function GameHud({
 
           <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
             <div className="text-[10px] font-semibold tracking-wider text-[#ffcf6b]">
-              背包({hud.backpackItems.length})
+              暂存积分
             </div>
             <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#ffe093]">
-              {hud.backpackValue}
+              +{hud.pendingScore}
+            </div>
+          </div>
+
+          <div className="px-2.5 sm:px-3.5 py-1.5 text-center border-r border-[#fff6d7]/18">
+            <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">可用积分</div>
+            <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#83ebc1]">
+              {hud.score}
             </div>
           </div>
 
           <div className="px-2.5 sm:px-3.5 py-1.5 text-center">
             <div className="text-[10px] font-semibold tracking-wider text-[#b9d4cb]">仓库</div>
-            <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#83ebc1]">
+            <div className="font-mono-num text-base sm:text-lg font-bold leading-tight text-[#78d2f2]">
               {hud.stashTotal}
             </div>
           </div>
         </div>
       )}
 
-      {/* Global Nuclear Laser Cannon Airdrop Broadcast Banner */}
+      {/* Global Nuclear Airdrop & Extraction Alert Broadcast Banner */}
       {hud.globalBroadcast && !hud.extractionSummary && (
         <div
           className={`pointer-events-none fixed left-1/2 top-20 z-30 -translate-x-1/2 rounded-[10px] border-2 px-5 py-2 text-center shadow-2xl ${
             hud.globalBroadcast.tone === 'nuke'
               ? 'border-[#ffcf6b] bg-[#4a0e24]/95 text-[#fff4d2]'
-              : 'border-[#ff6846] bg-[#3d141b]/95 text-[#ffe1d6]'
+              : hud.globalBroadcast.tone === 'extract'
+                ? 'border-[#83ebc1] bg-[#0b3831]/95 text-[#e6fff4]'
+                : 'border-[#ff6846] bg-[#3d141b]/95 text-[#ffe1d6]'
           }`}
         >
           <div className="font-serif-display text-sm font-black tracking-wide whitespace-nowrap">
@@ -1105,7 +1132,11 @@ export function GameHud({
                     : 'font-semibold text-[#ffcf6b]'
             }
           >
-            {hud.gameMode === 'extraction' ? '搜打撤' : hud.gameMode === 'ffa' ? '混战' : hud.playerTeam}
+            {hud.gameMode === 'extraction'
+              ? `搜打撤 · ${SQUAD_META[hud.playerSquad]?.shortName ?? '1队'}`
+              : hud.gameMode === 'ffa'
+                ? '混战'
+                : hud.playerTeam}
           </span>
           {!isTouch && (
             <>
@@ -1180,23 +1211,37 @@ export function GameHud({
         ))}
       </div>
 
-      {/* Extraction Hold Progress Bar */}
-      {hud.gameMode === 'extraction' && hud.extractProgress > 0 && hud.alive && !hud.extractionSummary && (
-        <div className="pointer-events-none fixed bottom-40 left-1/2 z-25 w-[300px] -translate-x-1/2 rounded-[10px] border border-[#83ebc1]/60 bg-[#092534]/92 px-4 py-2.5 shadow-lg">
-          <div className="flex items-center justify-between text-xs font-semibold text-[#83ebc1]">
-            <span>正在撤离 · {hud.extractZoneName ?? '撤离点'}</span>
-            <span className="font-mono-num">
-              {Math.max(0.1, (1 - hud.extractProgress) * 5).toFixed(1)}s
-            </span>
+      {/* Extraction Hold Progress Bar (or zero-pending hint when standing inside beacon) */}
+      {hud.gameMode === 'extraction' &&
+        hud.extractProgress > 0 &&
+        hud.alive &&
+        !hud.extractionSummary &&
+        hud.raidEndedCountdown === 0 && (
+          <div className="pointer-events-none fixed bottom-40 left-1/2 z-25 w-[300px] -translate-x-1/2 rounded-[10px] border border-[#83ebc1]/60 bg-[#092534]/92 px-4 py-2.5 shadow-lg">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#83ebc1]">
+              <span>正在撤离入账 · {hud.extractZoneName ?? '撤离点'}</span>
+              <span className="font-mono-num">
+                {Math.max(0.1, (1 - hud.extractProgress) * 5).toFixed(1)}s
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 w-full rounded-full bg-[#061822] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#83ebc1] transition-[width] duration-75"
+                style={{ width: `${Math.min(100, Math.round(hud.extractProgress * 100))}%` }}
+              />
+            </div>
           </div>
-          <div className="mt-1.5 h-2 w-full rounded-full bg-[#061822] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#83ebc1] transition-[width] duration-75"
-              style={{ width: `${Math.min(100, Math.round(hud.extractProgress * 100))}%` }}
-            />
+        )}
+      {hud.gameMode === 'extraction' &&
+        hud.extractProgress === 0 &&
+        hud.extractZoneName &&
+        hud.pendingScore <= 0 &&
+        hud.alive &&
+        hud.raidEndedCountdown === 0 && (
+          <div className="pointer-events-none fixed bottom-40 left-1/2 z-25 -translate-x-1/2 rounded-[10px] border border-[#83ebc1]/45 bg-[#092534]/90 px-4 py-2 text-xs font-semibold text-[#c9fae5] shadow-lg whitespace-nowrap">
+            已抵达【{hud.extractZoneName}】· 当前暂无待入账的暂存积分（击杀或开箱后再撤离入账）
           </div>
-        </div>
-      )}
+        )}
 
       {/* Nearby Loot Chest Interaction Prompt */}
       {hud.gameMode === 'extraction' &&
@@ -1707,7 +1752,7 @@ export function GameHud({
           <h2 className="font-serif-display text-2xl font-black tracking-wide text-[#ff7b5c]">你已被击倒</h2>
           <p className="mt-1.5 text-xs text-[#c5dcd4]">
             {hud.gameMode === 'extraction'
-              ? `未撤离背包战利品已遗失 · 仓库资产 (${hud.stashTotal}) 保留`
+              ? `未撤离暂存积分与战利品已遗失 · 已入库可用积分 (${hud.score}) 与仓库 (${hud.stashTotal}) 保留`
               : `扣除 ${ECONOMY.DEATH_PENALTY} 积分 · 复活后将重置为初始手枪 USP-S`}
           </p>
           <p className="mt-2 font-mono-num text-sm text-[#fff7dd]">
@@ -1724,18 +1769,18 @@ export function GameHud({
               EXTRACTION COMPLETE · {MAPS[hud.mapId].name}
             </div>
             <h2 className="mt-1 font-serif-display text-2xl font-black text-[#fff7dd]">
-              成功撤离 · 战利品已入库
+              成功撤离 · 暂存积分已转入可用
             </h2>
 
             <div className="mt-4 grid grid-cols-3 gap-2 border-y border-[#fff6d7]/18 py-3 text-center">
               <div>
-                <div className="text-[11px] text-[#b9d4cb]">带出物资</div>
+                <div className="text-[11px] text-[#b9d4cb]">搜获物资</div>
                 <div className="mt-0.5 font-mono-num text-lg font-bold text-[#ffcf6b]">
                   +{hud.extractionSummary.lootValue}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#b9d4cb]">战斗赏金</div>
+                <div className="text-[11px] text-[#b9d4cb]">击杀暂存</div>
                 <div className="mt-0.5 font-mono-num text-lg font-bold text-[#78d2f2]">
                   +{hud.extractionSummary.killBonus}
                 </div>
@@ -1796,22 +1841,122 @@ export function GameHud({
         </div>
       )}
 
+      {/* Extraction End-of-Match 3-Second Leaderboard Overlay (Auto-Starts Next Match) */}
+      {hud.gameMode === 'extraction' && hud.raidEndedCountdown > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#061822]/74 p-4">
+          <div className="w-[min(680px,94vw)] max-h-[84dvh] overflow-y-auto rounded-[14px] border-2 border-[#ffcf6b]/70 bg-[#092534]/96 p-5 sm:p-6 shadow-2xl">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#fff6d7]/18 pb-3">
+              <div>
+                <div className="text-[11px] font-bold tracking-wider text-[#83ebc1]">
+                  本局时间到 · {MAPS[hud.mapId].name}
+                </div>
+                <h3 className="mt-0.5 font-serif-display text-lg sm:text-xl font-black text-[#fff7dd]">
+                  搜打撤本局实际积分排行榜
+                </h3>
+              </div>
+              <div className="rounded-[8px] border border-[#ffcf6b]/70 bg-[#ffcf6b]/18 px-3.5 py-1.5 font-mono-num text-sm font-black text-[#ffe093]">
+                {hud.raidEndedCountdown}s 后自动开始下一把...
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[440px] border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-[#fff6d7]/16 text-xs text-[#b9d4cb]">
+                    <th className="py-2 font-medium">排名</th>
+                    <th className="py-2 font-medium">玩家名称</th>
+                    <th className="py-2 text-right font-medium">实际积分</th>
+                    <th className="py-2 text-right font-medium">未撤暂存</th>
+                    <th className="py-2 text-right font-medium">击杀</th>
+                    <th className="py-2 text-right font-medium">爆头</th>
+                    <th className="py-2 text-right font-medium">死亡</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(hud.raidFinalBoard.length > 0 ? hud.raidFinalBoard : hud.scoreboard).map(
+                    (row, idx) => (
+                      <tr
+                        key={row.id}
+                        className={`border-b border-[#fff6d7]/10 ${
+                          row.isSelf ? 'bg-[#ffcf6b]/18 text-[#fff7dd]' : 'text-[#dcebe2]'
+                        }`}
+                      >
+                        <td className="py-2.5 font-mono-num font-black">
+                          <span
+                            className={
+                              idx === 0
+                                ? 'text-[#ffcf6b]'
+                                : idx === 1
+                                  ? 'text-[#e2e8f0]'
+                                  : idx === 2
+                                    ? 'text-[#f4a261]'
+                                    : 'text-[#8ba6a3]'
+                            }
+                          >
+                            #{idx + 1}
+                          </span>
+                        </td>
+                        <td className="py-2.5 font-medium">
+                          {row.squadId && (
+                            <span
+                              className="mr-1.5 font-mono-num text-xs font-bold"
+                              style={{ color: SQUAD_META[row.squadId]?.color ?? '#83ebc1' }}
+                            >
+                              [{SQUAD_META[row.squadId]?.shortName}]
+                            </span>
+                          )}
+                          {row.name}
+                          {row.isSelf && <span className="ml-2 text-xs text-[#ffcf6b]">(你)</span>}
+                          {row.isBot && <span className="ml-2 text-[11px] text-[#8ba6a3]">AI</span>}
+                        </td>
+                        <td className="py-2.5 text-right font-mono-num text-base font-black text-[#83ebc1]">
+                          {row.score}
+                        </td>
+                        <td className="py-2.5 text-right font-mono-num text-xs text-[#b9d4cb]">
+                          {row.pendingScore && row.pendingScore > 0 ? `+${row.pendingScore}` : '—'}
+                        </td>
+                        <td className="py-2.5 text-right font-mono-num font-semibold text-[#fff7dd]">
+                          {row.kills}
+                        </td>
+                        <td className="py-2.5 text-right font-mono-num text-[#dcebe2]">
+                          {row.headshots}
+                        </td>
+                        <td className="py-2.5 text-right font-mono-num text-[#b9d4cb]">
+                          {row.deaths}
+                        </td>
+                      </tr>
+                    )
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Hold-TAB / Mobile Tap Scoreboard */}
-      {showScoreboard && !hud.buyMenuOpen && !hud.extractionSummary && (
+      {showScoreboard && !hud.buyMenuOpen && !hud.extractionSummary && hud.raidEndedCountdown === 0 && (
         <div
           className={`fixed left-1/2 top-1/2 z-40 w-[min(680px,94vw)] max-h-[82dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-[#ffdfa9]/45 bg-[#092534]/96 p-4 sm:p-6 shadow-2xl ${
             isTouch ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#fff6d7]/18 pb-3">
-            <h3 className="font-serif-display text-base sm:text-lg font-black text-[#fff7dd]">
-              {hud.gameMode === 'extraction'
-                ? '搜打撤行动榜'
-                : hud.gameMode === 'tdm'
-                  ? '团队竞技排行'
-                  : '个人混战排行'}{' '}
-              · {hud.roomId} · {MAPS[hud.mapId].name}
-            </h3>
+            <div>
+              <h3 className="font-serif-display text-base sm:text-lg font-black text-[#fff7dd]">
+                {hud.gameMode === 'extraction'
+                  ? '搜打撤实际积分排行'
+                  : hud.gameMode === 'tdm'
+                    ? '团队竞技排行'
+                    : '个人混战排行'}{' '}
+                · {hud.roomId} · {MAPS[hud.mapId].name}
+              </h3>
+              {hud.gameMode === 'extraction' && (
+                <div className="mt-0.5 text-[11px] text-[#83ebc1]">
+                  按已撤离入账的实际积分由高到低排名 · 本局剩余 {raidClock}
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-3 text-xs font-mono-num">
               {hud.gameMode === 'tdm' && (
                 <span className="font-bold">
@@ -1834,53 +1979,98 @@ export function GameHud({
           </div>
 
           <div className="overflow-x-auto">
-          <table className="w-full min-w-[440px] border-collapse text-left text-xs sm:text-sm">
+          <table className="w-full min-w-[460px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-[#fff6d7]/16 text-xs text-[#b9d4cb]">
+                <th className="py-2 font-medium">排名</th>
                 <th className="py-2 font-medium">玩家名称</th>
-                <th className="py-2 font-medium">阵营</th>
+                <th className="py-2 font-medium">
+                  {hud.gameMode === 'extraction' ? '小队' : '阵营'}
+                </th>
                 <th className="py-2 font-medium">状态</th>
-                <th className="py-2 text-right font-medium">积分</th>
+                <th className="py-2 text-right font-medium">
+                  {hud.gameMode === 'extraction' ? '实际积分' : '积分'}
+                </th>
+                {hud.gameMode === 'extraction' && (
+                  <th className="py-2 text-right font-medium">暂存</th>
+                )}
                 <th className="py-2 text-right font-medium">击杀</th>
                 <th className="py-2 text-right font-medium">爆头</th>
                 <th className="py-2 text-right font-medium">死亡</th>
               </tr>
             </thead>
             <tbody>
-              {hud.scoreboard.map((row) => (
+              {hud.scoreboard.map((row, idx) => (
                 <tr
                   key={row.id}
                   className={`border-b border-[#fff6d7]/10 ${
                     row.isSelf ? 'bg-[#ffcf6b]/14 text-[#fff7dd]' : 'text-[#dcebe2]'
                   }`}
                 >
+                  <td className="py-2.5 font-mono-num font-bold">
+                    <span
+                      className={
+                        idx === 0
+                          ? 'text-[#ffcf6b]'
+                          : idx === 1
+                            ? 'text-[#e2e8f0]'
+                            : idx === 2
+                              ? 'text-[#f4a261]'
+                              : 'text-[#8ba6a3]'
+                      }
+                    >
+                      #{idx + 1}
+                    </span>
+                  </td>
                   <td className="py-2.5 font-medium">
                     {row.name}
                     {row.isSelf && <span className="ml-2 text-xs text-[#ffcf6b]">(你)</span>}
                   </td>
                   <td className="py-2.5 text-xs">
-                    <span
-                      className={
-                        row.team === 'CT'
-                          ? 'text-[#78d2f2] font-semibold'
-                          : row.team === 'T'
-                            ? 'text-[#ffcf6b] font-semibold'
-                            : 'text-[#ff8566]'
-                      }
-                    >
-                      {row.isBot ? `守卫 · ${row.team}` : row.team}
-                    </span>
+                    {hud.gameMode === 'extraction' && row.squadId ? (
+                      <span
+                        className="font-semibold"
+                        style={{ color: SQUAD_META[row.squadId]?.color ?? '#83ebc1' }}
+                      >
+                        {row.isBot
+                          ? `守卫 · ${SQUAD_META[row.squadId]?.shortName}`
+                          : SQUAD_META[row.squadId]?.name}
+                      </span>
+                    ) : (
+                      <span
+                        className={
+                          row.team === 'CT'
+                            ? 'text-[#78d2f2] font-semibold'
+                            : row.team === 'T'
+                              ? 'text-[#ffcf6b] font-semibold'
+                              : 'text-[#ff8566]'
+                        }
+                      >
+                        {row.isBot ? `守卫 · ${row.team}` : row.team}
+                      </span>
+                    )}
                   </td>
                   <td className="py-2.5 text-xs text-[#b9d4cb]">
                     {row.alive ? '作战中' : '阵亡'}
                   </td>
                   <td
                     className={`py-2.5 text-right font-mono-num font-bold ${
-                      row.score <= 0 ? 'text-[#ff6846]' : 'text-[#ffcf6b]'
+                      row.score <= 0
+                        ? hud.gameMode === 'extraction'
+                          ? 'text-[#9cb6b4]'
+                          : 'text-[#ff6846]'
+                        : hud.gameMode === 'extraction'
+                          ? 'text-[#83ebc1]'
+                          : 'text-[#ffcf6b]'
                     }`}
                   >
                     {row.score}
                   </td>
+                  {hud.gameMode === 'extraction' && (
+                    <td className="py-2.5 text-right font-mono-num text-xs text-[#ffe093]">
+                      {row.pendingScore && row.pendingScore > 0 ? `+${row.pendingScore}` : '—'}
+                    </td>
+                  )}
                   <td className="py-2.5 text-right font-mono-num font-semibold text-[#fff7dd]">
                     {row.kills}
                   </td>
