@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { finishFirearms } from './weaponFinish';
 import type { ArenaMaterials } from './materials';
 import type { GrenadeType, WeaponKey } from './types';
 
@@ -273,6 +274,31 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     rThumb.rotation.set(1.15, 0.35, -0.45);
     g.add(rThumb);
 
+    const holdingGun = mode === 'pistol' || mode === 'rifle';
+    if (holdingGun) {
+      const thumbBase = new THREE.Mesh(palmGeo, mats.gloveFabric);
+      thumbBase.scale.set(0.66, 0.76, 0.85);
+      thumbBase.position.set(rx - 0.019, ry - 0.004, rz + 0.031);
+      thumbBase.rotation.x = 0.62;
+      g.add(thumbBase);
+      addLimbSegment(
+        g,
+        [rx - 0.022, ry + 0.022, rz - 0.008],
+        [rx - 0.027, ry + 0.008, rz + 0.032],
+        0.011,
+        0.016,
+        mats.gloveFabric
+      );
+      addLimbSegment(
+        g,
+        [rx - 0.027, ry + 0.008, rz + 0.032],
+        [rx + 0.015, ry - 0.012, rz + 0.045],
+        0.016,
+        0.025,
+        mats.gloveFabric
+      );
+    }
+
     // Trigger finger reaching forward (or curled on knife/grenade)
     const triggerFinger = new THREE.Mesh(fingerGeo, mats.gloveFabric);
     if (mode === 'rifle' || mode === 'pistol') {
@@ -293,6 +319,15 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
       finger.rotation.set(0.12, 0.1, Math.PI / 2);
       const knuckle = new THREE.Mesh(knuckleGeo, mats.gloveFabric);
       knuckle.position.set(rx + 0.026, fy + 0.003, fz + 0.01);
+      if (holdingGun) {
+        // Bent fingertips wrap past the left edge of the grip during inspection.
+        finger.scale.set(1.17, 1.2, 1.17);
+        const tip = new THREE.Mesh(fingerGeo, mats.gloveFabric);
+        tip.scale.set(1.1, 0.88, 1.1);
+        tip.position.set(rx - 0.022, fy, fz + 0.014);
+        tip.rotation.set(1.55, 0.15, 0.04);
+        g.add(tip);
+      }
       g.add(finger, knuckle);
     }
 
@@ -316,6 +351,55 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
       lThumb.position.set(lx - 0.028, ly + 0.016, lz - 0.016);
       lThumb.rotation.set(1.25, -0.35, 0.3);
       g.add(lThumb);
+      if (mode === 'pistol') {
+        lThumb.position.set(lx - 0.014, ly + 0.013, lz - 0.004);
+        lThumb.rotation.set(1.34, 0.11, 0.06);
+        lPalm.position.set(lx - 0.014, ly - 0.009, lz + 0.016);
+        lPalm.scale.set(1.08, 0.96, 1.22);
+        addLimbSegment(
+          g,
+          [lx - 0.016, ly + 0.01, lz - 0.008],
+          [lx - 0.031, ly - 0.019, lz + 0.043],
+          0.011,
+          0.025,
+          mats.gloveFabric
+        );
+      }
+      if (mode === 'rifle') {
+        // Padded glove, overlapping leather thumb joints and a wrist strap.
+        lThumb.position.set(lx - 0.027, ly + 0.011, lz - 0.009);
+        lThumb.rotation.set(1.26, 0.23, -0.12);
+        lThumb.scale.set(1.28, 1.22, 1.28);
+        const pad = new THREE.Mesh(palmGeo, mats.gloveFabric);
+        pad.scale.set(0.84, 0.81, 1.52);
+        pad.position.set(lx - 0.032, ly - 0.021, lz + 0.038);
+        pad.rotation.set(0.38, -0.38, 0.12);
+        g.add(pad);
+        addLimbSegment(
+          g,
+          [lx - 0.028, ly + 0.01, lz - 0.009],
+          [lx - 0.041, ly - 0.015, lz + 0.04],
+          0.012,
+          0.021,
+          mats.gloveFabric
+        );
+        addLimbSegment(
+          g,
+          [lx - 0.051, ly - 0.038, lz + 0.078],
+          [lx - 0.042, ly - 0.029, lz + 0.059],
+          0.036,
+          0.034,
+          mats.gunGrip
+        );
+        addLimbSegment(
+          g,
+          [lx - 0.05, ly - 0.037, lz + 0.076],
+          [lx - 0.049, ly - 0.036, lz + 0.073],
+          0.0366,
+          0.0365,
+          mats.gunGold
+        );
+      }
 
       // Four curled fingers cradling underside & right flank of forend
       for (let i = 0; i < 4; i++) {
@@ -532,12 +616,6 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     body.position.set(0, 0.014, -0.065);
     const upperRail = new THREE.Mesh(track(new THREE.BoxGeometry(0.032, 0.012, 0.31)), mats.gunMetal);
     upperRail.position.set(0, 0.052, -0.065);
-    // Compact red-dot reflex optic
-    const opticHood = new THREE.Mesh(track(new THREE.BoxGeometry(0.032, 0.03, 0.048)), mats.gunMetal);
-    opticHood.position.set(0, 0.074, -0.015);
-    const opticGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.024, 0.022, 0.005)), mats.gunHolo);
-    opticGlass.position.set(0, 0.074, -0.015);
-
     const barrel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 10)), mats.gunChrome);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.016, -0.27);
@@ -556,7 +634,7 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     foregrip.rotation.x = -0.14;
 
     addTriggerAssembly(g, -0.018, -0.022);
-    g.add(body, upperRail, opticHood, opticGlass, barrel, muzzleCollar, grip, mag, foregrip);
+    g.add(body, upperRail, barrel, muzzleCollar, grip, mag, foregrip);
     addAviatorHands(g, [0, -0.068, 0.025], [0, -0.055, -0.178], 'rifle');
 
     g.position.set(0.22, -0.205, -0.44);
@@ -613,17 +691,11 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     topMag.position.set(0, 0.052, 0.06);
     const brassStrip = new THREE.Mesh(track(new THREE.BoxGeometry(0.044, 0.01, 0.22)), mats.gunGold);
     brassStrip.position.set(0, 0.052, 0.06);
-    // Integrated reflex sight bridge
-    const sightBridge = new THREE.Mesh(track(new THREE.BoxGeometry(0.034, 0.042, 0.085)), mats.gunMetal);
-    sightBridge.position.set(0, 0.088, -0.14);
-    const holoGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.024, 0.024, 0.005)), mats.gunHolo);
-    holoGlass.position.set(0, 0.09, -0.14);
-
     const barrel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.012, 0.014, 0.08, 10)), mats.gunChrome);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.018, -0.31);
 
-    g.add(hull, upper, topMag, brassStrip, sightBridge, holoGlass, barrel);
+    g.add(hull, upper, topMag, brassStrip, barrel);
     addAviatorHands(g, [0, -0.052, -0.035], [0, -0.05, -0.215], 'rifle');
 
     g.position.set(0.22, -0.21, -0.44);
@@ -674,13 +746,8 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     // Holographic sight with glowing cyan lens
     const holoBase = new THREE.Mesh(track(new THREE.BoxGeometry(0.038, 0.016, 0.088)), mats.gunDarkSteel);
     holoBase.position.set(0, 0.064, -0.045);
-    const holoFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.038, 0.036, 0.068)), mats.gunMetal);
-    holoFrame.position.set(0, 0.086, -0.045);
-    const holoGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.024, 0.005)), mats.gunHolo);
-    holoGlass.position.set(0, 0.086, -0.045);
-
     addTriggerAssembly(g, -0.03, -0.025);
-    g.add(upper, lower, picRail, handguard, barrel, suppressor, supRing, stock, mag, grip, holoBase, holoFrame, holoGlass);
+    g.add(upper, lower, picRail, handguard, barrel, suppressor, supRing, stock, mag, grip, holoBase);
     addAviatorHands(g, [0, -0.072, 0.032], [0, -0.018, -0.305], 'rifle');
 
     g.position.set(0.22, -0.205, -0.43);
@@ -726,10 +793,10 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     // Iconic curved banana magazine
     const magUpper = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.1, 0.06)), mats.gunDarkSteel);
     magUpper.position.set(0, -0.072, -0.145);
-    magUpper.rotation.x = -0.18;
+    magUpper.rotation.x = 0.18;
     const magLower = new THREE.Mesh(track(new THREE.BoxGeometry(0.027, 0.105, 0.058)), mats.gunMetal);
     magLower.position.set(0, -0.155, -0.175);
-    magLower.rotation.x = -0.44;
+    magLower.rotation.x = 0.44;
 
     const grip = new THREE.Mesh(track(new THREE.BoxGeometry(0.032, 0.105, 0.044)), mats.gunWood);
     grip.position.set(0, -0.072, 0.042);
@@ -1084,12 +1151,6 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     emitterCore.rotation.x = Math.PI / 2;
     emitterCore.position.set(0, 0.024, -0.78);
 
-    // Top holographic rangefinder sight
-    const sightBase = new THREE.Mesh(track(new THREE.BoxGeometry(0.044, 0.032, 0.09)), mats.gunDarkSteel);
-    sightBase.position.set(0, 0.102, -0.14);
-    const sightGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.034, 0.022, 0.008)), mats.gunHolo);
-    sightGlass.position.set(0, 0.105, -0.185);
-
     // Grip + trigger
     const grip = new THREE.Mesh(track(new THREE.BoxGeometry(0.036, 0.12, 0.052)), mats.gunGrip);
     grip.position.set(0, -0.088, 0.02);
@@ -1109,8 +1170,6 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
       plasmaConduit,
       emitterRing,
       emitterCore,
-      sightBase,
-      sightGlass,
       grip
     );
     addAviatorHands(g, [0.004, -0.095, 0.02], [-0.015, -0.048, -0.42], 'rifle');
@@ -1130,7 +1189,7 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     addUCyl(g, 0.009, 0.06, 0, 0.026, -0.195, mats.gunChrome);
     addIronSights(g, 0.052, 0.055, -0.168, 0.01);
     addTriggerAssembly(g, -0.028, -0.018);
-    addAviatorHands(g, [0.004, -0.068, 0.04], undefined, 'pistol');
+    addAviatorHands(g, [0.004, -0.068, 0.04], [-.019,-.081,.024], 'pistol');
     g.position.set(0.22, -0.225, -0.42);
     g.rotation.set(0.02, 0.05, 0);
     muzzleLocalPos.fiveseven = new THREE.Vector3(0, 0.026, -0.23);
@@ -1140,7 +1199,7 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
   {
     const g = models.revolver;
     // Frame + ventilated heavy top rib barrel
-    addUBox(g, 0.034, 0.044, 0.15, 0, 0.012, -0.01, mats.gunDarkSteel);
+    addUBox(g, 0.034, 0.052, 0.15, 0, 0.01, -0.01, mats.gunDarkSteel);
     addUBox(g, 0.028, 0.044, 0.21, 0, 0.026, -0.185, mats.gunChrome);
     addUBox(g, 0.032, 0.014, 0.19, 0, 0.05, -0.178, mats.gunDarkSteel);
     addUCyl(g, 0.011, 0.22, 0, 0.03, -0.195, mats.gunMetal);
@@ -1153,8 +1212,8 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     // Exposed hammer spur
     addUBox(g, 0.012, 0.022, 0.024, 0, 0.042, 0.058, mats.gunChrome, -0.45);
     addIronSights(g, 0.057, 0.035, -0.275, 0.009);
-    addTriggerAssembly(g, -0.026, -0.01);
-    addAviatorHands(g, [0.004, -0.066, 0.064], undefined, 'pistol');
+    addTriggerAssembly(g, -0.017, -0.01);
+    addAviatorHands(g, [0.004, -0.066, 0.064], [-.018,-.083,.047], 'pistol');
     g.position.set(0.225, -0.22, -0.43);
     g.rotation.set(0.02, 0.048, 0);
     muzzleLocalPos.revolver = new THREE.Vector3(0, 0.03, -0.31);
@@ -1195,11 +1254,6 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     addUCyl(g, 0.017, 0.56, 0, 0.032, -0.46, mats.gunDarkSteel);
     addUCyl(g, 0.015, 0.5, 0, 0.0, -0.43, mats.gunMetal);
     addUBox(g, 0.056, 0.048, 0.23, 0, -0.004, -0.34, mats.gunOlive);
-    // Side saddle red shotgun shells
-    for (let s = 0; s < 4; s++) {
-      addUCyl(g, 0.007, 0.042, -0.033, 0.018, -0.02 - s * 0.022, mats.fragCanMat, 0);
-      addUCyl(g, 0.0075, 0.01, -0.033, 0.002, -0.02 - s * 0.022, mats.gunGold, 0);
-    }
     addUBox(g, 0.034, 0.11, 0.048, 0, -0.068, 0.085, mats.gunGrip, 0.26);
     addIronSights(g, 0.066, 0.08, -0.68, 0.012);
     addTriggerAssembly(g, -0.03, 0.025);
@@ -1227,7 +1281,7 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     addUCyl(g, 0.015, 0.045, 0, 0.022, -0.5, mats.gunDarkSteel);
     addIronSights(g, 0.105, 0.1, -0.19, 0.011);
     addTriggerAssembly(g, -0.032, -0.105);
-    addAviatorHands(g, [0.004, -0.066, -0.055], [-0.014, -0.03, -0.23], 'rifle');
+    addAviatorHands(g, [0.004, -0.066, -0.055], [0, -0.029, -0.213], 'rifle');
     g.position.set(0.22, -0.22, -0.41);
     g.rotation.set(0.015, 0.048, 0);
     muzzleLocalPos.famas = new THREE.Vector3(0, 0.022, -0.53);
@@ -1253,7 +1307,7 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     addUCyl(g, 0.026, 0.034, 0, 0.104, -0.16, mats.gunGold);
     addUCyl(g, 0.021, 0.008, 0, 0.104, 0.026, mats.scopeLens);
     addTriggerAssembly(g, -0.034, -0.095);
-    addAviatorHands(g, [0.004, -0.068, -0.045], [-0.01, -0.068, -0.275], 'rifle');
+    addAviatorHands(g, [0.004, -0.068, -0.045], [0, -0.063, -0.275], 'rifle');
     g.position.set(0.22, -0.22, -0.41);
     g.rotation.set(0.015, 0.048, 0);
     muzzleLocalPos.aug = new THREE.Vector3(0, 0.032, -0.59);
@@ -1314,6 +1368,8 @@ export function createWeaponRig(parent: THREE.Object3D, mats: ArenaMaterials): W
     g.rotation.set(0.015, 0.05, -0.01);
     muzzleLocalPos.scar20 = new THREE.Vector3(0, 0.026, -0.88);
   }
+
+  finishFirearms(models, mats, geometries, extraMats, extraTex);
 
   Object.values(models).forEach((m, idx) => {
     m.visible = idx === 0;

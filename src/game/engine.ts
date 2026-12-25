@@ -4120,14 +4120,17 @@ export class CSGameEngine {
 
       // Keep weapon visibly aimed forward when firing mid-roll
       const rollAimBlend = fw.blocked && (this.mouseDown || sinceShotMs < 240) ? 0.36 : 1;
-      const targetX = Math.cos(t) * swayAmt + reloadPosX - strafeInput * 0.012;
+      // Counter-translate the camera-space pivot as the receiver turns toward the player.
+      const inspectingGun = !isKnife && this.loadout.activeSlot !== 4 && !this.weaponCtrl.isReloading();
+      const inspect = inspectingGun ? inspectPhase : 0;
+      const targetX = Math.cos(t) * swayAmt + reloadPosX - strafeInput * 0.012 + inspect * 0.205;
       const targetY =
-        Math.abs(Math.sin(t)) * swayAmt +
+        inspect * 0.02 + Math.abs(Math.sin(t)) * swayAmt +
         this.loadout.equipOffset -
         this.landingDip * 0.55 +
         reloadPosY -
         (this.loadout.grenadeCharging === 'low' ? 0.05 : 0);
-      const targetZ = chargePull + reloadPosZ;
+      const targetZ = chargePull + reloadPosZ - inspect * 0.08;
       this.weaponRig.pivot.position.x = THREE.MathUtils.damp(this.weaponRig.pivot.position.x, targetX, 15, dt);
       this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY + fw.drop * rollAimBlend, 15, dt);
       this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ + fw.pull * rollAimBlend, 16, dt);
@@ -4136,15 +4139,15 @@ export class CSGameEngine {
         ? reloadRotX
         : isKnife
           ? 0
-          : inspectPhase * 0.24;
+          : inspectPhase * (inspectingGun ? 0.12 : 0.24);
       const targetRotY = this.weaponCtrl.isReloading()
         ? reloadRotY
         : isKnife
           ? 0
-          : inspectPhase * -0.52;
+          : inspectPhase * (inspectingGun ? 0.74 : -0.52);
       const targetRotZ = this.weaponCtrl.isReloading()
         ? reloadRotZ
-        : (isKnife ? 0 : inspectPhase * 0.36) - strafeInput * 0.04;
+        : (isKnife ? 0 : inspectPhase * (inspectingGun ? -0.10 : 0.36)) - strafeInput * 0.04;
       this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX + fw.pitch * rollAimBlend, 13, dt);
       this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 11, dt);
       this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ + fw.cant * rollAimBlend, 11, dt);
