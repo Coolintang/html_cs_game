@@ -2,6 +2,7 @@
 import {field} from './SkyportMaps.mjs';
 import * as THREE from 'three';
 import type { MapId } from './types';
+import { getPaint, type PaintId } from './paintedArt';
 
 export interface ArenaMaterials {
   toonGradient: THREE.DataTexture;
@@ -92,7 +93,7 @@ export function createAnimeGradientMap(): THREE.DataTexture {
   return tex;
 }
 
-/** Windpost-inspired Hayao Miyazaki sky dome: cerulean zenith, sculpted cumulus castles, misty emerald valley ridges */
+/** Saltline sky dome. Painted studies are original; the canvas gradient is only a fallback. */
 export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
@@ -101,6 +102,15 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   c.height = 256;
   const ctx = c.getContext('2d')!;
   ctx.scale(0.5, 0.5);
+
+  const skyId: PaintId = mapId === 'warehouse' ? 'skyHarbor' : mapId === 'mirage' ? 'skyDusk' : 'skySalt';
+  const skyImg = getPaint(skyId);
+  if (skyImg) {
+    ctx.drawImage(skyImg, 0, 0, w, h);
+    const painted = new THREE.CanvasTexture(c);
+    painted.colorSpace = THREE.SRGBColorSpace;
+    return painted;
+  }
 
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   if (mapId === 'warehouse') {
@@ -127,7 +137,7 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft warm Ghibli sun glow
+  // Soft warm sun glow
   const sunX = mapId === 'mirage' ? w * 0.72 : w * 0.25;
   const sunY = mapId === 'mirage' ? h * 0.44 : h * 0.3;
   const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 200);
@@ -456,13 +466,23 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
 
   g.restore();
 
+  const groundId: PaintId = mapId === 'warehouse' ? 'stone' : mapId === 'mirage' ? 'plasterWarm' : 'meadow';
+  const groundImg = getPaint(groundId);
+  if (groundImg) {
+    g.save();
+    g.globalAlpha = 0.42;
+    g.globalCompositeOperation = 'overlay';
+    g.drawImage(groundImg, 0, 0, N, N);
+    g.restore();
+  }
+
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = maxAniso;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createGhibliCanvasTexture(
+function createSurfaceTexture(
   kind:
     | 'meadowOuter'
     | 'brick'
@@ -477,8 +497,21 @@ function createGhibliCanvasTexture(
   rx: number,
   ry: number,
   maxAniso: number,
-  seed: number
-): THREE.CanvasTexture {
+  seed: number,
+  paintId?: PaintId,
+): THREE.Texture {
+  const painted = paintId ? getPaint(paintId) : null;
+  if (painted) {
+    const tex = new THREE.Texture(painted);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    tex.anisotropy = maxAniso;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   const size = kind === 'gunMetal' || kind === 'gunWood' ? 256 : 512;
   const outSize = kind === 'gunMetal' || kind === 'gunWood' ? 128 : 256;
   const rand = seededRandom(seed);
@@ -706,7 +739,7 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   const toonGradient = createAnimeGradientMap();
   textures.push(toonGradient);
 
-  const regTex = (t: THREE.CanvasTexture) => {
+  const regTex = (t: THREE.Texture) => {
     textures.push(t);
     return t;
   };
@@ -734,40 +767,40 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   const mirageGroundTex = regTex(createWindpostGroundAtlas('mirage', maxAniso));
   const asphaltTex = regTex(createWindpostGroundAtlas('warehouse', maxAniso));
   const desertOuterTex = regTex(
-    createGhibliCanvasTexture('meadowOuter', '#8cb94c', '#dce95e', 38, 38, maxAniso, 19)
+    createSurfaceTexture('meadowOuter', '#8cb94c', '#dce95e', 38, 38, maxAniso, 19, 'meadow')
   );
   const brickTex = regTex(
-    createGhibliCanvasTexture('brick', '#ffedc6', '#9a6842', 2.2, 1.0, maxAniso, 23)
+    createSurfaceTexture('brick', '#ffedc6', '#9a6842', 2.2, 1.0, maxAniso, 23, 'plaster')
   );
   const mirageWallTex = regTex(
-    createGhibliCanvasTexture('brick', '#f7cea4', '#a85e3e', 2.2, 1.0, maxAniso, 107)
+    createSurfaceTexture('brick', '#f7cea4', '#a85e3e', 2.2, 1.0, maxAniso, 107, 'plasterWarm')
   );
   const warehouseWallTex = regTex(
-    createGhibliCanvasTexture('brick', '#e4e0cc', '#6d8490', 2.4, 1.0, maxAniso, 113)
+    createSurfaceTexture('brick', '#e4e0cc', '#6d8490', 2.4, 1.0, maxAniso, 113, 'stone')
   );
   const crateTex = regTex(
-    createGhibliCanvasTexture('crate', '#b8945e', '#7c502b', 1, 1, maxAniso, 37)
+    createSurfaceTexture('crate', '#b8945e', '#7c502b', 1, 1, maxAniso, 37, 'crate')
   );
   const containerBlueTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#327da6', '#1e506e', 2, 1, maxAniso, 53)
+    createSurfaceTexture('corrugated', '#327da6', '#1e506e', 2, 1, maxAniso, 53, 'metal')
   );
   const containerRustTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#d6563b', '#8c3322', 2, 1, maxAniso, 61)
+    createSurfaceTexture('corrugated', '#d6563b', '#8c3322', 2, 1, maxAniso, 61, 'metal')
   );
   const containerOliveTex = regTex(
-    createGhibliCanvasTexture('corrugated', '#45966a', '#265c42', 2, 1, maxAniso, 67)
+    createSurfaceTexture('corrugated', '#45966a', '#265c42', 2, 1, maxAniso, 67, 'metal')
   );
   const concreteTex = regTex(
-    createGhibliCanvasTexture('concrete', '#9aa69e', '#76847b', 1.4, 1, maxAniso, 73)
+    createSurfaceTexture('concrete', '#9aa69e', '#76847b', 1.4, 1, maxAniso, 73, 'stone')
   );
   const roofTileTex = regTex(
-    createGhibliCanvasTexture('roofTile', '#c9492e', '#8e2d1a', 3, 2, maxAniso, 131)
+    createSurfaceTexture('roofTile', '#c9492e', '#8e2d1a', 3, 2, maxAniso, 131, 'roof')
   );
   const gunMetalTex = regTex(
-    createGhibliCanvasTexture('gunMetal', '#334250', '#18222c', 2, 2, maxAniso, 211)
+    createSurfaceTexture('gunMetal', '#334250', '#18222c', 2, 2, maxAniso, 211, 'metal')
   );
   const gunWoodTex = regTex(
-    createGhibliCanvasTexture('gunWood', '#9b572b', '#5e2e12', 2, 1, maxAniso, 223)
+    createSurfaceTexture('gunWood', '#9b572b', '#5e2e12', 2, 1, maxAniso, 223, 'walnut')
   );
 
   // Clean sunlit Windpost matte painterly world materials (no flat toon banding, crisp shadow contrast!)
@@ -791,21 +824,30 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   const concreteBarrier = matte({ map: concreteTex, roughness: 0.88 });
   const crateWood = matte({ map: crateTex, roughness: 0.82 });
   const crateTrim = matte({ color: 0x6b4a30, roughness: 0.78 });
-  const containerBlue = matte({ map: containerBlueTex, roughness: 0.62, metalness: 0.25 });
-  const containerRust = matte({ map: containerRustTex, roughness: 0.65, metalness: 0.22 });
-  const containerOlive = matte({ map: containerOliveTex, roughness: 0.65, metalness: 0.22 });
-  const mesaRock = matte({ color: 0x579672, roughness: 0.94, metalness: 0 });
+  const containerBlue = matte({ map: containerBlueTex, color: 0x8ec8de, roughness: 0.55, metalness: 0.42 });
+  const containerRust = matte({ map: containerRustTex, color: 0xe09068, roughness: 0.58, metalness: 0.38 });
+  const containerOlive = matte({ map: containerOliveTex, color: 0x7eae7a, roughness: 0.58, metalness: 0.38 });
+  const mesaRock = matte({
+    map: regTex(createSurfaceTexture('concrete', '#9aa69e', '#76847b', 2, 2, maxAniso, 73, 'stone')),
+    color: 0xa9c4a4,
+    roughness: 0.94,
+    metalness: 0,
+  });
 
-  // Vivid Windpost oak foliage & terracotta roof materials
-  const foliageLight = matte({ color: 0x91bd43, roughness: 0.86, metalness: 0 });
-  const foliageMid = matte({ color: 0x549e44, roughness: 0.88, metalness: 0 });
-  const foliageDark = matte({ color: 0x2a7659, roughness: 0.9, metalness: 0 });
-  const treeTrunk = matte({ color: 0x845739, roughness: 0.92, metalness: 0 });
+  const leafMap = regTex(createSurfaceTexture('meadowOuter', '#91bd43', '#549e44', 2.2, 2.2, maxAniso, 19, 'leaf'));
+  const barkMap = regTex(createSurfaceTexture('gunWood', '#845739', '#5e2e12', 1.4, 2.6, maxAniso, 223, 'bark'));
+  const plasterMap = regTex(createSurfaceTexture('brick', '#ffedc6', '#9a6842', 1.5, 1.5, maxAniso, 23, 'plaster'));
+  const warmMap = regTex(createSurfaceTexture('brick', '#ffe2a6', '#a85e3e', 1.5, 1.5, maxAniso, 107, 'plasterWarm'));
+
+  // Foliage, timber, and cottage surfaces use the Saltline paint set
+  const foliageLight = matte({ map: leafMap, color: 0xdff0a4, roughness: 0.86, metalness: 0 });
+  const foliageMid = matte({ map: leafMap, color: 0x8fbf6a, roughness: 0.88, metalness: 0 });
+  const foliageDark = matte({ map: leafMap, color: 0x3f7a58, roughness: 0.9, metalness: 0 });
+  const treeTrunk = matte({ map: barkMap, color: 0xffffff, roughness: 0.92, metalness: 0 });
   const roofTile = matte({ map: roofTileTex, roughness: 0.76 });
 
-  // Windpost cottage, windmill, flowerbox, and street lantern materials
-  const plasterCream = matte({ color: 0xffedc6, roughness: 0.88 });
-  const plasterWarm = matte({ color: 0xffe2a6, roughness: 0.88 });
+  const plasterCream = matte({ map: plasterMap, color: 0xffffff, roughness: 0.88 });
+  const plasterWarm = matte({ map: warmMap, color: 0xfff0d4, roughness: 0.88 });
   const shutterSage = matte({ color: 0x637d69, roughness: 0.8 });
   const windowGlass = regMat(
     new THREE.MeshStandardMaterial({
@@ -818,8 +860,8 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   );
   const terracottaRoof = matte({ map: roofTileTex, roughness: 0.76 });
   const windmillSail = matte({ color: 0xffefc2, roughness: 0.9, side: THREE.DoubleSide });
-  const fenceWood = matte({ color: 0x9c6036, roughness: 0.86 });
-  const chimneyBrick = matte({ color: 0x9d7964, roughness: 0.88 });
+  const fenceWood = matte({ map: crateTex, color: 0xd7a06a, roughness: 0.86 });
+  const chimneyBrick = matte({ map: roofTileTex, color: 0xffffff, roughness: 0.88 });
   const lanternGlow = regMat(
     new THREE.MeshStandardMaterial({
       color: 0xfff5c0,

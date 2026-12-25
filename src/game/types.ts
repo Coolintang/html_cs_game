@@ -84,22 +84,22 @@ export interface MapMeta {
 export const MAPS: Record<MapId, MapMeta> = {
   dust2: {
     id: 'dust2',
-    name: '风之谷沙城',
-    englishName: 'VALLEY CITADEL',
+    name: '盐线沙垒',
+    englishName: 'SALT CITADEL',
     tagline: field('dust2').tag,
     accentHex: '#e09f3e',
   },
   warehouse: {
     id: 'warehouse',
-    name: '天空工坊港',
-    englishName: 'SKYPORT WORKSHOP',
+    name: '铜坞港栈',
+    englishName: 'COPPER QUAY',
     tagline: field('warehouse').tag,
     accentHex: '#4ea8de',
   },
   mirage: {
     id: 'mirage',
-    name: '晚霞空中庭院',
-    englishName: 'TWILIGHT COURTYARD',
+    name: '烬色庭院',
+    englishName: 'EMBER COURT',
     tagline: field('mirage').tag,
     accentHex: '#e76f51',
   },

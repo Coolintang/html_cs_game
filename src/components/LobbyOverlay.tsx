@@ -237,14 +237,14 @@ export function LobbyOverlay({
                 strokeWidth="1"
               />
             </svg>
-            <span style={{ fontFamily: 'Georgia, serif' }}>WINDPOST · CS:WEB 4K</span>
+            <span style={{ fontFamily: 'Georgia, serif' }}>SALTLINE · FIELD 4K</span>
           </div>
 
           <h1
             className="font-serif-display mt-1 text-3xl sm:text-4xl font-black tracking-wider text-[#fff7dd] leading-tight"
             style={{ textShadow: '0 3px 20px rgba(12, 42, 56, 0.72)' }}
           >
-            风之哨站 <span className="text-[#ffcf6b]">4K</span>
+            盐线哨所 <span className="text-[#ffcf6b]">4K</span>
           </h1>
 
           {/* Windpost diamond-centered hairline gold divider */}
@@ -259,7 +259,7 @@ export function LobbyOverlay({
           {/* Unboxed clean metadata strip */}
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#e8eedc]">
             <span className={hud.connected ? 'text-[#83ebc1] font-semibold' : 'text-[#ffcf6b] font-semibold'}>
-              {hud.connected ? '联机服已连接' : '正在重连服务器'}
+              {hud.connected ? '联机服已连接' : '本地演练'}
             </span>
             <span className="text-[#ffdfa9]/40" aria-hidden="true">·</span>
             <span className="font-mono-num">在线 {hud.lobbyStats.total} 人</span>

@@ -58,7 +58,7 @@ export function IosFullscreenModal({
                 <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[#e2f5ee]">
                   <li>点击 Safari 底部工具栏中间的「分享」图标（方框带向上箭头）。</li>
                   <li>向上滑动菜单，点击「添加到主屏幕」并确认添加。</li>
-                  <li>从手机桌面打开「风之哨站 4K」，即可彻底隐藏地址栏并原生横屏全屏。</li>
+                  <li>从手机桌面打开「盐线哨所 4K」，即可彻底隐藏地址栏并原生横屏全屏。</li>
                 </ol>
               </div>
 

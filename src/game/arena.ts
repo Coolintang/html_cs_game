@@ -185,7 +185,7 @@ export function buildArenaMap(
     return box;
   };
 
-  // Painterly Studio Ghibli Sky Dome (cumulus thunderheads + warm horizon glow)
+  // Saltline sky dome
   if (typeof document !== 'undefined') {
     const skyTex = createAnimeSkyTexture(mapId);
     extraTextures.push(skyTex);
@@ -209,10 +209,10 @@ export function buildArenaMap(
         : mats.sandstoneWall;
   const trimMat = mapId === 'warehouse' ? mats.crateTrim : mats.sandstoneTrim;
 
-  // Lush rounded Studio Ghibli tree (layered painterly canopy puffs + grounded trunk)
+  // Layered canopy tree
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.52, 2.8, 7));
   const puffGeo = trackGeo(new THREE.IcosahedronGeometry(1.65, 1));
-  const addGhibliTree = (x: number, z: number, scale = 1.0, addCollider = false) => {
+  const addCanopyTree = (x: number, z: number, scale = 1.0, addCollider = false) => {
     const tree = new THREE.Group();
     tree.position.set(x, 0, z);
     tree.scale.setScalar(scale);
@@ -385,10 +385,16 @@ export function buildArenaMap(
     );
     topBand.position.set(x, y + h - bandH / 2 + 0.005, z);
     topBand.userData.destructibleId = destId;
-    arenaRoot.add(topBand);
+    const sideBand = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.min(0.12, w * 0.18), h * 0.72, d + 0.05)),
+      mats.crateTrim
+    );
+    sideBand.position.set(x, y + h * 0.42, z);
+    sideBand.userData.destructibleId = destId;
+    arenaRoot.add(topBand, sideBand);
 
     const box = registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true, destId);
-    destructibleMap.set(destId, { id: destId, objects: [core, topBand], box });
+    destructibleMap.set(destId, { id: destId, objects: [core, topBand, sideBand], box });
   };
 
   const addContainer = (
@@ -464,6 +470,78 @@ export function buildArenaMap(
     destructibleMap.set(destId, { id: destId, objects: [base, upper], box });
   };
 
+  /** Crouch-height sandbag stack. Stand to shoot over it, jump to mantle on top. */
+  const addSandbag = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    const destId = `obs-${destructibleSeq++}`;
+    const owned: THREE.Object3D[] = [];
+    const place = (
+      ox: number,
+      oy: number,
+      oz: number,
+      bw: number,
+      bh: number,
+      bd: number,
+      mat: THREE.Material
+    ) => {
+      const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bw, bh, bd)), mat);
+      mesh.position.set(x + ox, oy, z + oz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.surface = 'stone';
+      mesh.userData.destructibleId = destId;
+      addInkEdges(mesh);
+      arenaRoot.add(mesh);
+      wallMeshes.push(mesh);
+      owned.push(mesh);
+    };
+    place(0, h * 0.32, 0, w * 0.98, h * 0.64, d * 0.98, mats.plasterWarm);
+    place(0, h * 0.72, 0, w * 0.72, h * 0.5, d * 0.72, mats.plasterCream);
+    const strapAlongX = w >= d;
+    place(
+      0,
+      h * 0.5,
+      0,
+      strapAlongX ? w * 0.16 : w * 1.02,
+      h * 0.22,
+      strapAlongX ? d * 1.02 : d * 0.16,
+      mats.pipeMetal
+    );
+    const box = registerBox(x, y, z, w, h, d, true, destId);
+    destructibleMap.set(destId, { id: destId, objects: owned, box });
+  };
+
+  /** Shoulder-width post for jiggle peeks. Too tall to shoot over. */
+  const addPeekPost = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    const destId = `obs-${destructibleSeq++}`;
+    const owned: THREE.Object3D[] = [];
+    const shaft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.concreteBarrier);
+    shaft.position.set(x, y + h / 2, z);
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    shaft.userData.surface = 'stone';
+    shaft.userData.destructibleId = destId;
+    addInkEdges(shaft);
+    const cap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(w + 0.16, 0.12, d + 0.16)),
+      mats.gunDarkSteel
+    );
+    cap.position.set(x, y + h + 0.02, z);
+    cap.userData.surface = 'metal';
+    cap.userData.destructibleId = destId;
+    const flag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.42, 0.7)), mats.pipeMetal);
+    flag.position.set(0.38, 0, 0);
+    const vane = new THREE.Group();
+    vane.position.set(x, y + h + 0.28, z);
+    vane.userData = { anim: 'sway', phase: x * 0.2 + z * 0.15 };
+    vane.add(flag);
+    arenaRoot.add(shaft, cap, vane);
+    wallMeshes.push(shaft, cap);
+    owned.push(shaft, cap, vane);
+    animatedProps.push(vane);
+    const box = registerBox(x, y, z, w + 0.16, h + 0.14, d + 0.16, true, destId);
+    destructibleMap.set(destId, { id: destId, objects: owned, box });
+  };
+
   // Smooth walkable sloped viaduct ramp
   const addRamp = (
     minX: number,
@@ -535,7 +613,7 @@ export function buildArenaMap(
     ramps.push({ minX, maxX, minZ, maxZ, yStart, yEnd, axis });
   };
 
-  // Elevated Ghibli stone-and-timber Skybridge with generous open ends and solid waist-high railings
+  // Elevated stone-and-timber skybridge
   const addSkybridge = (
     x: number,
     y: number,
@@ -854,7 +932,7 @@ export function buildArenaMap(
     );
   };
 
-  // Extended lush Ghibli valley meadow outer ground + sunlit playable courtyard floor
+  // Outer meadow ground + playable courtyard floor
   const outerGroundMat = mats.desertOuter;
   const innerGroundMat =
     mapId === 'warehouse'
@@ -880,7 +958,7 @@ export function buildArenaMap(
 
   const layout = field(mapId)
   const X = layout.halfX, Z = layout.halfZ
-  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
+  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
   const spawnPoints = layout.spawns.map((s: any)=>({pos:new THREE.Vector3(s.x,0,s.z), yaw:s.yaw,team:s.team as TeamId}))
 
   const addWindpostCottage = (
@@ -978,79 +1056,60 @@ export function buildArenaMap(
     arenaRoot.add(cottage);
   };
 
-  // 2. Iconic Rotating Valley Windmill Landmark (dramatic skyline focal point behind North wall!)
+  // Saltline beacon: stone shaft, kiln cap, three copper vanes
   const addWindmill = (wx: number, wz: number, yaw = 0) => {
     const mill = new THREE.Group();
     mill.position.set(wx, 0, wz);
     mill.rotation.y = yaw;
 
-    // Stone foundation drum
     const plinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.85, 4.2, 2.4, 12)), mats.concreteBarrier);
     plinth.position.y = 1.2;
     plinth.castShadow = true;
     addInkEdges(plinth);
 
-    // Tapered cream plaster tower
-    const tower = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.35, 3.65, 13.8, 12)), mats.plasterCream);
+    const tower = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.15, 3.4, 13.8, 8)), mats.sandstoneWall);
     tower.position.y = 9.1;
     tower.castShadow = true;
     addInkEdges(tower);
 
-    // Timber observation gallery collar
-    const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.15, 3.15, 0.42, 12)), mats.fenceWood);
+    const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(2.7, 2.7, 0.42, 8)), mats.gunDarkSteel);
     collar.position.y = 14.5;
 
-    // Conical terracotta roof + brass spire finial
-    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.05, 4.0, 12)), mats.terracottaRoof);
-    roof.position.y = 17.9;
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.7, 3.2, 8)), mats.terracottaRoof);
+    roof.position.y = 17.4;
     roof.castShadow = true;
     addInkEdges(roof, 24);
 
-    const finial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.18, 1.3, 6)), mats.gunGold);
-    finial.position.y = 20.3;
+    const finial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.16, 1.6, 6)), mats.gunGold);
+    finial.position.y = 19.6;
 
-    // Small arched teal-glass tower windows
-    const winGeo = trackGeo(new THREE.BoxGeometry(1.0, 1.5, 0.2));
+    const winGeo = trackGeo(new THREE.BoxGeometry(0.7, 1.3, 0.2));
     for (const wy of [6.2, 11.0]) {
       const win = new THREE.Mesh(winGeo, mats.windowGlass);
-      win.position.set(0, wy, 3.15 - (wy - 6.2) * 0.08);
+      win.position.set(0, wy, 2.7);
       mill.add(win);
     }
 
-    // Rotating 4-sail wooden & cream-canvas rotor hub
     const rotor = new THREE.Group();
-    rotor.position.set(0, 14.9, 2.75);
+    rotor.position.set(0, 14.6, 2.4);
     rotor.userData = { anim: 'windmill' };
 
-    const hub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 1.2, 10)), mats.crateTrim);
+    const hub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.8, 8)), mats.gunDarkSteel);
     hub.rotation.x = Math.PI / 2;
     rotor.add(hub);
 
-    const sparGeo = trackGeo(new THREE.BoxGeometry(0.24, 7.6, 0.18));
-    const canvasGeo = trackGeo(new THREE.BoxGeometry(1.55, 6.2, 0.05));
-    const ribGeo = trackGeo(new THREE.BoxGeometry(1.62, 0.09, 0.1));
+    const sparGeo = trackGeo(new THREE.BoxGeometry(0.16, 6.4, 0.12));
+    const vaneGeo = trackGeo(new THREE.BoxGeometry(0.42, 4.8, 0.06));
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       const arm = new THREE.Group();
-      arm.rotation.z = (i * Math.PI) / 2;
-
-      const spar = new THREE.Mesh(sparGeo, mats.fenceWood);
-      spar.position.y = 3.9;
+      arm.rotation.z = (i * Math.PI * 2) / 3;
+      const spar = new THREE.Mesh(sparGeo, mats.gunDarkSteel);
+      spar.position.y = 3.3;
       arm.add(spar);
-
-      const sail = new THREE.Mesh(canvasGeo, mats.windmillSail);
-      sail.position.set(0.86, 4.35, 0.04);
-      sail.rotation.y = 0.16;
-      sail.castShadow = true;
+      const sail = new THREE.Mesh(vaneGeo, mats.pipeMetal);
+      sail.position.set(0.28, 3.6, 0.04);
       arm.add(sail);
-
-      for (const ry of [1.8, 3.4, 5.0, 6.6]) {
-        const rib = new THREE.Mesh(ribGeo, mats.fenceWood);
-        rib.position.set(0.86, ry, 0.06);
-        rib.rotation.y = 0.16;
-        arm.add(rib);
-      }
-
       rotor.add(arm);
     }
 
@@ -1186,7 +1245,7 @@ export function buildArenaMap(
   flowerInst.computeBoundingSphere();
   arenaRoot.add(flowerInst);
 
-  // Lush Miyazaki rolling valley hills framing the compound horizon
+  // Low mesas framing the compound horizon
   const hillGeo = trackGeo(new THREE.SphereGeometry(26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
   for (const [hx, hz, sx, sy] of [
     [-92, -88, 1.8, 0.9],
@@ -1215,7 +1274,7 @@ export function buildArenaMap(
     [-14, 54, 2.1],
     [42, 53, 1.85],
   ]) {
-    addGhibliTree(tx*X/44, tz*Z/44, sc, false);
+    addCanopyTree(tx*X/44, tz*Z/44, sc, false);
   }
 
   // Distant Laputa-inspired floating sky-islands high on the horizon
@@ -1239,7 +1298,7 @@ export function buildArenaMap(
     arenaRoot.add(island);
   }
 
-  // Single-draw-call sunlit drifting dandelion/pollen motes (56 points — ultra-lightweight Ghibli magic!)
+  // Drifting pollen motes
   const moteCount = 56;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
@@ -1264,36 +1323,36 @@ export function buildArenaMap(
 
   batchDetails(THREE,arenaRoot,wallMeshes,animatedProps);
 
-  // Windpost-calibrated Miyazaki sunlit lighting & airy horizon mist
+  // Saltline sunlit lighting and horizon mist
   const atmosphere =
     mapId === 'warehouse'
       ? {
-          skyColor: 0x3f9fe5,
-          fogColor: 0xaad8ea,
-          fogDensity: 0.0033,
-          sunColor: 0xfff5db,
-          sunIntensity: 1.9,
-          hemiSky: 0xd2f0ff,
-          hemiGround: 0x6f9678,
+          skyColor: 0x1e6478,
+          fogColor: 0x8eaeB4,
+          fogDensity: 0.0042,
+          sunColor: 0xfff0dc,
+          sunIntensity: 1.55,
+          hemiSky: 0xb7e4ea,
+          hemiGround: 0x5e6e68,
         }
       : mapId === 'mirage'
         ? {
-            skyColor: 0xeb8f70,
-            fogColor: 0xf4cfa6,
-            fogDensity: 0.0035,
-            sunColor: 0xffe0ad,
-            sunIntensity: 1.95,
-            hemiSky: 0xffe8cf,
-            hemiGround: 0x99795c,
+            skyColor: 0xc45b38,
+            fogColor: 0xc98968,
+            fogDensity: 0.0044,
+            sunColor: 0xffd0a0,
+            sunIntensity: 1.5,
+            hemiSky: 0xf0c2a4,
+            hemiGround: 0x6d5344,
           }
         : {
-            skyColor: 0x4ca8ec,
-            fogColor: 0xb3dbe8,
-            fogDensity: 0.0032,
-            sunColor: 0xfff4d6,
-            sunIntensity: 1.95,
-            hemiSky: 0xd4f0ff,
-            hemiGround: 0x72a158,
+            skyColor: 0x17607a,
+            fogColor: 0x8fb4b8,
+            fogDensity: 0.004,
+            sunColor: 0xfff3e4,
+            sunIntensity: 1.55,
+            hemiSky: 0xb7e4ea,
+            hemiGround: 0x66756c,
           };
 
   return {

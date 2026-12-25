@@ -2,7 +2,7 @@
 // 完整接入由 SkyportInstall.mjs 完成。手动引入此模块时，请同时更新客户端与服务端。
 const definitions = {
   dust2:{
-    halfX:66,halfZ:78, title:'风之谷沙城',tag:'132 × 156 m · 西侧长街 / 驿站岔路 / 东侧风道',
+    halfX:66,halfZ:78, title:'盐线沙垒',tag:'132 × 156 m · 沙袋包点 / 立柱拉枪 / 跳上掩体',
     zones:['西门长街','沙钟驿站','东市风道','北崖营地','南门商队'],
     start:[[-39,66],[-34,69],[-29,66],[-6,69],[4,69],[27,66],[34,69],[40,66]],
     sites:[[-45,-18],[42,19]],
@@ -18,13 +18,17 @@ const definitions = {
       [-8,27,14,5,4.9],[11,18,6,14,5.6],[-10,9,7,6,2.5,'crate'],
       [28,0,3,4,1.28,'crate'],[-60,65,5,6,3,'crate'],[5,44,4,4,1.24,'crate']
     ],
-    single:[[0,0,8,8,8.6]],vents:[[-60,0,20,'z'],[60,0,20,'z']],
+    single:[[0,0,8,8,8.6],
+      [-41,-13,3.6,0.9,1.12,'bag'],[-49,-22,0.9,3.4,1.12,'bag'],[-36,-25,0.58,0.58,2.05,'post'],
+      [38,15,3.4,0.85,1.12,'bag'],[47,24,0.85,3.0,1.12,'bag'],[34,27,0.58,0.58,2.05,'post'],
+      [9,16,2.4,0.72,1.12,'bag'],[-10,-14,0.72,2.2,1.12,'bag'],
+      [-44,24,2.2,0.72,1.12,'bag'],[44,-20,0.72,2.2,1.12,'bag']],vents:[[-60,0,20,'z'],[60,0,20,'z']],
     bridges:[],pads:[],exits:[[51,-66],[-51,66]],
     loot:[[0,0,7,3],[-48,0,-9,3],[42,0,19,2],[-45,0,-18,2],[-15,0,36,1],[15,0,-36,1],[29,0,21,2],[-29,0,-21,2],[-53,0,35,1],[53,0,-35,1],[0,0,49,1],[0,0,-49,1]],
     goals:[[0,8],[0,-8],[-46,2],[46,-2],[31,19],[-31,-19]]
   },
   warehouse:{
-    halfX:72,halfZ:48,title:'天空工坊港',tag:'144 × 96 m · 交错货柜 / 近距抢门 / 两翼绕仓',
+    halfX:72,halfZ:48,title:'铜坞港栈',tag:'144 × 96 m · 货柜夹角 / 沙袋堵门 / 立柱反打',
     zones:['西吊机','装卸闸口','东货场','北堆场','南堆场'],
     start:[[-40,40],[-34,37],[-28,40],[-5,38],[4,38],[26,40],[34,37],[40,40]],
     sites:[[-51,-8],[51,8]],
@@ -40,13 +44,17 @@ const definitions = {
       [-48,38,4,5,2.1,'crate'],[-43,19,4,5,1.17,'crate'],[22,10,3,4,1.22,'crate'],
       [50,1,5,3,1.23,'crate'],[-67,6,4,4,2.4,'crate'],[-29,19,3,4,2.3,'crate']
     ],
-    single:[],vents:[[0,22,16,'x'],[0,-22,16,'x']],bridges:[],pads:[],
+    single:[
+      [-46,-3,2.8,0.82,1.1,'bag'],[49,5,0.82,2.6,1.1,'bag'],
+      [-58,8,0.55,0.55,2.05,'post'],[56,-8,0.55,0.55,2.05,'post'],
+      [2,14,2.6,0.7,1.1,'bag'],[-16,-10,0.7,2.2,1.1,'bag']
+    ],vents:[[0,22,16,'x'],[0,-22,16,'x']],bridges:[],pads:[],
     exits:[[-62,-20],[62,20]],
     loot:[[0,0,0,3],[-32,0,6,3],[-50,0,-8,2],[50,0,8,2],[-57,0,24,1],[57,0,-24,1],[11,0,19,2],[-11,0,-19,2],[62,0,29,1],[-62,0,-29,1],[-22,0,24,1],[22,0,-24,1]],
     goals:[[-4,0],[4,0],[-32,6],[32,-6],[46,-7],[-46,7]]
   },
   mirage:{
-    halfX:64,halfZ:68,title:'晚霞空中庭院',tag:'128 × 136 m · 南北桥口开局 / 双层飞廊 / 侧庭跃升',
+    halfX:64,halfZ:68,title:'烬色庭院',tag:'128 × 136 m · 桥下沙袋 / 庭院立柱 / 可跳掩体',
     zones:['西庭','悬月飞廊','东庭','北莲池','南钟楼'],
     start:[[-2,38],[2,38],[-2,43],[2,43],[-2,48],[2,48],[-11,44],[10,46]],
     sites:[[-18,-39],[18,39]],
@@ -60,7 +68,11 @@ const definitions = {
       [-34,40,4,4,1.18,'crate'],[55,14,4,4,1.25,'crate'],[14,57,4,4,2.4,'crate'],
       [33,57,7,4,3.2],[-57,58,4,5,3.8]
     ],
-    single:[],vents:[],
+    single:[
+      [-15,-34,3.2,0.78,1.12,'bag'],[16,33,0.78,3.0,1.12,'bag'],
+      [7,7,0.55,0.55,2.1,'post'],[-8,-9,0.55,0.55,2.1,'post'],
+      [22,-6,2.2,0.7,1.12,'bag'],[-21,12,0.7,2.2,1.12,'bag']
+    ],vents:[],
     // 空中走廊与下层横穿道，坡道可步行，跳板跃升高度可直接越过护栏上桥
     bridges:[[0,4.2,0,6,44]],pads:[[-6,0,10,17.8,5.2,0],[6,0,-10,17.8,-5.2,0]],
     exits:[[-40,-57],[40,57]],
@@ -101,7 +113,7 @@ export function callout(id,x,z){
 }
 // 在原 arena.ts 的入口注册碰撞、射线、坡道和雷达。装饰件用顶点实例色批量绘制。
 export function drawField(id,c){
- const {T,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp}=c
+ const {T,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp}=c
  const m=field(id),X=m.halfX,Z=m.halfZ,port=id==='warehouse',garden=id==='mirage'
  const brass=0xe3a24b,iron=0x284653,ivory=0xffe1a4,rust=0xc35b39,teal=0x287d83
  const bins=[[],[],[]],obj=new T.Object3D(),paint=new T.Color()
@@ -377,7 +389,7 @@ export function drawField(id,c){
       strip(0,2.75,.52,.85,.45,.2,gold)
      }
     }else{
-     // 风之谷沙城五大街区立面彻底分化：西赤红集市 / 东蓝白风巷 / 北石垒要塞 / 南商队驿棚 / 中央钟楼驿站
+     // 盐线沙垒五大街区立面：西赤红集市 / 东蓝白风巷 / 北石垒要塞 / 南商队驿棚 / 中央钟楼驿站
      for(const k of [-1,1]){
       strip(k*(span/2-.34),h*.48,.07,.28,h*.96,.18,theme.trim)
       strip(k*(span/2-.34),.55,.12,.4,1.1,.24,iron)
@@ -441,6 +453,10 @@ export function drawField(id,c){
    addCrate(x,0,z,w,h,d)
    const crateTrim=port?(dist==='west'?cobalt:dist==='east'?rust:dist==='north'?crimson:dist==='south'?cedar:gold):theme.trim
    for(const a of [-1,1])for(const b of [-1,1])box(x+a*(w/2-.08),h/2,z+b*(d/2-.08),.21,h,.21,crateTrim)
+  }else if(kind==='bag'){
+   addSandbag(x,0,z,w,h,d)
+  }else if(kind==='post'){
+   addPeekPost(x,0,z,w,h,d)
   }else if(kind){
    addContainer(x,0,z,w,h,d,kind)
    const long=w>d
@@ -497,7 +513,7 @@ export function drawField(id,c){
      for(const a of [-1,1])for(const b of [-1,1])post(x+a*(w/2-.24),h+.99,z+b*(d/2-.24),.21,.52,brass)
     }
    }else if(!port){
-    // 风之谷沙城五大街区屋顶造型分化
+    // 盐线沙垒五大街区屋顶造型分化
     if(dist==='north'&&h>=4.5){
      // 北崖石垒：锯齿石砌城垛
      const steps=Math.max(2,Math.floor(span/3.2))

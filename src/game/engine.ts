@@ -716,7 +716,7 @@ export class CSGameEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.autoClear = false;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -745,11 +745,11 @@ export class CSGameEngine {
     this.viewmodelScene.environment = this.envTexture;
     pmrem.dispose();
 
-    // Warm sunlit Miyazaki / Windpost 3-point lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xd4f0ff, 0x7ea162, 1.05);
+    // Saltline light: tide sky, copper rim, linen sun
+    this.hemiLight = new THREE.HemisphereLight(0xb7e4ea, 0x6e7a72, 0.95);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.05);
+    this.sunLight = new THREE.DirectionalLight(0xfff3e0, 1.72);
     this.sunLight.position.set(48, 72, 34);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.camera.near = 12;
@@ -763,7 +763,7 @@ export class CSGameEngine {
     this.sunLight.shadow.normalBias = 0.028;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xffe6b3, 0.56);
+    this.rimLight = new THREE.DirectionalLight(0xe08a4a, 0.42);
     this.rimLight.position.set(-42, 34, -46);
     this.scene.add(this.rimLight);
 
@@ -995,7 +995,7 @@ export class CSGameEngine {
     const clasp = new THREE.Mesh(claspGeo, mats.gunGold);
     clasp.position.set(0, h - 0.02, d / 2 + 0.03);
 
-    // Floating glowing Ghibli diamond marker so players can spot unopened loot from afar
+    // Floating loot marker
     const markerColor = state.tier === 3 ? 0xfbbf24 : state.tier === 2 ? 0x60a5fa : 0x6ee7b7;
     const markerGeo = new THREE.OctahedronGeometry(state.tier === 3 ? 0.24 : 0.18, 0);
     this.extractionGeos.push(markerGeo);
@@ -3398,6 +3398,21 @@ export class CSGameEngine {
     return null;
   }
 
+  /** Ledge within a jump: sandbags and low crates, never full walls. */
+  private findMantleY(x: number, y: number, z: number, height: number): number | null {
+    const r = 0.5;
+    let best = -Infinity;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const b = this.colliders[i];
+      if (x + r <= b.minX || x - r >= b.maxX || z + r <= b.minZ || z - r >= b.maxZ) continue;
+      const rise = b.maxY - y;
+      if (rise < 0.48 || rise > 1.22) continue;
+      if (this.checkAabb(x, b.maxY + 0.06, z, height)) continue;
+      if (b.maxY > best) best = b.maxY;
+    }
+    return best === -Infinity ? null : best;
+  }
+
   /** Detect collisions against the underside of sloped ramps so players/bots never clip through ramp bottoms */
   private hitsRampUnderside(x: number, y: number, z: number, height: number, radius = 0.52): boolean {
     for (let i = 0; i < this.ramps.length; i++) {
@@ -3544,7 +3559,7 @@ export class CSGameEngine {
   }
 
   private updatePhysics(dt: number) {
-    // Animate portal discs, jump pad rings, floating islands & Ghibli meadow pollen motes
+    // Animate portals, jump pads, and pollen motes
     const animT = performance.now() * 0.003;
     for (let i = 0; i < this.animatedProps.length; i++) {
       const prop = this.animatedProps[i];
@@ -3556,6 +3571,10 @@ export class CSGameEngine {
         prop.position.y = baseY + Math.sin(animT * 1.5 + phase) * 0.14;
       } else if (prop.userData.anim === 'windmill') {
         prop.rotation.z -= dt * 0.36;
+      } else if (prop.userData.anim === 'sway') {
+        const phase = Number(prop.userData.phase) || 0;
+        prop.rotation.z = Math.sin(animT * 1.35 + phase) * 0.22;
+        prop.rotation.y = Math.sin(animT * 0.7 + phase) * 0.35;
       } else if (prop.userData.anim === 'drift') {
         prop.position.x = Math.sin(animT * 0.25) * 1.8;
         prop.position.y = Math.sin(animT * 0.4) * 0.5;
@@ -3812,8 +3831,17 @@ export class CSGameEngine {
         if (canStep) {
           this.player.pos.y += 0.42;
         } else {
-          this.player.pos.x -= stepDx;
-          this.player.vel.x = 0;
+          const mantleY =
+            hitAabbX && !hitRampX && this.player.vel.y > -1.2
+              ? this.findMantleY(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight)
+              : null;
+          if (mantleY !== null) {
+            this.player.pos.y = mantleY;
+            this.player.vel.y = Math.max(this.player.vel.y, 1.6);
+          } else {
+            this.player.pos.x -= stepDx;
+            this.player.vel.x = 0;
+          }
         }
       }
 
@@ -3833,8 +3861,17 @@ export class CSGameEngine {
         if (canStep) {
           this.player.pos.y += 0.42;
         } else {
-          this.player.pos.z -= stepDz;
-          this.player.vel.z = 0;
+          const mantleY =
+            hitAabbZ && !hitRampZ && this.player.vel.y > -1.2
+              ? this.findMantleY(this.player.pos.x, this.player.pos.y, this.player.pos.z, playerHeight)
+              : null;
+          if (mantleY !== null) {
+            this.player.pos.y = mantleY;
+            this.player.vel.y = Math.max(this.player.vel.y, 1.6);
+          } else {
+            this.player.pos.z -= stepDz;
+            this.player.vel.z = 0;
+          }
         }
       }
     }
@@ -3906,6 +3943,14 @@ export class CSGameEngine {
       const impactIntensity = THREE.MathUtils.clamp((Math.abs(this.prevVelY) - 3.6) / 11, 0.15, 1);
       this.landingDip = Math.max(this.landingDip, 0.035 + impactIntensity * 0.095);
       audioEngine.playLanding(impactIntensity);
+      this.spawnRadialBurst(
+        new THREE.Vector3(this.player.pos.x, 0.05, this.player.pos.z),
+        0xd8c4a0,
+        1,
+        4 + Math.round(impactIntensity * 4),
+        1.1 + impactIntensity,
+        3.2
+      );
     }
     this.wasOnGround = this.player.onGround;
     this.prevVelY = this.player.vel.y;

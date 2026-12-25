@@ -80,7 +80,7 @@ export function AnnouncementModal({ onClose }: AnnouncementModalProps) {
               >
                 哨站更新公告
               </h2>
-              <p className="text-xs text-[#b9d4cb]">风之哨站 4K · 近期版本简明更新记录</p>
+              <p className="text-xs text-[#b9d4cb]">盐线哨所 4K · 近期版本简明更新记录</p>
             </div>
           </div>
           <button
