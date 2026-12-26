@@ -1,9 +1,8 @@
+import { FlightHud, formatClock } from './FlightHud';
 import React, { useEffect, useRef, useState } from 'react';
 import { StarlightEngine } from './StarlightEngine';
 import {
-  FORM_MODIFIERS,
   STARLIGHT_UNITS,
-  getUnitSpec,
   type StarlightHudSnapshot,
   type UnitChassisId,
 } from './starlightTypes';
@@ -11,20 +10,6 @@ import {
 interface StarlightGuardGameProps {
   onExitToPlatform: () => void;
 }
-
-function formatClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
-}
-
-const PROPULSION_LABEL: Record<StarlightHudSnapshot['propulsionState'], string> = {
-  drift: '太空惯性飘浮',
-  spooling: '推进器预热准备',
-  cruise: '推力就绪 · 巡航',
-  afterburner: '加力推进冲刺',
-};
 
 export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitToPlatform }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -74,22 +59,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
     window.setTimeout(() => setShopToast(null), 2400);
   };
 
-  const currentSpec = hud ? getUnitSpec(hud.chassisId) : STARLIGHT_UNITS[0];
-  const formMod = hud ? FORM_MODIFIERS[hud.form] : FORM_MODIFIERS.mecha;
-  const hpPct = hud ? Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100)) : 100;
-  const shieldPct = hud
-    ? Math.max(0, Math.min(100, (hud.shield / Math.max(1, hud.maxShield)) * 100))
-    : 100;
-  const energyPct = hud
-    ? Math.max(0, Math.min(100, (hud.energy / Math.max(1, hud.maxEnergy)) * 100))
-    : 100;
-
   return (
     <div
-      className="relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none"
+      className={`relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none ${shopOpen ? '' : 'touch-game-surface'}`}
       style={{ height: 'var(--app-h, 100vh)' }}
       onTouchStart={(e) => {
-        if (shopOpen) return;
+        if (shopOpen || (e.target as HTMLElement).closest('button')) return;
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           if (t.clientX > window.innerWidth * 0.42 && !touchLookRef.current) {
@@ -109,6 +84,10 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
             engineRef.current?.setTouchInput({ lookDeltaX: dx, lookDeltaY: dy });
           }
         }
+      }}
+      onTouchCancel={() => {
+        touchLookRef.current = null;
+        engineRef.current?.resetInput();
       }}
       onTouchEnd={(e) => {
         const activeLook = touchLookRef.current;
@@ -155,7 +134,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   style={{ left, top }}
                 >
                   <div
-                    className={`w-7 h-7 rotate-45 border-2 flex items-center justify-center ${colorClass}`}
+                    className={`w-5 h-5 rotate-45 border flex items-center justify-center ${colorClass}`}
                   >
                     <span className="-rotate-45 text-xs font-bold tabular-nums">{m.label}</span>
                   </div>
@@ -194,10 +173,10 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                 )}
                 <div
                   className={`${
-                    isAce ? 'w-7 h-7 border-2 border-rose-400' : 'w-4 h-4 border border-rose-400/85'
+                    isAce ? 'w-5 h-5 border border-rose-400' : 'w-2 h-2 border border-rose-400/85'
                   } rotate-45`}
                 />
-                {m.hpRatio !== undefined && (
+                {m.hpRatio !== undefined && (isAce || m.hpRatio < 1) && (
                   <div className="mt-1 w-9 h-1 bg-slate-900/90 overflow-hidden">
                     <div
                       className="h-full bg-rose-500"
@@ -214,7 +193,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       {/* Center Dual-Form Crosshair & Hit Marker */}
       {hud && hud.phase === 'playing' && !shopOpen && hud.respawnTimer <= 0 && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-          <div className="relative w-24 h-24 flex items-center justify-center">
+          <div className="relative w-24 h-24 flex items-center justify-center drop-shadow-[0_1px_2px_#001223]">
             {hud.form === 'mecha' ? (
               <svg viewBox="0 0 96 96" className="w-20 h-20">
                 <path
@@ -251,6 +230,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </svg>
             )}
 
+            {(hud.weaponHeat>5 || hud.propulsionSpool>0) && (
+              <svg className="absolute inset-0" viewBox="0 0 96 96" fill="none" strokeWidth="2">
+                <path d="M20 72 A37 37 0 0 1 20 24" pathLength="100" stroke="#7de8ff"
+                  strokeDasharray={`${hud.propulsionSpool*100} 100`}/>
+                <path d="M76 72 A37 37 0 0 0 76 24" pathLength="100" stroke={hud.weaponHeat>75?'#ff6053':'#ffc378'}
+                  strokeDasharray={`${hud.weaponHeat} 100`}/>
+              </svg>
+            )}
             {/* Hit Marker X */}
             {hud.hitFlash > 0.05 && (
               <svg
@@ -275,246 +262,10 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         </div>
       )}
 
-      {/* Top Bar: Left Identity/Exit | Center 3 Resource Points | Right Orbital Radar */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-30 flex items-start justify-between gap-3">
-        {/* Top-Left: Return + Score/Credits */}
-        <div className="pointer-events-auto flex flex-col gap-2">
-          <div className="flex items-center gap-3 bg-[#060d1c]/90 border border-slate-700/80 px-3.5 py-2">
-            <button
-              type="button"
-              onClick={onExitToPlatform}
-              className="text-xs font-semibold text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              ← 返回平台
-            </button>
-            <span className="text-slate-600" aria-hidden="true">
-              |
-            </span>
-            <span className="text-sm font-bold tracking-wide text-sky-300 whitespace-nowrap shrink-0">
-              星空守卫
-            </span>
-            <span className="text-slate-600" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-xs font-mono tabular-nums text-slate-300 whitespace-nowrap shrink-0">
-              {hud ? formatClock(hud.elapsedSec) : '00:00'}
-            </span>
-          </div>
-
-          {hud && (
-            <div className="bg-[#060d1c]/88 border border-slate-700/70 px-3.5 py-2 text-xs flex items-center gap-3">
-              <div>
-                <div className="text-[11px] text-slate-400">可用积分</div>
-                <div className="text-base font-bold font-mono tabular-nums text-amber-300">
-                  {hud.credits}
-                </div>
-              </div>
-              <span className="text-slate-700" aria-hidden="true">
-                /
-              </span>
-              <div className="text-[11px] text-slate-300 space-y-0.5 tabular-nums">
-                <div>
-                  太空兵击杀 <span className="font-mono font-semibold text-sky-300">{hud.trooperKills}</span>
-                  <span className="text-slate-500"> (+50)</span>
-                </div>
-                <div>
-                  王牌击毁 <span className="font-mono font-semibold text-amber-300">{hud.aceKills}</span>
-                  <span className="text-slate-500"> (+180)</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Live Kill / Conquest Feed */}
-          {hud && hud.killFeed.length > 0 && (
-            <div className="hidden md:flex flex-col gap-1 max-w-[300px]">
-              {hud.killFeed.slice(0, 4).map((item) => (
-                <div
-                  key={item.id}
-                  className={`px-2.5 py-1 text-[11px] bg-[#060d1c]/85 border ${
-                    item.accent === 'gold'
-                      ? 'border-amber-400/50 text-amber-200'
-                      : item.accent === 'red'
-                        ? 'border-rose-500/50 text-rose-200'
-                        : item.accent === 'blue'
-                          ? 'border-sky-400/50 text-sky-200'
-                          : 'border-cyan-400/40 text-slate-200'
-                  }`}
-                >
-                  {item.text}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Top-Center: 3 Strategic Resource Points Conquest Bar */}
-        {hud && (
-          <div className="pointer-events-auto flex flex-col items-center gap-1.5 bg-[#060d1c]/90 border border-slate-700/80 px-4 py-2">
-            <div className="flex items-center gap-4 text-xs">
-              <span className="font-semibold text-sky-300 tabular-nums whitespace-nowrap">
-                蓝方 {hud.bluePointsHeld}/3
-                <span className="text-slate-400 font-normal ml-1.5">
-                  兵力 {hud.blueAliveTroopers + hud.blueAliveAces + (hud.respawnTimer <= 0 ? 1 : 0)}
-                </span>
-              </span>
-              <span className="text-[11px] text-slate-400 whitespace-nowrap">全占 3 点获胜</span>
-              <span className="font-semibold text-rose-400 tabular-nums whitespace-nowrap">
-                红方 {hud.redPointsHeld}/3
-                <span className="text-slate-400 font-normal ml-1.5">
-                  兵力 {hud.redAliveTroopers + hud.redAliveAces}
-                </span>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {hud.points.map((pt) => {
-                const bluePct = pt.progress > 0 ? pt.progress : 0;
-                const redPct = pt.progress < 0 ? -pt.progress : 0;
-                const borderCol = pt.contested
-                  ? 'border-amber-400'
-                  : pt.owner === 'blue'
-                    ? 'border-sky-400'
-                    : pt.owner === 'red'
-                      ? 'border-rose-500'
-                      : 'border-slate-600';
-                return (
-                  <div key={pt.id} className="w-24 sm:w-28 flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span
-                        className={`font-bold ${
-                          pt.owner === 'blue'
-                            ? 'text-sky-300'
-                            : pt.owner === 'red'
-                              ? 'text-rose-400'
-                              : 'text-slate-200'
-                        }`}
-                      >
-                        {pt.id} 点
-                      </span>
-                      <span className="text-[10px] font-mono tabular-nums text-slate-400">
-                        {pt.contested ? '争夺中' : `${pt.blueCount}:${pt.redCount}`}
-                      </span>
-                    </div>
-                    <div className={`h-2 bg-slate-900 border ${borderCol} relative overflow-hidden`}>
-                      {bluePct > 0 && (
-                        <div
-                          className="absolute left-0 top-0 bottom-0 bg-sky-400"
-                          style={{ width: `${bluePct}%` }}
-                        />
-                      )}
-                      {redPct > 0 && (
-                        <div
-                          className="absolute right-0 top-0 bottom-0 bg-rose-500"
-                          style={{ width: `${redPct}%` }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Top-Right: Orbital Radar Minimap */}
-        {hud && (
-          <div className="hidden sm:flex flex-col items-end gap-1.5">
-            <div className="relative w-32 h-32 rounded-full bg-[#060d1c]/90 border border-slate-700/80 overflow-hidden">
-              {/* Radar crosshairs & rings */}
-              <div className="absolute inset-4 rounded-full border border-slate-700/50" />
-              <div className="absolute inset-9 rounded-full border border-slate-700/40" />
-              <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-700/45" />
-              <div className="absolute top-1/2 left-0 right-0 h-px bg-slate-700/45" />
-
-              {/* Blips */}
-              {hud.radarBlips.map((b, idx) => {
-                const cx = 50 + b.x * 44;
-                const cy = 50 + b.z * 44;
-                if (b.kind === 'point') {
-                  const col =
-                    b.owner === 'blue'
-                      ? 'text-sky-300 border-sky-400'
-                      : b.owner === 'red'
-                        ? 'text-rose-400 border-rose-500'
-                        : 'text-slate-200 border-slate-400';
-                  return (
-                    <div
-                      key={`rp-${idx}`}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 border text-[9px] font-bold flex items-center justify-center bg-[#060d1c] ${col}`}
-                      style={{ left: `${cx}%`, top: `${cy}%` }}
-                    >
-                      {b.label}
-                    </div>
-                  );
-                }
-                if (b.kind === 'base_blue' || b.kind === 'base_red') {
-                  return (
-                    <div
-                      key={`rb-${idx}`}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 text-[8px] font-bold flex items-center justify-center ${
-                        b.kind === 'base_blue' ? 'bg-sky-500 text-slate-950' : 'bg-rose-500 text-white'
-                      }`}
-                      style={{ left: `${cx}%`, top: `${cy}%` }}
-                    >
-                      {b.label}
-                    </div>
-                  );
-                }
-                const isAlly = b.kind === 'ally_ace' || b.kind === 'ally_trooper';
-                const isAce = b.kind === 'ally_ace' || b.kind === 'enemy_ace';
-                return (
-                  <div
-                    key={`ru-${idx}`}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 ${
-                      isAce ? 'w-2 h-2 rotate-45' : 'w-1.5 h-1.5 rounded-full'
-                    } ${isAlly ? 'bg-sky-400' : 'bg-rose-500'}`}
-                    style={{ left: `${cx}%`, top: `${cy}%` }}
-                  />
-                );
-              })}
-
-              {/* Player center triangle */}
-              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-b-[8px] border-l-transparent border-r-transparent border-b-white" />
-            </div>
-            <div className="text-[11px] font-mono tabular-nums text-slate-300 bg-[#060d1c]/85 px-2 py-0.5 border border-slate-700/70">
-              高度 {hud.altitude >= 0 ? `+${hud.altitude}` : hud.altitude}m · 速度 {hud.speed} m/s
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Kill / Capture Banner & Spawn Hangar Prompt */}
-      <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2">
-        {hud?.killBanner && (
-          <div className="px-4 py-1.5 bg-[#0a162b]/92 border border-amber-400/80 text-sm font-semibold text-amber-200 whitespace-nowrap">
-            {hud.killBanner}
-          </div>
-        )}
-
-        {hud && hud.phase === 'playing' && hud.inBlueBase && !shopOpen && (
-          <div className="pointer-events-auto flex items-center gap-3 px-4 py-1.5 bg-[#06182c]/92 border border-sky-400/80 text-xs text-sky-100">
-            <span>已进入蓝方母舰机库（自动修复中）</span>
-            <button
-              type="button"
-              onClick={() => setShopOpen(true)}
-              className="px-3 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              按 B 购置 / 更换战甲战舰
-            </button>
-          </div>
-        )}
-
-        {hud && hud.phase === 'playing' && !hud.pointerLocked && !shopOpen && hud.respawnTimer <= 0 && (
-          <button
-            type="button"
-            onClick={() => engineRef.current?.requestPointerLock()}
-            className="pointer-events-auto px-4 py-1.5 bg-[#081226]/90 hover:bg-[#0d1c3a] border border-sky-400/60 text-xs text-sky-200 transition-colors cursor-pointer"
-          >
-            点击画面锁定视角准星 · 左键射击 · F/右键切换战甲/战舰 · 空格升空 · C下沉 · Shift冲刺
-          </button>
-        )}
-      </div>
+      {hud && hud.phase === 'playing' && !shopOpen && (
+        <FlightHud hud={hud} engine={engineRef.current} collapsed={dockCollapsed}
+          toggle={()=>setDockCollapsed(v=>!v)} hangar={()=>setShopOpen(true)} exit={onExitToPlatform}/>
+      )}
 
       {/* Respawn Countdown Overlay */}
       {hud && hud.phase === 'playing' && hud.respawnTimer > 0 && !shopOpen && (
@@ -538,174 +289,9 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         </div>
       )}
 
-      {/* Collapsible Bottom Control Dock (Zero Mid-Viewport Clutter) */}
-      {hud && hud.phase === 'playing' && (
-        <div className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center w-[min(960px,95vw)]">
-          <button
-            type="button"
-            onClick={() => setDockCollapsed((v) => !v)}
-            className="pointer-events-auto px-3 py-1 bg-[#060d1c]/92 border border-b-0 border-slate-700/80 text-[11px] text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
-          >
-            {dockCollapsed ? '▴ 展开驾驶舱面板 (H)' : '▾ 收起面板 (H)'}
-          </button>
-
-          {!dockCollapsed && (
-            <div className="pointer-events-auto w-full bg-[#060d1c]/92 border border-slate-700/80 px-4 py-3 flex flex-col gap-2.5">
-              {/* Row 1: Unit Status, Dual-Form Readout, Vital Bars, Propulsion Spool */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                {/* Active Chassis & Form */}
-                <div className="md:col-span-3 flex flex-col">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-white whitespace-nowrap">
-                      {currentSpec.code} {currentSpec.name}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-sky-300 mt-0.5">
-                    {formMod.label} ·{' '}
-                    {hud.form === 'mecha' ? '防御+28% / 攻击×1.52' : '移速×1.62 / 攻速×1.85'}
-                  </div>
-                </div>
-
-                {/* Shield + Hull + Thruster Energy Bars */}
-                <div className="md:col-span-5 grid grid-cols-3 gap-2.5 text-[11px] font-mono tabular-nums">
-                  <div>
-                    <div className="flex justify-between text-sky-300 mb-0.5">
-                      <span>护盾</span>
-                      <span>
-                        {hud.shield}/{hud.maxShield}
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-900 border border-slate-700">
-                      <div className="h-full bg-sky-400" style={{ width: `${shieldPct}%` }} />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-emerald-300 mb-0.5">
-                      <span>装甲</span>
-                      <span>
-                        {hud.hp}/{hud.maxHp}
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-900 border border-slate-700">
-                      <div className="h-full bg-emerald-400" style={{ width: `${hpPct}%` }} />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-amber-300 mb-0.5">
-                      <span>冲刺推力</span>
-                      <span>{hud.energy}%</span>
-                    </div>
-                    <div className="h-2 bg-slate-900 border border-slate-700">
-                      <div className="h-full bg-amber-400" style={{ width: `${energyPct}%` }} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Propulsion Readiness & Weapon Heat */}
-                <div className="md:col-span-4 grid grid-cols-2 gap-2.5 text-[11px]">
-                  <div>
-                    <div className="flex justify-between text-cyan-200 mb-0.5">
-                      <span className="truncate">{PROPULSION_LABEL[hud.propulsionState]}</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(hud.propulsionSpool * 100)}%
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-900 border border-slate-700">
-                      <div
-                        className={`h-full ${
-                          hud.propulsionState === 'afterburner' ? 'bg-amber-400' : 'bg-cyan-400'
-                        }`}
-                        style={{ width: `${Math.round(hud.propulsionSpool * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-slate-300 mb-0.5">
-                      <span>炮管热量</span>
-                      <span className="font-mono tabular-nums">{hud.weaponHeat}%</span>
-                    </div>
-                    <div className="h-2 bg-slate-900 border border-slate-700">
-                      <div
-                        className={`h-full ${hud.overheated ? 'bg-rose-500' : 'bg-orange-400'}`}
-                        style={{ width: `${hud.weaponHeat}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Interactive Action Buttons + Key Hints */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.toggleForm()}
-                    className={`px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                      hud.form === 'mecha'
-                        ? 'bg-sky-500/20 border-sky-400 text-sky-200 hover:bg-sky-500/30'
-                        : 'bg-amber-500/20 border-amber-400 text-amber-200 hover:bg-amber-500/30'
-                    }`}
-                  >
-                    切换形态：{hud.form === 'mecha' ? '战甲 → 战舰' : '战舰 → 战甲'} (F)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShopOpen(true)}
-                    className={`px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                      hud.inBlueBase
-                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 hover:bg-emerald-500/30'
-                        : 'bg-slate-800/80 border-slate-600 text-slate-200 hover:border-slate-400'
-                    }`}
-                  >
-                    出生点机库 / 购置战甲 (B)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.warpToBlueBase()}
-                    className="px-3 py-1.5 text-xs font-medium bg-slate-800/80 border border-slate-600 text-slate-200 hover:border-sky-400 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    跃迁回出生点 (G)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.toggleCameraMode()}
-                    className="px-3 py-1.5 text-xs font-medium bg-slate-800/80 border border-slate-600 text-slate-200 hover:border-sky-400 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    视角：{hud.cameraMode === 'third' ? '第三人称' : '第一人称'} (V)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.toggleMute()}
-                    className="px-2.5 py-1.5 text-xs font-medium bg-slate-800/80 border border-slate-600 text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
-                  >
-                    {hud.muted ? '音效：关 (M)' : '音效：开 (M)'}
-                  </button>
-                </div>
-
-                <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-400 whitespace-nowrap">
-                  <span>WASD 推进</span>
-                  <span>·</span>
-                  <span>空格 升空</span>
-                  <span>·</span>
-                  <span>C 下沉</span>
-                  <span>·</span>
-                  <span>Shift 冲刺</span>
-                  <span>·</span>
-                  <span>R 散热</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Mobile Touch Controls */}
       {hud && hud.phase === 'playing' && !shopOpen && (
-        <div className="md:hidden pointer-events-none fixed bottom-28 left-3 right-3 z-20 flex items-end justify-between">
+        <div className="sg-touch pointer-events-none fixed bottom-28 left-3 right-3 z-20 flex items-end justify-between">
           <div className="pointer-events-auto grid grid-cols-3 gap-1.5 w-32">
             <div />
             <button
@@ -782,11 +368,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
 
       {/* Spawn Base Hangar Armory Modal */}
       {shopOpen && hud && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#020612]/84 p-4">
-          <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto bg-[#071124] border border-slate-700 p-6 flex flex-col gap-5">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#020612]/60 backdrop-blur-sm p-4">
+          <div className="sg-hangar w-full max-w-5xl max-h-[88vh] overflow-y-auto border-t-2 border-sky-300 p-4 md:p-6 flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
-                <h2 className="text-xl font-bold text-white">蓝方母舰机库 · 双形态战甲/战舰整备</h2>
+                <div className="text-[10px] text-cyan-300 font-mono tracking-[.26em]">FLIGHT DECK　/　01</div>
+                <h2 className="mt-1 text-xl font-bold text-white tracking-widest">母舰机库</h2>
                 <p className="text-xs text-slate-400 mt-1">
                   击杀敌方太空兵 +50 积分 · 击毁敌方王牌战甲 +180 积分 · 占领资源点 +120 积分 · 仅限在蓝方出生点机库购置与换装
                 </p>
@@ -803,7 +390,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   onClick={() => setShopOpen(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
                 >
-                  关闭机库 (B / Esc)
+                  关闭机库　×
                 </button>
               </div>
             </div>
@@ -844,6 +431,26 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                     }`}
                   >
                     <div>
+                      <svg viewBox="-112 -33 224 66" className="w-full h-16 mb-3" aria-hidden="true">
+                        <defs>
+                          <pattern id={unit.id} width="12" height="12" patternUnits="userSpaceOnUse">
+                            <path d="M12 0H0V12" fill="none" stroke="#77b9ee36" strokeWidth=".5"/>
+                          </pattern>
+                        </defs>
+                        <rect x="-112" y="-33" width="224" height="66" fill={`url(#${unit.id})`}/>
+                        {[1,-1].map(side=><g key={side} transform={`scale(${side},1)`} fill="#244863" stroke="#9ed4fc" strokeWidth=".85">
+                          <path d={({
+                            balanced:'M5 -4L48 10L48 16L18 12L8 17Z',
+                            swept:'M4 -12L39 21L36 26L12 12L6 15Z',
+                            fortress:'M5 -9L32 -3L33 14L25 20L9 16Z',
+                            solaris:'M4 -6L48 -14L34 1L10 6L43 18L30 21L7 14Z',
+                            sniper:'M6 -3L63 6L62 11L14 8L7 13Z',
+                          })[unit.wingStyle]}/>
+                          <path d="M0 -28L8 -3L8 19L3 23L0 17" fill="#436480"/>
+                          <path d="M11 -12V19H15V-6Z" fill="#122c44"/>
+                          <path d="M3 23H8L5 31Z" fill={`#${unit.glowColor.toString(16).padStart(6,'0')}`} stroke="none"/>
+                        </g>)}
+                      </svg>
                       <div className="flex items-baseline justify-between gap-2">
                         <h3 className="text-base font-bold text-white">
                           {unit.code} {unit.name}
@@ -898,7 +505,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       }`}
                     >
                       {equipped
-                        ? '当前已出击装备'
+                        ? '当前驾驶'
                         : !hud.inBlueBase
                           ? '需返回出生点机库'
                           : owned
