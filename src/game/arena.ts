@@ -1,3 +1,4 @@
+import { Quay } from './rendering/Quay';
 // SKYPORT08
 import {field,drawField,batchDetails} from './SkyportMaps.mjs';
 import * as THREE from 'three';
@@ -147,6 +148,7 @@ export function buildArenaMap(
   const arenaRoot = new THREE.Group();
   arenaRoot.name = `Arena_${mapId}`;
   scene.add(arenaRoot);
+  const quay = new Quay(mapId, arenaRoot);
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -308,6 +310,9 @@ export function buildArenaMap(
       : mats.steelBridge;
 
   // Shared tactical materials for shatterable transparent glass & CT/T high-ground banners
+  const mullion = new THREE.MeshStandardMaterial({ color: 0x718789, roughness: 0.58, metalness: 0.28 });
+  const collar = new THREE.MeshStandardMaterial({ color: 0xc89956, roughness: 0.72 });
+  extraMaterials.push(mullion, collar);
   const breakableGlassMat = new THREE.MeshStandardMaterial({
     color: mapId === 'berth4' ? 0x7ea6b8 : 0x9ce8f7,
     emissive: mapId === 'berth4' ? 0x10222c : 0x164452,
@@ -322,7 +327,7 @@ export function buildArenaMap(
   const glassSheenMat = new THREE.MeshBasicMaterial({
     color: mapId === 'berth4' ? 0xd9e8f0 : 0xe6fbff,
     transparent: true,
-    opacity: mapId === 'berth4' ? 0.32 : 0.54,
+    opacity: mapId === 'berth4' ? 0.09 : 0.13,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -401,15 +406,6 @@ export function buildArenaMap(
     }
   };
 
-  // Shared Windpost architectural facade geometries (windows, shutters, flowerboxes, timber trim)
-  const fWinGeo = trackGeo(new THREE.BoxGeometry(1.1, 1.24, 0.08));
-  const fMuntinVGeo = trackGeo(new THREE.BoxGeometry(0.08, 1.24, 0.1));
-  const fMuntinHGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.08, 0.1));
-  const fShutGeo = trackGeo(new THREE.BoxGeometry(0.36, 1.28, 0.08));
-  const fSillGeo = trackGeo(new THREE.BoxGeometry(1.36, 0.24, 0.24));
-  const fLeafGeo = trackGeo(new THREE.BoxGeometry(1.16, 0.2, 0.2));
-  const fFlowerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.22));
-
   const districtWallMats = new Map<number, THREE.MeshStandardMaterial>();
   const getWallMat = (colorHex?: number) => {
     if (colorHex === undefined) return wallMat;
@@ -464,51 +460,7 @@ export function buildArenaMap(
       ownedObjects.push(cap);
     }
 
-    // Windpost timber corner pilasters & shuttered upper-story village windows (strictly non-Berth04 pastoral maps)
-    if (mapId !== 'berth4' && y === 0 && h >= 4.2 && Math.max(w, d) >= 6.0) {
-      const isLongX = w >= d;
-      const span = isLongX ? w : d;
-      const winY = Math.min(h - 1.15, Math.max(2.95, h * 0.62));
-      const count = span >= 40 ? 6 : span >= 10 ? 2 : 1;
-      const faces = !onRadar
-        ? [isLongX ? (z < 0 ? 1 : -1) : x < 0 ? 1 : -1]
-        : [-1, 1];
-
-      for (const face of faces) {
-        for (let i = 0; i < count; i++) {
-          const frac = count === 1 ? 0 : (i + 0.5) / count - 0.5;
-          const offset = frac * (span - 4.4);
-          const winGroup = new THREE.Group();
-          if (isLongX) {
-            winGroup.position.set(x + offset, winY, z + face * (d / 2 + 0.04));
-            if (face < 0) winGroup.rotation.y = Math.PI;
-          } else {
-            winGroup.position.set(x + face * (w / 2 + 0.04), winY, z + offset);
-            winGroup.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2;
-          }
-
-          const glass = new THREE.Mesh(fWinGeo, mats.windowGlass);
-          const mv = new THREE.Mesh(fMuntinVGeo, mats.plasterCream);
-          const mh = new THREE.Mesh(fMuntinHGeo, mats.plasterCream);
-          const ls = new THREE.Mesh(fShutGeo, mats.shutterSage);
-          ls.position.x = -0.76;
-          const rs = new THREE.Mesh(fShutGeo, mats.shutterSage);
-          rs.position.x = 0.76;
-          const sill = new THREE.Mesh(fSillGeo, mats.roofTile);
-          sill.position.set(0, -0.74, 0.08);
-          const leaves = new THREE.Mesh(fLeafGeo, mats.foliageLight);
-          leaves.position.set(0, -0.56, 0.09);
-          const flA = new THREE.Mesh(fFlowerGeo, mats.flowerCoral);
-          flA.position.set(-0.34, -0.49, 0.12);
-          const flB = new THREE.Mesh(fFlowerGeo, mats.flowerCoral);
-          flB.position.set(0.28, -0.48, 0.12);
-
-          winGroup.add(glass, mv, mh, ls, rs, sill, leaves, flA, flB);
-          arenaRoot.add(winGroup);
-          ownedObjects.push(winGroup);
-        }
-      }
-    }
+    if (y === 0 && h >= 3) quay.building(main, x, z, w, h, d, !onRadar);
 
     const box = registerBox(
       x,
@@ -520,6 +472,7 @@ export function buildArenaMap(
       onRadar,
       destId
     );
+    quay.contact(main, box);
     if (destId) {
       destructibleMap.set(destId, { id: destId, objects: ownedObjects, box });
     }
@@ -556,6 +509,8 @@ export function buildArenaMap(
     arenaRoot.add(topBand, sideBand);
 
     const box = registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true, destId);
+    quay.freight(core, x, y, z, w, h, d, true);
+    quay.contact(core, box);
     destructibleMap.set(destId, { id: destId, objects: [core, topBand, sideBand], box });
   };
 
@@ -610,23 +565,23 @@ export function buildArenaMap(
     }
 
     if (withFrame) {
-      const ft = 0.11;
-      const fd = Math.max(0.16, alongX ? d + 0.06 : w + 0.06);
+      const ft = 0.078;
+      const fd = Math.max(0.13, alongX ? d : w);
       const topBar = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(alongX ? w : fd, ft, alongX ? fd : d)),
-        mats.gunDarkSteel
+        mullion
       );
       topBar.position.set(x, y + h - ft / 2, z);
       const botBar = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(alongX ? w : fd, ft, alongX ? fd : d)),
-        mats.gunDarkSteel
+        mullion
       );
       botBar.position.set(x, y + ft / 2, z);
       arenaRoot.add(topBar, botBar);
       for (const side of [-1, 1]) {
         const post = new THREE.Mesh(
           trackGeo(new THREE.BoxGeometry(alongX ? ft : fd, h, alongX ? fd : ft)),
-          mats.gunDarkSteel
+          mullion
         );
         post.position.set(
           x + (alongX ? side * (w / 2 - ft / 2) : 0),
@@ -634,6 +589,16 @@ export function buildArenaMap(
           z + (alongX ? 0 : side * (d / 2 - ft / 2))
         );
         arenaRoot.add(post);
+        if (y === 0) {
+          const foot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.22, 0.32)), mullion);
+          foot.position.set(post.position.x, 0.11, post.position.z);
+          const band = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(alongX ? ft + 0.02 : fd + 0.02, 0.08, alongX ? fd + 0.02 : ft + 0.02)),
+            collar
+          );
+          band.position.set(post.position.x, 0.26, post.position.z);
+          arenaRoot.add(foot, band);
+        }
       }
     }
 
@@ -861,6 +826,8 @@ export function buildArenaMap(
     }
 
     const box = registerBox(x, y, z, w + 0.18, h + 0.02, d + 0.18, true, destId);
+    quay.freight(body, x, y, z, w, h, d, false);
+    quay.contact(body, box);
     destructibleMap.set(destId, { id: destId, objects: ownedObjects, box });
   };
 
@@ -1005,6 +972,22 @@ export function buildArenaMap(
     else deck.rotation.x = -angle;
     deck.castShadow = true;
     deck.receiveShadow = true;
+    // Painted non-slip battens follow the actual ramp angle.
+    const battenGeo = trackGeo(new THREE.BoxGeometry(
+      axis === 'x' ? 0.064 : w - 0.14, 0.024, axis === 'z' ? 0.064 : d - 0.14
+    ));
+    for (let n = 1; n < run / 0.45; n++) {
+      const t = n * 0.45 / run;
+      const batten = new THREE.Mesh(battenGeo, mapId === 'mirage' ? mats.crateTrim : mats.gunDarkSteel);
+      batten.position.set(
+        axis === 'x' ? minX + t * w : cx,
+        yStart + t * rise + 0.008,
+        axis === 'z' ? minZ + t * d : cz
+      );
+      batten.rotation.copy(deck.rotation);
+      batten.receiveShadow = true;
+      arenaRoot.add(batten);
+    }
     deck.userData.surface = 'metal';
     addInkEdges(deck);
     arenaRoot.add(deck);
@@ -2159,7 +2142,7 @@ export function buildArenaMap(
         ? {
             skyColor: 0x2c6ba6,
             fogColor: 0xa6c4d4,
-            fogDensity: 0.0036,
+            fogDensity: 0.0066,
             sunColor: 0xfff0d4,
             sunIntensity: 2.65,
             hemiSky: 0x9ac6e4,
@@ -2173,7 +2156,7 @@ export function buildArenaMap(
           ? {
               skyColor: 0x2a4576,
               fogColor: 0xdca57c,
-              fogDensity: 0.0039,
+              fogDensity: 0.0086,
               sunColor: 0xffbe74,
               sunIntensity: 2.95,
               hemiSky: 0xd29c8e,
@@ -2186,9 +2169,9 @@ export function buildArenaMap(
           : {
               skyColor: 0x2878c8,
               fogColor: 0xb6d6e6,
-              fogDensity: 0.0032,
-              sunColor: 0xfff1d2,
-              sunIntensity: 2.85,
+              fogDensity: 0.0074,
+              sunColor: 0xffe5c3,
+              sunIntensity: 2.55,
               hemiSky: 0x96cef2,
               hemiGround: 0x6b604a,
               hemiIntensity: 0.86,
@@ -2196,6 +2179,9 @@ export function buildArenaMap(
               skyPresetKey: 'dust2' as const,
               mapWarmth: 0.09,
             };
+
+  quay.finish();
+  quay.shade(X, Z, atmosphere.sunDir);
 
   // Build dynamic coastal steampunk environment (Fresnel sea, mountains, lighthouse,
   // distant windmills, cruising airship, seabirds, GPU-wind grass, copper pipes & gears)
@@ -2228,6 +2214,7 @@ export function buildArenaMap(
     ...atmosphere,
     environmentHandle,
     dispose: () => {
+      quay.dispose();
       environmentHandle.dispose();
       skyportProps.forEach((p) => disposeSkyport(p));
       arenaRoot.traverse(o=>{if(o instanceof THREE.InstancedMesh)o.dispose()});

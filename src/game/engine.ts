@@ -575,6 +575,7 @@ export class CSGameEngine {
   private mouseDown = false;
   private dragLooking = false;
   private pointerLocked = false;
+  private firstLockedMove = false;
   private playMode: 'lobby' | 'playing' = 'lobby';
   private buyMenuOpen = false;
   private buyMessage: string | null = null;
@@ -733,7 +734,7 @@ export class CSGameEngine {
     this.renderer.toneMappingExposure = 0.96;
     this.renderer.autoClear = false;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
@@ -1615,7 +1616,7 @@ export class CSGameEngine {
       const pos = new THREE.Vector3();
       const lim = field(this.mapId);
       this.arenaRoot.traverse((o) => {
-        if (!(o instanceof THREE.InstancedMesh)) return;
+        if (!(o instanceof THREE.InstancedMesh) || o.userData.hasObstacleOwners) return;
         let dirty = false;
         for (let i = 0; i < o.count; i++) {
           o.getMatrixAt(i, tmpMat);
@@ -2243,6 +2244,7 @@ export class CSGameEngine {
     const sp = this.pickSpawnForTeam(this.player.team);
     this.player.pos.copy(this.findSafePosition(sp.pos.x, sp.pos.y, sp.pos.z));
     this.player.yaw = sp.yaw;
+    this.player.pitch = 0;
     this.player.vel.set(0, 0, 0);
 
     this.sendWs({
@@ -3814,16 +3816,23 @@ export class CSGameEngine {
     }
 
     if (this.playMode === 'lobby') {
-      // Gentle, cinema-slow valley vista drift (~1.37 deg/s) — eliminates lobby motion sickness
-      this.lobbyAngle += dt * 0.024;
-      const radius = 50;
-      this.camera.position.set(
-        Math.cos(this.lobbyAngle) * radius,
-        23.2 + Math.sin(this.lobbyAngle * 0.5) * 0.45,
-        Math.sin(this.lobbyAngle) * radius
-      );
-      this.camera.lookAt(0, 2.2, 0);
-      const userFov = this.renderPipeline ? this.renderPipeline.getSettings().fov : 78;
+      // A restrained street-level establishing shot; leave the left third clear for deployment controls.
+      this.lobbyAngle += dt * 0.085;
+      const pan = Math.sin(this.lobbyAngle);
+      if (this.mapId === 'dust2') {
+        this.camera.position.set(4.8 + pan * 1.4, 2.8, 21.6);
+        this.camera.lookAt(-5.7, 7.13, 3);
+      } else if (this.mapId === 'mirage') {
+        this.camera.position.set(3.8 + pan * 1.1, 3.2, 39);
+        this.camera.lookAt(-4, 5.4, 15);
+      } else if (this.mapId === 'warehouse') {
+        this.camera.position.set(-48 + pan * 1.1, 5.8, 37);
+        this.camera.lookAt(-53, 4.7, 11);
+      } else {
+        this.camera.position.set(39 + pan * 1.5, 6.25, 47);
+        this.camera.lookAt(52, 6.1, 10);
+      }
+      const userFov = 55;
       if (Math.abs(this.camera.fov - userFov) > 0.1) {
         this.camera.fov = userFov;
         this.camera.updateProjectionMatrix();
@@ -7673,6 +7682,7 @@ export class CSGameEngine {
   private handlePointerLockChange = () => {
     const locked = document.pointerLockElement === this.renderer?.domElement;
     this.pointerLocked = locked;
+    this.firstLockedMove = locked;
     if (locked) {
       this.dragLookFallback = false;
     } else if (
@@ -7699,6 +7709,11 @@ export class CSGameEngine {
     if (!this.player.alive || this.playMode !== 'playing' || this.buyMenuOpen || this.keybindModalOpen) return;
     if (this.isTouchControlsActive()) return;
     if (!this.pointerLocked && !(this.dragLookFallback && this.dragLooking)) return;
+    // Some browsers report the cursor warp on pointer lock as a large look delta.
+    if (this.firstLockedMove) {
+      this.firstLockedMove = false;
+      if (Math.abs(e.movementX) > innerWidth / 3 || Math.abs(e.movementY) > innerHeight / 3) return;
+    }
     const zoomScale =
       this.loadout.scopeLevel === 2 ? 0.22 : this.loadout.scopeLevel === 1 ? 0.42 : 1;
     const sens = this.sensitivity * zoomScale;

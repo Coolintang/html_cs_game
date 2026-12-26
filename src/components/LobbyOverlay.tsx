@@ -140,7 +140,7 @@ export function LobbyOverlay({
         className="pointer-events-none fixed inset-0 z-20"
         style={{
           background:
-            'linear-gradient(90deg, rgba(3, 27, 41, 0.86) 0%, rgba(7, 36, 54, 0.60) 36%, rgba(18, 57, 72, 0.14) 64%, transparent 82%)',
+            'linear-gradient(90deg, #09151bf7, #09151be8 max(30%, 390px), transparent max(63%, 670px)), linear-gradient(0deg, #08151dd6, transparent 26%)',
         }}
       />
 
@@ -167,7 +167,7 @@ export function LobbyOverlay({
 
       {/* Top-Right Windpost Circular Utility Controls */}
       <div
-        className="pointer-events-auto fixed right-3 top-3 sm:right-5 sm:top-5 z-40 flex items-center gap-2 sm:gap-2.5"
+        className="sl-tools pointer-events-auto fixed right-3 top-3 sm:right-5 sm:top-5 z-40 flex items-center gap-2 sm:gap-2.5"
         style={{
           top: 'max(0.75rem, env(safe-area-inset-top))',
           right: 'max(0.75rem, env(safe-area-inset-right))',
@@ -233,44 +233,19 @@ export function LobbyOverlay({
         className="ios-scroll pointer-events-auto fixed top-0 left-0 right-0 z-30 overflow-y-auto overflow-x-hidden overscroll-contain"
         style={{ height: 'var(--app-h, 100dvh)' }}
       >
-        <div className="min-h-full w-full flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-3 sm:p-4 md:p-8 safe-top safe-bottom safe-inset-x">
+        <div className="sl-briefing min-h-full w-full flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-3 sm:p-4 md:p-8 safe-top safe-bottom safe-inset-x">
           {/* Left-Anchored Windpost Editorial Deployment Column */}
-          <div className="w-full max-w-[504px] shrink-0 pt-12 pb-16 sm:pt-4 sm:pb-6 lg:py-2">
-        {/* Windpost Winged Crest + Brand Lockup */}
-        <div className="mb-3.5">
-          <div className="flex items-center gap-2 text-xs tracking-[0.22em] text-[#ffcf6b]">
-            <svg
-              width="20"
-              height="14"
-              viewBox="0 0 28 18"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <path
-                d="M14 2L17 7H26L19 11L22 16L14 13L6 16L9 11L2 7H11L14 2Z"
-                fill="#ffcf6b"
-                stroke="#fff7dd"
-                strokeWidth="1"
-              />
+          <div className="w-full max-w-[442px] shrink-0 pt-12 pb-16 sm:pt-4 sm:pb-6 lg:py-2">
+        <div className="mb-4">
+          <div className="flex items-center gap-4">
+            <svg viewBox="0 0 64 64" width="58" height="58" fill="none" aria-hidden="true" stroke="#efbe74" strokeWidth="2">
+              <path d="M6 40a27 27 0 1 1 52 0M12 51q20 16 40 0M3 45h58M9 39h46" />
+              <path fill="#efbe74" stroke="none" fillRule="evenodd" d="M32 9l6 8H26zm-5 10h10v7l4 13H23l4-13zm3 2v4h4v-4zM9 20l15 2v2L9 26zm46 0L40 22v2l15 2z" />
             </svg>
-            <span style={{ fontFamily: 'Georgia, serif' }}>SALTLINE · FIELD 4K</span>
-          </div>
-
-          <h1
-            className="font-serif-display mt-1 text-3xl sm:text-4xl font-black tracking-wider text-[#fff7dd] leading-tight"
-            style={{ textShadow: '0 3px 20px rgba(12, 42, 56, 0.72)' }}
-          >
-            盐线哨所 <span className="text-[#ffcf6b]">4K</span>
-          </h1>
-
-          {/* Windpost diamond-centered hairline gold divider */}
-          <div className="mt-2.5 flex items-center gap-2.5">
-            <div className="h-px flex-1 bg-gradient-to-r from-[#ffcf6b]/80 via-[#ffdfa9]/45 to-transparent" />
-            <span className="text-[10px] text-[#ffcf6b]" aria-hidden="true">
-              ◆
-            </span>
-            <div className="h-px w-24 bg-gradient-to-l from-transparent to-[#ffdfa9]/45" />
+            <div>
+              <h1 className="font-serif-display text-4xl font-black tracking-[.16em] text-[#fff6df]">盐线哨所</h1>
+              <div className="mt-1 text-xs font-bold tracking-[.68em] text-[#efbe74]">SALTLINE</div>
+            </div>
           </div>
 
           {/* Unboxed clean metadata strip */}
@@ -300,7 +275,7 @@ export function LobbyOverlay({
         </div>
 
         {/* Translucent Coastal-Teal Configuration Card */}
-        <div className="rounded-[12px] border border-[#ffdfa9]/45 bg-[#092534]/85 p-4 shadow-2xl space-y-3">
+        <div className="sl-console space-y-3">
           {hud.serverError && (
             <div className="rounded-[8px] border border-[#ff6846]/55 bg-[#4a1c1a]/75 px-3 py-2 text-xs text-[#ffdfd6]">
               {hud.serverError}
@@ -441,6 +416,7 @@ export function LobbyOverlay({
                   <button
                     key={m.id}
                     type="button"
+                    aria-pressed={gameMode === m.id}
                     onClick={() => onChangeGameMode(m.id)}
                     className={`rounded-[6px] px-2 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       gameMode === m.id
@@ -466,6 +442,7 @@ export function LobbyOverlay({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={teamChoice === opt.id}
                     onClick={() => onChangeTeamChoice(opt.id)}
                     className={`rounded-[6px] px-1.5 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       teamChoice === opt.id
@@ -492,6 +469,7 @@ export function LobbyOverlay({
                     <button
                       key={String(opt.id)}
                       type="button"
+                      aria-pressed={squadChoice === opt.id}
                       onClick={() => onChangeSquadChoice(opt.id)}
                       className={`rounded-[6px] px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                         squadChoice === opt.id
@@ -521,7 +499,7 @@ export function LobbyOverlay({
           <div>
             <span className="flex items-center gap-1.5 text-xs font-medium text-[#d8e6dc] mb-1">
               <MapIcon className="h-3.5 w-3.5 text-[#ffcf6b]" />
-              哨站地图（实时 3D 预览）
+              作战区域
             </span>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {MAP_LIST.map((id) => {
@@ -531,6 +509,7 @@ export function LobbyOverlay({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onChangeMap(id)}
                     className={`rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
                       active
@@ -544,7 +523,7 @@ export function LobbyOverlay({
                         active ? 'text-[#173036]/75' : 'text-[#8db0ad]'
                       }`}
                     >
-                      {id.toUpperCase()}
+                      SECTOR 0{MAP_LIST.indexOf(id) + 1}
                     </div>
                   </button>
                 );
@@ -567,7 +546,7 @@ export function LobbyOverlay({
                   onClick={onOpenGraphics}
                   className="rounded-[5px] border border-[#ffcf6b]/45 bg-[#123344] px-2 py-0.5 text-[11px] font-bold text-[#ffe093] hover:border-[#ffcf6b] hover:bg-[#19465c] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  高级画质设置 · F8
+                  高级画质设置
                 </button>
               )}
             </div>
@@ -575,7 +554,7 @@ export function LobbyOverlay({
               {(
                 [
                   { id: 'auto', label: '自动推荐', sub: 'GPU 基准分级' },
-                  { id: '4k', label: '真 4K 超清', sub: '3840×2160' },
+                  { id: '4k', label: '4K 超清', sub: '3840×2160' },
                   { id: '1080p', label: '1080p', sub: '1920×1080' },
                   { id: 'native', label: '原生流畅', sub: '自适应 DPR' },
                 ] as const
@@ -585,6 +564,7 @@ export function LobbyOverlay({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onChangeQuality(opt.id)}
                     className={`min-h-[42px] sm:min-h-0 rounded-[6px] px-2 py-1.5 text-center transition-colors cursor-pointer ${
                       active
@@ -610,13 +590,11 @@ export function LobbyOverlay({
           <button
             type="button"
             onClick={onDeploy}
-            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] border-b-[3px] border-[#b87d36] px-4 py-2.5 text-sm font-extrabold text-[#1b3438] shadow-lg transition-transform active:translate-y-[1px] cursor-pointer"
-            style={{
-              background: 'linear-gradient(180deg, #ffe093 0%, #ffc255 100%)',
-            }}
+            className="sl-launch flex min-h-[48px] w-full items-center gap-3 px-5 cursor-pointer"
           >
             <Play className="h-4 w-4 fill-current shrink-0" />
-            <span className="truncate">出发部署「{currentMap.name}」· {teamLabel}</span>
+            <strong className="tracking-widest">进入战场</strong>
+            <span className="ml-auto text-xs font-bold truncate">{teamLabel}</span>
           </button>
 
           {/* Secondary Actions */}
@@ -794,23 +772,12 @@ export function LobbyOverlay({
         </div>
       </div>
 
-      {/* Windpost Bottom-Right Valley Atmosphere Caption */}
-      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none pb-1 shrink-0">
-        <div
-          className="font-serif-display text-2xl font-black tracking-widest text-[#fff7dd]"
-          style={{ textShadow: '0 2px 14px rgba(8, 30, 42, 0.85)' }}
-        >
-          {currentMap.name}
+      <div className="hidden lg:flex flex-col items-end self-end text-right pointer-events-none pb-6 shrink-0 text-[#fff6df]">
+        <div className="text-xs tracking-[.24em] font-bold text-[#ffdb98]">
+          0{MAP_LIST.indexOf(mapId) + 1}　/　{currentMap.englishName.toUpperCase()}
         </div>
-        <div
-          className="mt-1 flex items-center gap-2 text-xs text-[#ffefc8]"
-          style={{ textShadow: '0 1px 10px rgba(8, 30, 42, 0.85)' }}
-        >
-          <span style={{ fontFamily: 'Georgia, serif' }}>{currentMap.englishName}</span>
-          <span aria-hidden="true">·</span>
-          <span>{MAP_WEATHER[mapId]}</span>
-        </div>
-        <div className="mt-2 text-xs text-[#fff4c8]">{currentMap.tagline}</div>
+        <div className="font-serif-display text-4xl font-black tracking-widest my-2">{currentMap.name}</div>
+        <div className="text-sm tracking-wider">{MAP_WEATHER[mapId]}</div>
       </div>
         </div>
       </div>

@@ -447,7 +447,7 @@ export function buildSaltlineEnvironment(opts: EnvironmentBuildOptions): Environ
     new THREE.MeshBasicMaterial({
       color: isMirage ? 0xffcf88 : 0xfff0c2,
       transparent: true,
-      opacity: isBerth4 ? 0.2 : 0.13,
+      opacity: isBerth4 ? 0.07 : 0.025,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
@@ -804,7 +804,7 @@ export function buildSaltlineEnvironment(opts: EnvironmentBuildOptions): Environ
       beamRotor.add(cone);
     }
     rotatingNodes.push({ obj: beamRotor, axis: 'y', speed: 0.42 });
-    lh.add(beamRotor);
+    if (isBerth4 || isMirage) lh.add(beamRotor);
 
     vistaGroup.add(lh);
   }

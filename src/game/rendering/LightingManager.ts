@@ -53,7 +53,7 @@ export class LightingManager {
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     viewmodelScene: THREE.Scene,
-    isSoftwareGl: boolean,
+    private readonly isSoftwareGl: boolean,
   ) {
     this.renderer = renderer;
     this.scene = scene;
@@ -157,7 +157,7 @@ export class LightingManager {
       this.renderer.toneMappingExposure = 1.0;
     }
 
-    this.applyQuality(settings, toggles, false);
+    this.applyQuality(settings, toggles, this.isSoftwareGl);
 
     // Sync viewmodel lighting colors with active map sun & sky
     this.vmSunLight.color.setHex(cfg.sunColor);

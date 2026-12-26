@@ -158,12 +158,12 @@ void main() {
 
   // Physically inspired Rayleigh + Mie sky gradient
   vec3 horC = mix(uHorAway, uHor, pow(ts, 2.2));
-  vec3 sky = mix(horC, uZen, pow(h, 0.52));
+  vec3 sky = mix(horC, uZen * vec3(.52,.74,.91), pow(h, 0.37));
   // Subtle aerial warm scattering band near horizon
   sky += uSunCol * (pow(s, 6.0) * 0.16 + pow(s, 48.0) * 0.42 + pow(s, 420.0) * 1.45) * (0.45 + 0.55 * exp(-h * 3.0));
 
   // Realistic multi-layered drifting FBM clouds with sunlit silver-gold rims
-  vec2 cuv = d.xz / (h + 0.16) * 0.68;
+  vec2 cuv = d.xz / (h + 0.14) * 1.82;
   vec2 q = cuv + vec2(uCloudSpeed, -uCloudSpeed * 0.45) * uTime;
   float warp = fbm3(q * 0.42 + 4.1);
   vec2 qq = q + (warp - 0.5) * 1.1;
@@ -172,7 +172,7 @@ void main() {
   float cloudShape = baseD * 0.78 + detailD * 0.22;
 
   float thresh = mix(0.68, 0.34, uCloudCov);
-  float cov = smoothstep(thresh, thresh + 0.24, cloudShape) * smoothstep(0.015, 0.16, h);
+  float cov = smoothstep(thresh - 0.01, thresh + 0.135, cloudShape) * smoothstep(0.015, 0.16, h);
 
   // Directional cloud self-shadowing relative to sun vector
   vec2 sd = normalize(uSunDir.xz + vec2(1e-5));
@@ -186,7 +186,7 @@ void main() {
   // Blend distant clouds softly into horizon haze
   cloudC = mix(cloudC, horC, exp(-h * 9.5) * uHaze);
 
-  vec3 col = mix(sky, cloudC, cov * 0.92);
+  vec3 col = mix(sky, cloudC * 1.34, cov * 0.95);
 
   // Crisp solar disk (excluded from PMREM capture to avoid bright fireflies)
   float sunMask = (1.0 - cov * 0.85) * (1.0 - uEnv);
@@ -301,7 +301,7 @@ export function enhanceRealisticPbr(
       case 'concrete_weathered':
         return { scale: 1.5, fineScale: 10.5, bump: 0.25, grimeH: 1.25, grimeAmt: 0.34, roughSpread: 0.22, colorVar: 0.12, specFloor: 0.04 };
       case 'wood_crate':
-        return { scale: 2.4, fineScale: 14.0, bump: 0.18, grimeH: 0.45, grimeAmt: 0.22, roughSpread: 0.16, colorVar: 0.10, specFloor: 0.0 };
+        return { scale: 2.4, fineScale: 14.0, bump: 0.055, grimeH: 0.45, grimeAmt: 0.22, roughSpread: 0.16, colorVar: 0.10, specFloor: 0.0 };
       case 'corrugated_metal':
         return { scale: 1.9, fineScale: 12.0, bump: 0.14, grimeH: 0.75, grimeAmt: 0.26, roughSpread: 0.26, colorVar: 0.09, specFloor: 0.15 };
       case 'terracotta_roof':
@@ -311,6 +311,35 @@ export function enhanceRealisticPbr(
     }
   })();
 
+  // Metric paving across the full map. Preserve the atlas for macro colours,
+  // paint and wear; fade the bevels when the stones become subpixel.
+  const paving = kind === 'ground_desert' || kind === 'ground_courtyard';
+  const pavingCode = paving ? `
+    if (vRpWorld.y > -0.02 && vRpWorldN.y > .9) {
+      vec2 scale = ${kind==='ground_desert'?'vec2(.67,.37)':'vec2(1.1,.62)'};
+      vec2 tile = uvW / scale;
+      float footprint = max(fwidth(tile.x),fwidth(tile.y));
+      float mask = 1.0-smoothstep(.035,.21,footprint);
+      tile.x += .5*mod(floor(tile.y),2.);
+      tile += .018 * (vec2(f1,f2)-.5);
+      vec2 center = fract(tile)-.5;
+      vec2 edges = (.5-abs(center))*scale;
+      float dist = min(edges.x,edges.y) - max(.022-max(edges.x,edges.y),0.)*.45;
+      float block = rpHash(floor(tile));
+      float chip = .004+.009*f1;
+      float aa = min(.028, .19*footprint);
+      float grout = 1.-smoothstep(chip-aa,chip+.014+aa,dist);
+      float bevel = (1.-smoothstep(.009,.039,dist))*(1.-grout);
+      gRpGrad = .24*gRpGrad + mask * bevel * .38 * sign(center) *
+        (edges.x < edges.y ? vec2(1,0) : vec2(0,1));
+      float grain = rpNoise(uvW*64.)-.5;
+      diffuseColor.rgb *= vec3(.81,.772,.732) * (1.+mask*((block-.5)*.32-grout*.64+bevel*.14+grain*.21));
+    }
+  ` : kind==='ground_harbor' ? `
+    vec2 joint = abs(fract(uvW*.44)-.5);
+    diffuseColor.rgb *= .89+nearMask*(.25*(rpNoise(uvW*56.)-.5)-.31*(1.-smoothstep(.002,.009,min(joint.x,joint.y))));
+    gRpGrad *= .36;
+  ` : '';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
       `varying vec3 vRpWorld;\nvarying vec3 vRpWorldN;\n` +
@@ -384,6 +413,7 @@ export function enhanceRealisticPbr(
           float varAmt = ((gRpMacro - 0.5) * 1.15 + (gRpMicro - 0.5) * 0.85) * ${cfg.colorVar.toFixed(3)};
           diffuseColor.rgb *= (1.0 + varAmt);
 
+          ${pavingCode}
           // Ground-contact ambient occlusion & moisture/dirt splash near y=0
           ${
             cfg.grimeAmt > 0

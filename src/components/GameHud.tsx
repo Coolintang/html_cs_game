@@ -980,7 +980,7 @@ export function GameHud({
       {hud.gameMode === 'tdm' && (
         <div
           className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 shadow-lg ${
-            isTouch ? 'top-2.5 scale-[0.84] sm:scale-95 origin-top' : 'top-4'
+            isTouch ? 'top-2.5 scale-[0.84] sm:scale-95 origin-top' : 'sl-score top-4'
           }`}
           style={isTouch ? { top: 'max(0.55rem, env(safe-area-inset-top))' } : undefined}
         >
@@ -1507,7 +1507,7 @@ export function GameHud({
       ) : (
       <>
       {/* Bottom-Left: Windpost Compact Rounded Vitals Card with Mint-Jade HP Bar */}
-      <div className="pointer-events-none fixed bottom-6 left-6 z-20 min-w-[272px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
+      <div className="pointer-events-none sl-vitals fixed bottom-6 left-6 z-20 min-w-[244px] rounded-[10px] border border-[#fff6d7]/40 bg-[#092534]/85 px-4 py-3 shadow-lg">
         <div className="flex items-end justify-between gap-4">
           <div className="flex items-baseline gap-2">
             <Heart className={`h-4 w-4 self-center ${isLowHp ? 'text-[#ff6846]' : 'text-[#83ebc1]'}`} />
@@ -1560,7 +1560,7 @@ export function GameHud({
       </div>
 
       {/* Bottom-Right: Loadout Bar, Grenade Belt, Buy Shortcut & Windpost Gold-Bar Ammo Card */}
-      <div className="fixed bottom-6 right-6 z-20 flex flex-col items-end gap-2">
+      <div className="sl-gear fixed bottom-6 right-6 z-20 flex flex-col items-end gap-2">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
           <button
             type="button"
@@ -1697,7 +1697,7 @@ export function GameHud({
           className={`pointer-events-none min-w-[248px] rounded-[10px] border px-4 py-3 shadow-lg ${
             isSuper
               ? 'border-[#ff4d79]/85 bg-[#360d1f]/90'
-              : 'border-[#fff6d7]/40 bg-[#092534]/85'
+              : 'sl-ammo border-[#fff6d7]/40 bg-[#092534]/85'
           }`}
         >
           <div className="flex items-baseline justify-between gap-4">

@@ -195,18 +195,12 @@ export function callout(id,x,z){
 }
 // 在原 arena.ts 的入口注册碰撞、射线、坡道和雷达。装饰件用顶点实例色批量绘制。
 export function drawField(id,c){
- const {T,arenaRoot,mats,trackGeo,extraMaterials,extraTextures,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp,registerBox,addChainlinkFence,createHarborSignTexture}=c
+ const {T,arenaRoot,mats,trackGeo,extraMaterials,extraTextures,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,registerBox,addChainlinkFence,createHarborSignTexture}=c
  const m=field(id),X=m.halfX,Z=m.halfZ,port=id==='warehouse',berth=id==='berth4',garden=id==='mirage'
  const brass=0xe3a24b,iron=0x284653,ivory=0xffe1a4,rust=0xc35b39,teal=0x287d83
  const bins=[[],[],[]],obj=new T.Object3D(),paint=new T.Color()
  const box=(x,y,z,w,h,d,col,angle=0,shape=0)=>bins[shape].push([x,y,z,w,h,d,col,angle])
  const post=(x,y,z,r,h,col)=>box(x,y,z,r,h,r,col,0,1)
- const beacon=(x,y,z,s=1)=>{
-  post(x,y+s*1.15,z,s*.22,s*2.3,iron)
-  post(x,y+s*2.5,z,s*.74,s*.6,brass)
-  post(x,y+s*3.2,z,s*.59,s*1.05,ivory)
-  box(x,y+s*4.25,z,s*1.1,s*1.2,s*1.1,teal,0,2)
- }
  const gold=0xf4c451,cobalt=0x1e5c8b,crimson=0xb8352a,emerald=0x388e6c,slate=0x6f7f8c,sand=0xe7c68c
  if(berth){
   // 暗雨四号泊位：彻底敞开东侧海岸线与西/南工业围网视野（保留外围安全碰撞边界，绝不遮挡海面、货轮与破晓天际）
@@ -515,8 +509,7 @@ export function drawField(id,c){
   box(0,9.5,-54,9.6,3.2,4.4,teal);box(0,11.8,-54,7.6,2.2,3.4,ivory,Math.PI/4,2)
   box(0,9.5,54,9.6,3.2,4.4,crimson);box(0,11.8,54,7.6,2.2,3.4,gold,Math.PI/4,2)
  }
- const wood=0x7c4a2d,jade=0x2e8a6b,sky=0x4da8d8,ochre=0xd99b43,brick=0xa6493a,cream=0xf5ecd6,steel=0x8fa1ad,maple=0xd44734,cedar=0x9d5c38,indigo=0x30588c,frost=0xd9ebf4
- // 按所在街区决定每栋室内建筑的墙色、屋顶、窗棚与局部细节，让玩家在街巷内一眼识别所在方位
+ // 按街区决定底墙颜色，图集解码前也能辨别方位
  const districtOf=(x,z)=>{
   if(Math.abs(z)>m.halfZ*.44)return z<0?'north':'south'
   if(Math.abs(x)>m.halfX*.26)return x<0?'west':'east'
@@ -524,286 +517,15 @@ export function drawField(id,c){
  }
  const dust2WallHex={west:0xdba07d,east:0xe7f1f2,north:0x9c988e,south:0xe8c98e,center:0xf2e2c2}
  const mirageWallHex={west:0xdce8d6,east:0xdfb08c,north:0xe3ecf2,south:0xf0c58c,center:0xebd0b8}
- const dust2Theme={
-  west:{trim:crimson,roof:brick,shutter:gold,awningA:crimson,awningB:cream,door:wood},
-  east:{trim:cobalt,roof:teal,shutter:sky,awningA:cobalt,awningB:frost,door:indigo},
-  north:{trim:iron,roof:slate,shutter:ochre,awningA:slate,awningB:sand,door:iron},
-  south:{trim:ochre,roof:wood,shutter:emerald,awningA:ochre,awningB:cream,door:cedar},
-  center:{trim:brass,roof:rust,shutter:teal,awningA:teal,awningB:ivory,door:wood},
- }
- const mirageTheme={
-  west:{trim:jade,roof:emerald,shutter:jade,awningA:emerald,awningB:cream,door:wood},
-  east:{trim:maple,roof:cedar,shutter:gold,awningA:maple,awningB:ivory,door:cedar},
-  north:{trim:indigo,roof:sky,shutter:cobalt,awningA:sky,awningB:frost,door:indigo},
-  south:{trim:crimson,roof:gold,shutter:brass,awningA:crimson,awningB:gold,door:crimson},
-  center:{trim:crimson,roof:teal,shutter:gold,awningA:crimson,awningB:ivory,door:crimson},
- }
- let i=0
+ // Keep collider and network ID order stable. Each facade or cargo trim is
+ // owned by the same destructible mesh in arena.ts.
  for(const [x,z,w,d,h,kind] of m.blocks){
-  // 每片街区的建筑拥有独立外立面、屋顶造型与浅浮雕装饰（全部贴墙或置顶，不增通道碰撞）
   const dist=districtOf(x,z)
-  const along=w>=d,span=along?w:d
-  const theme=garden?mirageTheme[dist]:dust2Theme[dist]
-  if(!berth&&span>=6&&h>2.7){
-   for(const sign of [-1,1]){
-    function strip(u,v,f,width,height,depth,color){
-     const front=sign*((along?d:w)*.5+f)
-     box(x+(along?u:front),v,z+(along?front:u),along?width:depth,height,along?depth:width,color)
-    }
-    if(port){
-     // 天空工坊港五大功能区室内立面彻底分化：冷链码头 / 装卸闸口 / 修船干坞 / 油库管廊 / 海关木栈
-     if(dist==='west'){
-      // 西吊机·冷链泊位：蓝白冷藏门框 + 亮青状态灯条 + 黄黑防撞条
-      for(const k of [-1,1])strip(k*(span/2-.32),h*.5,.07,.28,h*.94,.16,cobalt)
-      strip(0,h-.32,.09,span*.78,.22,.1,frost)
-      strip(0,.42,.08,span*.84,.28,.12,gold)
-      strip(0,1.65,.11,3.4,1.65,.1,frost)
-      strip(0,1.65,.17,2.8,1.25,.05,cobalt)
-      strip(0,2.55,.15,2.2,.14,.08,sky)
-     }else if(dist==='east'){
-      // 东货场·修船干坞：锈红工坊肋梁 + 铜色锅炉管 + 琥珀检修灯
-      for(const k of [-1,1])strip(k*(span/2-.32),h*.5,.08,.32,h*.95,.18,rust)
-      strip(0,h*.62,.12,span*.82,.22,.18,brass)
-      strip(0,h*.38,.12,span*.82,.16,.14,iron)
-      strip(0,1.5,.11,3.2,1.5,.1,iron)
-      strip(0,1.5,.17,2.5,1.0,.05,rust)
-      for(let t=-1;t<=1;t++)strip(t*1.1,h-.4,.14,.32,.22,.16,gold)
-     }else if(dist==='north'){
-      // 北堆场·油库管廊：银灰压力表箱 + 红阀警示带 + 双排输油管
-      for(const k of [-1,1])strip(k*(span/2-.32),h*.5,.07,.26,h*.94,.16,steel)
-      strip(0,h*.72,.13,span*.86,.2,.2,crimson)
-      strip(0,h*.52,.13,span*.86,.2,.2,steel)
-      strip(0,1.4,.12,2.6,1.35,.12,iron)
-      strip(-.6,1.4,.19,.45,.45,.08,crimson)
-      strip(.55,1.4,.19,.7,.55,.06,ivory)
-     }else if(dist==='south'){
-      // 南堆场·海关木栈：暖木板幕墙条 + 铜色波纹雨棚 + 暖黄码头灯
-      for(const k of [-1,1])strip(k*(span/2-.34),h*.5,.08,.34,h*.96,.18,wood)
-      strip(0,2.65,.34,Math.min(span-1.2,6.4),.18,.68,cedar)
-      strip(0,1.38,.09,2.8,2.45,.14,wood)
-      strip(0,1.55,.16,2.1,1.35,.06,cream)
-      strip(0,2.95,.22,.5,.32,.22,gold)
-     }else{
-      // 中央装卸闸口：高辨识黄黑警示闸框 + 红绿调度信号灯
-      for(const k of [-1,1])strip(k*(span/2-.32),h*.5,.08,.32,h*.95,.18,gold)
-      strip(0,1.65,.11,3.8,1.6,.1,iron)
-      for(let t=-2;t<=2;t++)strip(t*.72,2.58,.12,.48,.22,.1,t%2?iron:gold)
-      strip(-.8,1.65,.18,.52,.52,.07,crimson)
-      strip(0,1.65,.18,.52,.52,.07,gold)
-      strip(.8,1.65,.18,.52,.52,.07,emerald)
-     }
-    }else if(garden){
-     // 晚霞空中庭院五大园林区室内立面分化：青竹西庭 / 赤枫东苑 / 蓝玉北莲池 / 朱金南钟楼 / 悬月飞廊
-     for(const k of [-1,1]){
-      strip(k*(span/2-.34),h*.48,.07,.28,h*.96,.18,theme.trim)
-      strip(k*(span/2-.34),.52,.12,.42,1.04,.24,iron)
-     }
-     if(dist==='west'){
-      // 西庭·青竹茶苑：圆形月洞窗框 + 贴墙翡翠竹屏
-      strip(0,1.85,.09,2.4,2.4,.16,wood)
-      strip(0,1.85,.17,1.7,1.7,.08,jade)
-      strip(0,1.85,.22,1.1,1.1,.05,cream)
-      for(let b=-2;b<=2;b++)strip(b*.45,1.4,.14,.1,2.6,.1,emerald)
-      if(span>9)for(const k of [-1,1]){
-       const u=k*(span/2-1.7)
-       for(let b=-1;b<=1;b++)strip(u+b*.38,h*.48,.11,.12,h*.82,.12,emerald)
-      }
-     }else if(dist==='east'){
-      // 东庭·赤枫雅居：雪白障子格栅窗 + 雪松木廊檐 + 朱红挂灯
-      strip(0,1.65,.09,3.2,2.45,.15,cedar)
-      strip(0,1.65,.16,2.75,2.0,.06,cream)
-      for(let g=-1;g<=1;g++)strip(g*.8,1.65,.2,.09,2.0,.05,cedar)
-      strip(0,1.65,.2,2.75,.09,.05,cedar)
-      strip(0,2.95,.36,Math.min(span-1,5.2),.18,.7,maple)
-      if(span>9)for(const k of [-1,1])strip(k*(span/2-1.6),2.55,.28,.45,.62,.45,maple)
-     }else if(dist==='north'){
-      // 北莲池·青玉水阁：蓝釉挑檐 + 白石栏杆浮雕 + 靛蓝挂幡
-      strip(0,1.5,.09,2.9,2.7,.16,indigo)
-      strip(0,1.5,.17,2.2,2.2,.08,sky)
-      strip(0,.55,.16,span*.78,.42,.18,frost)
-      strip(0,2.95,.34,Math.min(span-1,4.8),.22,.62,indigo)
-      if(span>9)for(const k of [-1,1])strip(k*(span/2-1.5),2.4,.22,.55,1.65,.08,sky)
-     }else if(dist==='south'){
-      // 南钟楼·朱金暮亭：朱漆金饰格栅 + 双层金檐 + 暖金壁灯
-      strip(0,1.55,.09,2.8,2.75,.16,crimson)
-      strip(0,1.55,.17,2.1,2.1,.07,gold)
-      strip(0,1.55,.22,1.5,1.5,.05,crimson)
-      strip(0,3.0,.36,Math.min(span-1,5.0),.24,.68,gold)
-      if(span>9)for(const k of [-1,1])strip(k*(span/2-1.5),2.2,.2,.55,.55,.3,gold)
-     }else{
-      // 中央悬月飞廊：朱红宫廷柱廊 + 金匾宫灯
-      strip(0,1.5,.09,2.8,2.8,.17,crimson)
-      strip(0,1.5,.18,2.1,2.2,.08,ivory)
-      strip(0,2.95,.34,3.8,.22,.64,crimson)
-      strip(0,2.75,.52,.85,.45,.2,gold)
-     }
-    }else{
-     // 盐线沙垒五大街区立面：西赤红集市 / 东蓝白风巷 / 北石垒要塞 / 南商队驿棚 / 中央钟楼驿站
-     for(const k of [-1,1]){
-      strip(k*(span/2-.34),h*.48,.07,.28,h*.96,.18,theme.trim)
-      strip(k*(span/2-.34),.55,.12,.4,1.1,.24,iron)
-     }
-     if(dist==='west'){
-      // 西门长街·A区红拱集市：赤红条纹大遮阳棚 + 集市拱门 + 垂挂红锦旗
-      strip(0,1.45,.08,2.8,2.75,.17,brick)
-      strip(0,1.38,.17,2.1,2.35,.09,wood)
-      for(let t=-3;t<=3;t++){
-       const col=t%2?crimson:cream
-       strip(t*.54,2.98,.48,.55,.18,1.02,col)
-       strip(t*.54,2.8,.94,.54,.26,.09,col)
-      }
-      if(span>9)for(const k of [-1,1])strip(k*(span/2-1.6),2.15,.2,.62,1.75,.08,crimson)
-     }else if(dist==='east'){
-      // 东市风道·B区爱琴海蓝白风巷：钴蓝双开百叶窗 + 碧蓝拱门 + 蓝白瓷砖腰线
-      strip(0,1.48,.08,2.7,2.75,.16,cobalt)
-      strip(0,1.42,.17,1.95,2.3,.09,sky)
-      strip(0,2.92,.14,span*.84,.3,.14,cobalt)
-      strip(0,3.24,.14,span*.84,.16,.12,frost)
-      if(span>9)for(const k of [-1,1]){
-       const u=k*(span/2-1.65)
-       strip(u,2.0,.08,1.5,1.55,.12,cobalt)
-       strip(u,2.0,.16,1.1,1.2,.07,frost)
-       strip(u,2.0,.21,.12,1.1,.05,cobalt)
-      }
-     }else if(dist==='north'){
-      // 北崖石垒：铁箍堡垒大门 + 石质箭垛窗 + 壁挂火盆
-      strip(0,1.5,.09,3.0,2.85,.2,iron)
-      strip(0,1.42,.19,2.2,2.4,.1,slate)
-      strip(0,2.88,.18,3.4,.34,.26,iron)
-      if(span>9)for(const k of [-1,1]){
-       const u=k*(span/2-1.8)
-       strip(u,2.3,.09,.65,1.4,.14,iron)
-       strip(u,2.3,.16,.38,.9,.08,ochre)
-      }
-     }else if(dist==='south'){
-      // 南门商队驿棚：斜拉赭黄大帆布棚 + 原木横梁 + 驿站金灯
-      strip(0,1.45,.08,2.9,2.7,.17,wood)
-      strip(0,1.38,.17,2.2,2.3,.09,cedar)
-      strip(0,2.96,.48,Math.min(span-1.2,5.6),.2,1.02,ochre)
-      strip(0,2.78,.94,Math.min(span-1.2,5.6),.22,.1,emerald)
-      if(span>9)for(const k of [-1,1])strip(k*(span/2-1.6),2.2,.24,.42,.56,.42,gold)
-     }else{
-      // 中央沙钟驿站：黄铜钟盘徽记 + 绿松石拱窗 + 象牙柱饰
-      strip(0,1.5,.08,2.8,2.85,.17,iron)
-      strip(0,1.42,.18,2.1,2.45,.09,wood)
-      strip(0,3.08,.2,1.35,1.35,.14,brass)
-      strip(0,3.08,.28,.95,.95,.08,ivory)
-      strip(0,3.2,.34,.1,.45,.06,iron)
-      if(span>9)for(const k of [-1,1]){
-       const u=k*(span/2-1.6)
-       strip(u,1.9,.08,1.35,1.55,.12,brass)
-       strip(u,1.9,.16,1.05,1.25,.07,teal)
-      }
-     }
-    }
-   }
-  }
-  if(kind==='crate'){
-   addCrate(x,0,z,w,h,d)
-   const crateTrim=berth?0x262c34:port?(dist==='west'?cobalt:dist==='east'?rust:dist==='north'?crimson:dist==='south'?cedar:gold):theme.trim
-   for(const a of [-1,1])for(const b of [-1,1])box(x+a*(w/2-.08),h/2,z+b*(d/2-.08),.21,h,.21,crateTrim)
-  }else if(kind==='bag'){
-   addSandbag(x,0,z,w,h,d)
-  }else if(kind==='post'){
-   addPeekPost(x,0,z,w,h,d)
-  }else if(kind){
-   addContainer(x,0,z,w,h,d,kind)
-   const long=w>d
-   if(berth){
-    // 写实货柜结构：深钢顶/底框梁 + 端门锁杆 + 顶部防滑角件
-    box(x,h+.04,z,w+.08,.12,d+.08,0x1e242b)
-    box(x,.06,z,w+.08,.12,d+.08,0x1a2026)
-    for(const s of [-1,1]){
-     const ex=long?x+s*(w/2+.03):x,ez=long?z:z+s*(d/2+.03)
-     for(const r of [-.36,.36])box(ex+(long?0:r),h*.5,ez+(long?r:0),.055,h-.28,.055,0x6e7882)
-    }
-   }else{
-    const ribCol=dist==='west'?frost:dist==='east'?rust:dist==='north'?steel:dist==='south'?wood:iron
-    for(let k=1;k<Math.max(w,d)-.5;k+=1.8){
-     const off=k-Math.max(w,d)*.5
-     box(x+(long?off:0),h/2,z+(long?0:off),long?.11:w+.05,h-.38,long?d+.05:.11,ribCol)
-    }
-    // 天空工坊港不同区域的屋顶专属工业结构（站在地面仰视立刻分辨所在区）
-    if(dist==='north'&&span>=8){
-     // 北油库区：集装箱顶卧式银蓝储油罐 + 红阀环
-     post(x,h+.72,z,Math.min(w,d)*.36,1.25,steel)
-     post(x,h+.72,z,Math.min(w,d)*.39,.22,crimson)
-    }else if(dist==='west'&&span>=8){
-     // 西冷链区：白色制冷风机箱 + 蓝顶盖
-     box(x,h+.45,z,Math.min(w,3.2),.9,Math.min(d,2.4),frost)
-     box(x,h+.95,z,Math.min(w,3.4),.18,Math.min(d,2.6),cobalt)
-    }else if(dist==='east'&&span>=8){
-     // 东干坞区：锈红人字锯齿工坊顶 + 铜排气管
-     box(x,h+.55,z,w*.72,1.05,d*.72,rust)
-     post(x+w*.22,h+1.35,z,.24,1.5,brass)
-    }else if(dist==='south'&&span>=8){
-     // 南海关区：木栈坡顶小屋檐 + 暖黄航标灯
-     box(x,h+.38,z,w+.24,.36,d+.24,cedar)
-     post(x,h+.85,z,.32,.55,gold)
-    }else if(span>=8){
-     // 中央闸口：黄黑检查龙门顶框
-     box(x,h+.32,z,w+.18,.32,d+.18,gold)
-    }
-   }
-  }else{
-   const wallHex=garden?mirageWallHex[dist]:(port||berth)?undefined:dust2WallHex[dist]
-   addWall(x,0,z,w,h,d,true,true,wallHex)
-   if(berth){
-    box(x,.25,z,w+.12,.5,d+.12,0x20262e)
-    box(x,h-.18,z,w+.18,.24,d+.18,0x313a44)
-   }else{
-    box(x,.27,z,w+.14,.54,d+.14,dist==='east'&&!garden?cobalt:dist==='west'&&garden?jade:iron)
-    box(x,h-.24,z,w+.21,.28,d+.21,theme.trim)
-   }
-   // 屋顶轮廓按所在街区彻底差异化
-   if(garden){
-    box(x,h+.52,z,w+.42,.48,d+.42,theme.roof)
-    if(dist==='east'&&h>=5){
-     // 东赤枫茶苑：屋顶探出的秋红枫树冠
-     box(x,h+1.45,z,Math.min(w,4.2),1.55,Math.min(d,4.2),maple,Math.PI/4,2)
-    }else if(dist==='west'&&h>=5){
-     // 西青竹茶苑：翡翠飞檐 + 石灯笼
-     box(x,h+1.05,z,w*.68,.38,d*.68,emerald)
-     post(x,h+1.65,z,.35,.85,ivory)
-    }else if(dist==='north'&&h>=5){
-     // 北莲池玉阁：蓝釉重檐宝顶
-     box(x,h+1.15,z,w*.62,.45,d*.62,sky)
-     box(x,h+1.95,z,Math.min(w,3.4),1.4,Math.min(d,3.4),indigo,Math.PI/4,2)
-    }else if(dist==='south'&&h>=5){
-     // 南金钟暮亭：金色重檐翘角
-     box(x,h+1.1,z,w*.7,.42,d*.7,gold)
-     for(const a of [-1,1])for(const b of [-1,1])post(x+a*(w/2-.24),h+1.15,z+b*(d/2-.24),.24,.65,gold)
-    }else{
-     for(const a of [-1,1])for(const b of [-1,1])post(x+a*(w/2-.24),h+.99,z+b*(d/2-.24),.21,.52,brass)
-    }
-   }else if(!port&&!berth){
-    // 盐线沙垒五大街区屋顶造型分化
-    if(dist==='north'&&h>=4.5){
-     // 北崖石垒：锯齿石砌城垛
-     const steps=Math.max(2,Math.floor(span/3.2))
-     for(let s=0;s<steps;s++){
-      const u=((s+.5)/steps-.5)*(span-1.4)
-      box(x+(along?u:0),h+.68,z+(along?0:u),along?1.15:w+.18,.82,along?d+.18:1.15,slate)
-     }
-    }else if(dist==='west'&&h>=5){
-     // 西红拱集市：赤红阶梯女儿墙 + 陶土小穹顶
-     box(x,h+.48,z,w+.24,.44,d+.24,crimson)
-     if(span>=10)box(x,h+1.35,z,Math.min(w,3.8),1.45,Math.min(d,3.8),brick,Math.PI/4,2)
-    }else if(dist==='east'&&h>=5){
-     // 东蓝白风巷：钴蓝屋檐 + 捕风塔风口顶
-     box(x,h+.48,z,w+.26,.44,d+.26,cobalt)
-     if(span>=10){
-      box(x,h+1.45,z,Math.min(w,3.4),1.65,Math.min(d,3.4),frost)
-      box(x,h+2.45,z,Math.min(w,3.8),.38,Math.min(d,3.8),teal)
-     }
-    }else if(dist==='south'&&h>=4.5){
-     // 南商队驿棚：木桁架屋顶与斜棚梁
-     box(x,h+.44,z,w+.3,.36,d+.3,wood)
-     box(x,h+.86,z,w*.76,.48,d*.76,ochre)
-    }
-   }
-   if(!berth&&h>=5.5&&i++%3===0 && (x!==0||z!==0))beacon(x,h+.8,z)
-  }
+  if(kind==='crate')addCrate(x,0,z,w,h,d)
+  else if(kind==='bag')addSandbag(x,0,z,w,h,d)
+  else if(kind==='post')addPeekPost(x,0,z,w,h,d)
+  else if(kind)addContainer(x,0,z,w,h,d,kind)
+  else addWall(x,0,z,w,h,d,true,true,garden?mirageWallHex[dist]:(port||berth)?undefined:dust2WallHex[dist])
  }
  for(const [x,z,len,axis] of m.vents)addVentTunnel('duct'+x+'_'+z,x,z,len,axis,3.8,1.62)
  if(addVantageTower)for(const v of (m.vantages||[]))addVantageTower(v)
@@ -824,19 +546,7 @@ export function drawField(id,c){
   decal.rotation.x=-Math.PI/2;decal.position.set(x,.025,z);arenaRoot.add(decal)
   for(const side of [-1,1])box(x+side*3,.014,z,.16,.02,5,j?teal:brass)
  }
- // 以地面标线预告转角和移动方向
- for(const [x,z,w,d] of m.roads){
-  for(let j=-Math.max(w,d)/2+1;j<Math.max(w,d)/2-1;j+=4){
-   box(x+(w>d?j:0),.007,z+(w>d?0:j),w>d?1.25:.12,.01,w>d?.12:1.25,port?brass:ivory)
-  }
- }
  for(const a of [-1,1]){
-  if(!berth){
-   const x=garden?a*46:0,z=garden?0:a*(port?31:57)
-   const py=port?3.4:garden?7.44:6.28
-   addSkyportProp('cargo',x,py,z,.3,1.4)
-   addSkyportProp('lantern',x+1.34,py,z,0,1.4)
-  }
   if(berth){
    // 暗雨四号泊位跨通道钢结构龙门灯架（高悬 9.8m）
    const cz=a*26
@@ -863,25 +573,6 @@ export function drawField(id,c){
     post(x,y-.72,a*42,.39,.22,brass);post(x,12+y/2-6,a*42,.04,12-y,iron)
    }
    box(0,12,a*42,93,.11,.12,iron)
-  }else{
-   for(let k=-2;k<=2;k++){
-    const x=a*31+k*1.7
-    box(x,4.2,a*36.4,1.68,.16,1.25,k%2?ivory:rust)
-    box(x,3.97,a*37,1.68,.47,.11,k%2?ivory:rust)
-   }
-  }
- }
- if(id==='dust2'){
-  // 中央沙钟驿站：四面巨型黄铜钟盘 + 绿松石尖顶
-  post(0,10.4,0,3.1,3.3,ivory);post(0,12,0,3.55,.43,iron)
-  box(0,14.2,0,4.55,4.4,4.55,rust,Math.PI/4,2);beacon(0,16,0,.72)
-  for(const a of [-1,1]){
-   box(0,10.45,a*3.05,1.9,1.9,.22,brass,0)
-   box(0,10.45,a*3.18,1.5,1.5,.16,ivory,0)
-   box(0,10.75,a*3.28,.12,.68,.12,iron,0)
-   box(a*3.05,10.45,0,.22,1.9,1.9,brass,0)
-   box(a*3.18,10.45,0,.16,1.5,1.5,ivory,0)
-   box(a*3.28,10.75,0,.12,.68,.12,iron,0)
   }
  }
  const geometries=[new T.BoxGeometry(),new T.CylinderGeometry(1,1,1,9),new T.ConeGeometry(1,1,4)]
@@ -904,7 +595,7 @@ export function drawField(id,c){
 export function batchDetails(T,root,walls,animated){
  const skip=new Set([...walls,...animated]),batches=new Map()
  const scan=o=>{
-  if(skip.has(o)||o.isInstancedMesh||o.isSprite||!o.visible)return
+  if(o.userData.destructibleId||skip.has(o)||o.isInstancedMesh||o.isSprite||!o.visible)return
   if(o.isMesh&&!o.children.length&&!Array.isArray(o.material)&&!o.material.transparent&&!o.material.map?.isCanvasTexture){
    const key=o.geometry.uuid+'-'+o.material.uuid
    if(!batches.has(key))batches.set(key,[])

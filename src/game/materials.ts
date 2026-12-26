@@ -778,39 +778,28 @@ function createSurfaceTexture(
       ctx.fillRect(rand() * size, rand() * size, 2, 2);
     }
   } else if (kind === 'crate') {
-    // Photorealistic military timber cargo crate: weathered pine slats, grain fibers, dark iron nailheads & stencil
+    // Full-height pine slats. The rim, braces and shipping stencil use real geometry.
     for (let x = 0; x < size; x += 64) {
-      ctx.fillStyle = (x / 64) % 2 === 0 ? 'rgba(218, 186, 142, 0.14)' : 'rgba(62, 42, 24, 0.16)';
-      ctx.fillRect(x + 2, 24, 60, size - 48);
-      // Wood fiber streaks
-      for (let f = 0; f < 10; f++) {
-        ctx.fillStyle = f % 2 === 0 ? 'rgba(42, 26, 12, 0.14)' : 'rgba(235, 208, 168, 0.08)';
-        ctx.fillRect(x + 4 + rand() * 54, 24, 1.5, size - 48);
+      ctx.fillStyle = ['#b58964', '#997050', '#ab7953', '#ae8460'][Math.floor(rand() * 4)];
+      ctx.fillRect(x, 0, 64, size);
+      const knot = rand() * 390 + 62;
+      for (let i = 0; i < 95; i++) {
+        const dx = rand() * 60 - 30;
+        const y = rand() * 750 - 270;
+        ctx.strokeStyle = rand() < 0.6 ? 'rgba(60,29,8,.16)' : 'rgba(251,214,176,.21)';
+        ctx.lineWidth = rand() + 0.3;
+        ctx.beginPath();
+        for (let t = y; t < y + 270; t += 4) {
+          const spread = Math.exp(-(((t - knot) / 45) ** 2 + (dx / 15) ** 2));
+          ctx.lineTo(x + 32 + dx + Math.sign(dx) * 7 * spread + Math.sin(t * .04 + dx * .1), t);
+        }
+        ctx.stroke();
       }
-      ctx.fillStyle = 'rgba(30, 20, 12, 0.52)';
-      ctx.fillRect(x, 24, 3.5, size - 48);
+      ctx.fillStyle = 'rgba(49,28,15,.64)';
+      ctx.fillRect(x, 0, 2, size);
+      ctx.fillStyle = 'rgba(252,228,182,.42)';
+      ctx.fillRect(x + 2, 0, 2, size);
     }
-    // Perimeter & diagonal reinforcement timber framing
-    ctx.fillStyle = 'rgba(136, 106, 70, 0.85)';
-    ctx.fillRect(0, 0, size, 46);
-    ctx.fillRect(0, size - 46, size, 46);
-    ctx.fillRect(0, 0, 38, size);
-    ctx.fillRect(size - 38, 0, 38, size);
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 24;
-    ctx.beginPath();
-    ctx.moveTo(42, 52);
-    ctx.lineTo(size - 42, size - 52);
-    ctx.stroke();
-    // Iron corner brackets & bolt heads
-    ctx.fillStyle = '#282d32';
-    ctx.fillRect(0, 0, 44, 44);
-    ctx.fillRect(size - 44, 0, 44, 44);
-    ctx.fillRect(0, size - 44, 44, 44);
-    ctx.fillRect(size - 44, size - 44, 44, 44);
-    ctx.strokeStyle = 'rgba(24, 18, 12, 0.58)';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(3, 3, size - 6, size - 6);
   } else if (kind === 'corrugated') {
     // Realistic industrial corrugated steel panels with vertical bevel ribs, rust drips & grime
     const ribW = 24;
@@ -1059,7 +1048,7 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   const sandGround = enhanceRealisticPbr(
     attachPbrRelief(matte({ map: sandTex, roughness: 0.86, metalness: 0.02 }), sandTex, {
       normalStrength: 1.8,
-      normalScale: 0.55,
+      normalScale: 0.13,
       baseRoughness: 0.85,
     }),
     'ground_desert'
@@ -1072,7 +1061,7 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     attachPbrRelief(
       matte({ map: asphaltTex, roughness: 0.72, metalness: 0.08, envMapIntensity: 1.28 }),
       asphaltTex,
-      { normalStrength: 2.0, normalScale: 0.62, baseRoughness: 0.74 }
+      { normalStrength: 2.0, normalScale: 0.19, baseRoughness: 0.74 }
     ),
     'ground_harbor'
   );
@@ -1141,8 +1130,8 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   );
   const crateWood = enhanceRealisticPbr(
     attachPbrRelief(matte({ map: crateTex, color: 0xd4b288, roughness: 0.74 }), crateTex, {
-      normalStrength: 3.1,
-      normalScale: 0.88,
+      normalStrength: 1.1,
+      normalScale: 0.45,
       baseRoughness: 0.76,
     }),
     'wood_crate'
