@@ -22,46 +22,55 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 export function createStarlightTextures(maxAniso: number): StarlightTexturePack {
   // 1. Aerospace Hull Panel Albedo + Bump
   const [hullC, hCtx] = makeCanvas(512, 512);
-  hCtx.fillStyle = '#d6dfe9';
+  hCtx.fillStyle = '#c9d3df';
   hCtx.fillRect(0, 0, 512, 512);
-
-  // Subtle brushed metal grain
-  for (let y = 0; y < 512; y += 2) {
-    const shade = 208 + ((y * 17) % 16);
-    hCtx.fillStyle = `rgb(${shade},${shade + 6},${shade + 13})`;
-    hCtx.fillRect(0, y, 512, 2);
+  for (let y = 0; y < 512; y += 1) {
+    const shade = 188 + ((y * 13) % 28);
+    hCtx.fillStyle = `rgba(${shade},${shade + 8},${shade + 16},0.35)`;
+    hCtx.fillRect(0, y, 512, 1);
   }
-  // Panel plates with subtle value contrast
-  const plates = [
-    [16, 16, 224, 140],
-    [256, 16, 240, 140],
-    [16, 172, 150, 160],
-    [182, 172, 314, 160],
-    [16, 348, 280, 148],
-    [312, 348, 184, 148],
+  // Flowing armor seams — long diagonals and chevrons, not a square tile grid.
+  hCtx.strokeStyle = 'rgba(36, 52, 74, 0.55)';
+  hCtx.lineWidth = 3;
+  const seams = [
+    [40, 40, 470, 200],
+    [30, 220, 490, 300],
+    [80, 80, 250, 430],
+    [430, 70, 200, 450],
+    [60, 360, 460, 420],
   ];
-  plates.forEach(([x, y, w, h], idx) => {
-    hCtx.fillStyle = idx % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(20,36,58,0.1)';
-    hCtx.fillRect(x, y, w, h);
-    hCtx.strokeStyle = 'rgba(24,38,56,0.52)';
-    hCtx.lineWidth = 3;
-    hCtx.strokeRect(x, y, w, h);
-    // Corner rivets
-    hCtx.fillStyle = 'rgba(32,48,68,0.55)';
-    for (const rx of [x + 10, x + w - 10]) {
-      for (const ry of [y + 10, y + h - 10]) {
-        hCtx.beginPath();
-        hCtx.arc(rx, ry, 2.5, 0, Math.PI * 2);
-        hCtx.fill();
-      }
+  for (const [x0, y0, x1, y1] of seams) {
+    hCtx.beginPath();
+    hCtx.moveTo(x0, y0);
+    hCtx.lineTo(x1, y1);
+    hCtx.stroke();
+  }
+  hCtx.strokeStyle = 'rgba(255,255,255,0.28)';
+  hCtx.lineWidth = 2;
+  for (const [x0, y0, x1, y1] of seams) {
+    hCtx.beginPath();
+    hCtx.moveTo(x0, y0 + 5);
+    hCtx.lineTo(x1, y1 + 5);
+    hCtx.stroke();
+  }
+  const hex = (cx: number, cy: number, r: number) => {
+    hCtx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 6 + (i * Math.PI) / 3;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) hCtx.moveTo(x, y);
+      else hCtx.lineTo(x, y);
     }
-  });
-  // Hazard micro-stripes along bottom seam
-  hCtx.fillStyle = 'rgba(30,45,66,0.35)';
-  hCtx.fillRect(28, 304, 120, 14);
-  hCtx.fillStyle = 'rgba(250,204,21,0.45)';
-  for (let i = 0; i < 6; i++) {
-    hCtx.fillRect(32 + i * 20, 306, 10, 10);
+    hCtx.closePath();
+  };
+  hCtx.lineWidth = 2;
+  hCtx.strokeStyle = 'rgba(30, 48, 72, 0.4)';
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 5; col++) {
+      hex(70 + col * 92 + (row % 2) * 46, 70 + row * 110, 28);
+      hCtx.stroke();
+    }
   }
 
   const hullPanelMap = new THREE.CanvasTexture(hullC);
@@ -71,15 +80,34 @@ export function createStarlightTextures(maxAniso: number): StarlightTexturePack 
 
   // Bump map matching panel grooves
   const [bumpC, bCtx] = makeCanvas(512, 512);
-  bCtx.fillStyle = '#b4b4b4';
+  bCtx.fillStyle = '#9a9a9a';
   bCtx.fillRect(0, 0, 512, 512);
-  plates.forEach(([x, y, w, h]) => {
-    bCtx.fillStyle = '#d4d4d4';
-    bCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
-    bCtx.strokeStyle = '#383838';
-    bCtx.lineWidth = 4;
-    bCtx.strokeRect(x, y, w, h);
-  });
+  bCtx.strokeStyle = '#2a2a2a';
+  bCtx.lineWidth = 5;
+  for (const [x0, y0, x1, y1] of seams) {
+    bCtx.beginPath();
+    bCtx.moveTo(x0, y0);
+    bCtx.lineTo(x1, y1);
+    bCtx.stroke();
+  }
+  bCtx.strokeStyle = '#d8d8d8';
+  bCtx.lineWidth = 2;
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 5; col++) {
+      const cx = 70 + col * 92 + (row % 2) * 46;
+      const cy = 70 + row * 110;
+      bCtx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = Math.PI / 6 + (i * Math.PI) / 3;
+        const x = cx + Math.cos(a) * 28;
+        const y = cy + Math.sin(a) * 28;
+        if (i === 0) bCtx.moveTo(x, y);
+        else bCtx.lineTo(x, y);
+      }
+      bCtx.closePath();
+      bCtx.stroke();
+    }
+  }
   const hullBumpMap = new THREE.CanvasTexture(bumpC);
   hullBumpMap.wrapS = hullBumpMap.wrapT = THREE.RepeatWrapping;
   hullBumpMap.anisotropy = maxAniso;
@@ -228,60 +256,65 @@ export function createStarlightTextures(maxAniso: number): StarlightTexturePack 
   };
 }
 
-function createSweptWingGeometry(style: UnitSpecDef['wingStyle']): THREE.ExtrudeGeometry {
+const wingCache = new Map<string, THREE.BufferGeometry>();
+
+function createSweptWingGeometry(style: UnitSpecDef['wingStyle']): THREE.BufferGeometry {
+  const cached = wingCache.get(style);
+  if (cached) return cached;
   const shape = new THREE.Shape();
   if (style === 'swept') {
-    // Forward-swept interceptor wing
-    shape.moveTo(0, 0.35);
-    shape.lineTo(3.4, 0.95);
-    shape.lineTo(3.6, 0.25);
-    shape.lineTo(0.3, -1.05);
-    shape.lineTo(0, -0.8);
+    shape.moveTo(0.05, 0.22);
+    shape.lineTo(0.55, 0.72);
+    shape.lineTo(3.15, 1.28);
+    shape.lineTo(3.45, 0.62);
+    shape.lineTo(1.35, -0.08);
+    shape.lineTo(0.2, -0.62);
   } else if (style === 'sniper') {
-    // Long high-aspect stabilizer wing
-    shape.moveTo(0, 0.45);
-    shape.lineTo(4.0, -0.35);
-    shape.lineTo(3.85, -0.92);
-    shape.lineTo(0.25, -0.65);
-    shape.lineTo(0, -0.45);
+    shape.moveTo(0.04, 0.16);
+    shape.lineTo(1.1, 0.28);
+    shape.lineTo(4.35, -0.18);
+    shape.lineTo(4.15, -0.48);
+    shape.lineTo(0.85, -0.42);
+    shape.lineTo(0.08, -0.22);
   } else if (style === 'fortress') {
-    // Broad armored fortress wing/shield plate
-    shape.moveTo(0, 0.75);
-    shape.lineTo(2.7, 0.45);
-    shape.lineTo(2.9, -0.85);
-    shape.lineTo(0.3, -1.15);
-    shape.lineTo(0, -0.95);
+    shape.moveTo(0.06, 0.42);
+    shape.lineTo(0.9, 0.78);
+    shape.lineTo(2.55, 0.28);
+    shape.lineTo(2.72, -0.42);
+    shape.lineTo(0.7, -0.95);
+    shape.lineTo(0.05, -0.55);
   } else if (style === 'solaris') {
-    // Multi-step angelic ace wing
-    shape.moveTo(0, 0.55);
-    shape.lineTo(1.8, 0.25);
-    shape.lineTo(4.1, -0.65);
-    shape.lineTo(3.6, -1.25);
-    shape.lineTo(1.5, -0.65);
-    shape.lineTo(0.2, -1.0);
+    shape.moveTo(0.05, 0.28);
+    shape.lineTo(1.15, 0.62);
+    shape.lineTo(2.35, 0.18);
+    shape.lineTo(4.05, -0.72);
+    shape.lineTo(3.35, -1.05);
+    shape.lineTo(1.85, -0.28);
+    shape.lineTo(0.95, -0.72);
+    shape.lineTo(0.12, -0.38);
   } else {
-    // Balanced swept orbital wing
-    shape.moveTo(0, 0.5);
-    shape.lineTo(3.15, -0.35);
-    shape.lineTo(2.95, -1.05);
-    shape.lineTo(0.25, -0.85);
-    shape.lineTo(0, -0.65);
+    shape.moveTo(0.05, 0.28);
+    shape.lineTo(0.7, 0.48);
+    shape.lineTo(3.25, -0.22);
+    shape.lineTo(2.85, -0.78);
+    shape.lineTo(0.45, -0.62);
+    shape.lineTo(0.06, -0.28);
   }
   shape.closePath();
-
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.14,
+    depth: 0.07,
     bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
-    bevelSegments: 2,
+    bevelThickness: 0.018,
+    bevelSize: 0.02,
+    bevelSegments: 1,
+    curveSegments: 1,
   });
   geo.rotateX(-Math.PI / 2);
-  geo.translate(0, -0.07, 0);
+  geo.translate(0, -0.035, 0);
+  wingCache.set(style, geo);
   return geo;
 }
 
-/** Shared buffers — many AI units, one geometry per primitive. */
 const sharedGeo = new Map<string, THREE.BufferGeometry>();
 function shared(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let cached = sharedGeo.get(key);
@@ -292,25 +325,43 @@ function shared(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeo
   return cached;
 }
 
-function box(w: number, h: number, d: number): THREE.BufferGeometry {
-  const key = `b:${w}:${h}:${d}`;
-  return shared(key, () => new THREE.BoxGeometry(w, h, d));
+function cyl(rt: number, rb: number, h: number, seg = 6): THREE.BufferGeometry {
+  return shared(`c:${rt}:${rb}:${h}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
 }
-function cyl(rt: number, rb: number, h: number, seg: number): THREE.BufferGeometry {
-  const key = `c:${rt}:${rb}:${h}:${seg}`;
-  return shared(key, () => new THREE.CylinderGeometry(rt, rb, h, seg));
+function sph(r: number, w = 12, h = 8): THREE.BufferGeometry {
+  return shared(`s:${r}:${w}:${h}`, () => new THREE.SphereGeometry(r, w, h));
 }
-function sph(r: number, w: number, h: number): THREE.BufferGeometry {
-  const key = `s:${r}:${w}:${h}`;
-  return shared(key, () => new THREE.SphereGeometry(r, w, h));
+function tor(r: number, t: number, rs = 6, ts = 16): THREE.BufferGeometry {
+  return shared(`t:${r}:${t}:${rs}:${ts}`, () => new THREE.TorusGeometry(r, t, rs, ts));
 }
-function tor(r: number, t: number, rs: number, ts: number): THREE.BufferGeometry {
-  const key = `t:${r}:${t}:${rs}:${ts}`;
-  return shared(key, () => new THREE.TorusGeometry(r, t, rs, ts));
+function cone(r: number, h: number, seg = 12, open = false): THREE.BufferGeometry {
+  return shared(`k:${r}:${h}:${seg}:${open ? 1 : 0}`, () => new THREE.ConeGeometry(r, h, seg, 1, open));
 }
-function cone(r: number, h: number, seg: number, open = false): THREE.BufferGeometry {
-  const key = `k:${r}:${h}:${seg}:${open ? 1 : 0}`;
-  return shared(key, () => new THREE.ConeGeometry(r, h, seg, 1, open));
+function lathe(key: string, pts: Array<[number, number]>, seg = 6): THREE.BufferGeometry {
+  return shared(`${key}:${seg}`, () => {
+    const geo = new THREE.LatheGeometry(
+      pts.map(([x, y]) => new THREE.Vector2(x, y)),
+      seg,
+    );
+    geo.rotateY(Math.PI / seg);
+    return geo;
+  });
+}
+function plate(key: string, draw: (s: THREE.Shape) => void, depth: number): THREE.BufferGeometry {
+  return shared(key, () => {
+    const shape = new THREE.Shape();
+    draw(shape);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: true,
+      bevelThickness: Math.min(0.03, depth * 0.45),
+      bevelSize: Math.min(0.028, depth * 0.4),
+      bevelSegments: 1,
+      curveSegments: 2,
+    });
+    geo.translate(0, 0, -depth / 2);
+    return geo;
+  });
 }
 
 function put(
@@ -341,7 +392,7 @@ export interface TransformableUnitRig {
   cockpitNode: THREE.Object3D;
   shieldShell: THREE.Mesh;
   applyMorph: (
-    morphT: number, // 0 = mecha, 1 = starfighter
+    morphT: number,
     elapsed: number,
     thrust: number,
     boost: number,
@@ -361,8 +412,7 @@ export function buildTransformableUnit(
   const root = new THREE.Group();
   root.scale.setScalar(spec.scale);
 
-  // Team-harmonized colors (enemy red syndicate gets crimson-graphite accents)
-  const hullTint = team === 'blue' ? spec.hullColor : 0x383f4d;
+  const hullTint = team === 'blue' ? spec.hullColor : 0x3a414c;
   const accentTint = team === 'blue' ? spec.accentColor : 0xe11d48;
   const glowTint = team === 'blue' ? spec.glowColor : 0xff5a36;
 
@@ -370,54 +420,44 @@ export function buildTransformableUnit(
     color: hullTint,
     map: textures.hullPanelMap,
     bumpMap: textures.hullBumpMap,
-    bumpScale: 0.07,
-    metalness: 0.72,
-    roughness: 0.28,
+    bumpScale: 0.035,
+    metalness: 0.84,
+    roughness: 0.18,
   });
-
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentTint,
-    map: textures.hullPanelMap,
-    metalness: 0.62,
-    roughness: 0.32,
+    metalness: 0.72,
+    roughness: 0.24,
   });
-
   const frameMat = new THREE.MeshStandardMaterial({
-    color: 0x1a2230,
-    metalness: 0.82,
-    roughness: 0.42,
+    color: 0x141a24,
+    metalness: 0.88,
+    roughness: 0.34,
   });
-
   const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x0c121c,
-    metalness: 0.7,
-    roughness: 0.46,
+    color: 0x070b12,
+    metalness: 0.6,
+    roughness: 0.45,
   });
-
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: team === 'blue' ? 0x0f3b5c : 0x4c121f,
+    color: team === 'blue' ? 0x083044 : 0x3a1018,
     emissive: glowTint,
-    emissiveIntensity: 0.55,
-    metalness: 0.15,
-    roughness: 0.06,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    emissiveIntensity: 0.85,
+    metalness: 0.05,
+    roughness: 0.04,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.9,
   });
-
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: glowTint,
-  });
-
+  const glowMat = new THREE.MeshBasicMaterial({ color: glowTint });
   const plumeMat = new THREE.MeshBasicMaterial({
     color: glowTint,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.85,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-
   const vernierMat = new THREE.MeshBasicMaterial({
     color: 0xe0f2fe,
     transparent: true,
@@ -426,156 +466,276 @@ export function buildTransformableUnit(
     depthWrite: false,
   });
 
-  // Main articulated body pivot (tilts horizontal when morphing into Starfighter!)
   const chassisPivot = new THREE.Group();
   root.add(chassisPivot);
 
-  // 1. Armored chest / fuselage — layered plates, not a single box
-  const chestCore = put(chassisPivot, box(1.35, 1.42, 1.02), hullMat, 0, 0.06, 0.02, 0, 0, 0, true);
+  const bulky = spec.wingStyle === 'fortress' ? 1.12 : spec.wingStyle === 'swept' ? 0.9 : 1;
 
-  put(chassisPivot, box(1.52, 0.22, 1.08), frameMat, 0, 0.72, 0.0);
-  put(chassisPivot, box(1.58, 0.78, 0.22), accentMat, 0, 0.22, -0.58, 0.22, 0, 0, true);
-  put(chassisPivot, box(0.72, 0.72, 0.08), darkMat, 0, 0.2, -0.7);
-  const coreCrystal = put(chassisPivot, shared('oct:0.22', () => new THREE.OctahedronGeometry(0.22, 0)), glowMat, 0, 0.22, -0.78);
-  coreCrystal.scale.set(1.2, 0.82, 0.42);
-  put(chassisPivot, tor(0.34, 0.045, 8, 18), accentMat, 0, 0.22, -0.74, Math.PI / 2, 0, 0);
+  // Dark spine, then a turned armor shell — narrow waist, sloped chest, not a crate.
+  put(chassisPivot, cyl(0.16, 0.2, 1.55, 10), darkMat, 0, 0.02, 0.06);
+  const torso = put(
+    chassisPivot,
+    lathe('torso', [
+      [0.22, -0.82],
+      [0.34, -0.48],
+      [0.58, -0.05],
+      [0.64, 0.28],
+      [0.46, 0.62],
+      [0.24, 0.86],
+    ]),
+    hullMat,
+    0,
+    0,
+    0.02,
+    0,
+    0,
+    0,
+    true,
+  );
+  torso.scale.set(bulky, 1, 0.92);
 
-  // Lamellar abdomen
-  put(chassisPivot, box(1.22, 0.16, 0.72), hullMat, 0, -0.42, -0.22);
-  put(chassisPivot, box(1.08, 0.14, 0.66), accentMat, 0, -0.58, -0.2);
-  put(chassisPivot, box(0.92, 0.12, 0.58), frameMat, 0, -0.72, -0.16);
+  const breast = put(
+    chassisPivot,
+    plate('breast', (s) => {
+      s.moveTo(0, 0.62);
+      s.lineTo(0.5, 0.28);
+      s.lineTo(0.58, -0.05);
+      s.lineTo(0.28, -0.58);
+      s.lineTo(0, -0.72);
+      s.lineTo(-0.28, -0.58);
+      s.lineTo(-0.58, -0.05);
+      s.lineTo(-0.5, 0.28);
+    }, 0.16),
+    accentMat,
+    0,
+    0.08,
+    -0.5,
+    0.42,
+    0,
+    0,
+    true,
+  );
+  breast.scale.set(bulky, 1, 1);
 
-  // Side intake scoops
-  for (const sx of [-1, 1]) {
-    put(chassisPivot, box(0.22, 0.55, 0.72), frameMat, sx * 0.78, 0.08, 0.08, 0, 0, sx * -0.18);
-    put(chassisPivot, box(0.06, 0.28, 0.42), glowMat, sx * 0.9, 0.08, -0.02);
-  }
+  put(chassisPivot, tor(0.2, 0.035, 8, 18), frameMat, 0, 0.18, -0.62, Math.PI / 2);
+  put(chassisPivot, shared('core', () => new THREE.OctahedronGeometry(0.16, 0)), glowMat, 0, 0.18, -0.66);
+  put(chassisPivot, tor(0.34, 0.028, 8, 20), glowMat, 0, 0.78, -0.02, Math.PI / 2);
+  put(chassisPivot, cyl(0.2, 0.16, 0.22, 10), frameMat, 0, -0.72, 0.02);
+
+  // Flared hip armor
+  const skirt = put(
+    chassisPivot,
+    plate('skirt', (s) => {
+      s.moveTo(-0.72, 0.12);
+      s.lineTo(-0.95, -0.28);
+      s.lineTo(-0.15, -0.18);
+      s.lineTo(0, 0.16);
+      s.lineTo(0.15, -0.18);
+      s.lineTo(0.95, -0.28);
+      s.lineTo(0.72, 0.12);
+    }, 0.1),
+    hullMat,
+    0,
+    -0.78,
+    -0.06,
+    0.5,
+  );
+  skirt.scale.set(bulky, 1, 1);
 
   if (spec.wingStyle === 'swept') {
-    for (const sx of [-1, 1]) {
-      const canard = put(chassisPivot, box(0.85, 0.06, 0.32), accentMat, sx * 0.95, 0.35, -0.55);
-      canard.rotation.z = sx * -0.35;
-      canard.rotation.y = sx * 0.4;
+    for (const sx of [-1, 1] as const) {
+      const canard = put(
+        chassisPivot,
+        plate('canard', (s) => {
+          s.moveTo(0, 0.05);
+          s.lineTo(0.7, 0.22);
+          s.lineTo(0.78, -0.02);
+          s.lineTo(0.08, -0.16);
+        }, 0.04),
+        accentMat,
+        sx * 0.55,
+        0.42,
+        -0.42,
+      );
+      canard.rotation.y = sx * 0.7;
+      canard.rotation.z = sx * -0.25;
     }
   }
-  if (spec.wingStyle === 'fortress') {
-    put(chassisPivot, box(1.85, 0.28, 1.15), accentMat, 0, -0.28, 0.05, 0, 0, 0, true);
-    put(chassisPivot, box(0.42, 0.9, 0.28), frameMat, -0.95, 0.15, -0.35);
-    put(chassisPivot, box(0.42, 0.9, 0.28), frameMat, 0.95, 0.15, -0.35);
-  }
 
-  // 2. Head + visor (mecha) and nose / canopy (ship)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.12, -0.05);
+  headGroup.position.set(0, 1.05, -0.08);
   chassisPivot.add(headGroup);
 
-  put(headGroup, box(0.62, 0.5, 0.68), hullMat, 0, 0, 0.02, 0, 0, 0, true);
-  put(headGroup, box(0.7, 0.12, 0.42), accentMat, 0, 0.18, -0.22);
-  put(headGroup, box(0.36, 0.14, 0.32), frameMat, 0, -0.24, -0.16);
-  put(headGroup, box(0.5, 0.16, 0.12), darkMat, 0, 0.02, -0.36);
-  const visor = put(headGroup, box(0.46, 0.14, 0.08), canopyMat, 0, 0.02, -0.4);
-  put(headGroup, box(0.16, 0.28, 0.22), hullMat, -0.36, -0.02, 0);
-  put(headGroup, box(0.16, 0.28, 0.22), hullMat, 0.36, -0.02, 0);
+  const helmet = put(
+    headGroup,
+    lathe('helm', [
+      [0.08, -0.3],
+      [0.22, -0.16],
+      [0.3, 0.02],
+      [0.28, 0.2],
+      [0.16, 0.36],
+      [0.04, 0.44],
+    ]),
+    hullMat,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    true,
+  );
+  helmet.scale.set(1, 1, 0.86);
+  put(
+    headGroup,
+    plate('visor', (s) => {
+      s.moveTo(-0.34, 0.045);
+      s.lineTo(0.34, 0.045);
+      s.lineTo(0.28, -0.03);
+      s.lineTo(0, -0.07);
+      s.lineTo(-0.28, -0.03);
+    }, 0.045),
+    canopyMat,
+    0,
+    0.02,
+    -0.28,
+    -0.25,
+  );
+  put(headGroup, tor(0.3, 0.02, 6, 16), frameMat, 0, 0.02, -0.02, Math.PI / 2.6);
 
-  const crestL = put(headGroup, box(0.42, 0.07, 0.07), accentMat, -0.2, 0.32, -0.22);
-  crestL.rotation.z = 0.42;
-  const crestR = put(headGroup, box(0.42, 0.07, 0.07), accentMat, 0.2, 0.32, -0.22);
-  crestR.rotation.z = -0.42;
+  const finL = put(
+    headGroup,
+    plate('fin', (s) => {
+      s.moveTo(0, 0);
+      s.lineTo(0.46, 0.22);
+      s.lineTo(0.34, 0.02);
+    }, 0.035),
+    accentMat,
+    -0.02,
+    0.3,
+    -0.08,
+  );
+  finL.rotation.z = 0.55;
+  const finR = put(
+    headGroup,
+    plate('fin', (s) => {
+      s.moveTo(0, 0);
+      s.lineTo(0.46, 0.22);
+      s.lineTo(0.34, 0.02);
+    }, 0.035),
+    accentMat,
+    0.02,
+    0.3,
+    -0.08,
+  );
+  finR.rotation.z = -0.55;
+  finR.scale.x = -1;
 
   if (spec.wingStyle === 'sniper') {
-    put(headGroup, cyl(0.035, 0.02, 0.85, 6), frameMat, 0, 0.62, 0.05);
-    put(headGroup, sph(0.07, 8, 6), glowMat, 0, 1.02, 0.05);
+    put(headGroup, cyl(0.025, 0.012, 0.95, 6), frameMat, 0, 0.78, 0.02);
+    put(headGroup, sph(0.06, 8, 6), glowMat, 0, 1.22, 0.02);
   } else if (spec.wingStyle === 'solaris') {
-    put(headGroup, tor(0.42, 0.035, 8, 20), glowMat, 0, 0.48, 0, Math.PI / 2, 0, 0);
+    put(headGroup, tor(0.4, 0.028, 8, 24), glowMat, 0, 0.5, 0, Math.PI / 2);
   } else if (spec.wingStyle === 'swept') {
-    const aL = put(headGroup, cyl(0.025, 0.015, 0.48, 5), accentMat, -0.18, 0.42, 0.12);
-    aL.rotation.z = 0.7;
-    const aR = put(headGroup, cyl(0.025, 0.015, 0.48, 5), accentMat, 0.18, 0.42, 0.12);
-    aR.rotation.z = -0.7;
-  } else if (spec.wingStyle !== 'fortress') {
-    put(headGroup, cyl(0.03, 0.02, 0.36, 6), frameMat, 0, 0.42, -0.05);
-  } else {
-    put(headGroup, box(0.86, 0.16, 0.5), accentMat, 0, 0.08, 0.02);
+    const aL = put(headGroup, cyl(0.02, 0.01, 0.42, 5), accentMat, -0.16, 0.42, 0.06);
+    aL.rotation.z = 0.85;
+    const aR = put(headGroup, cyl(0.02, 0.01, 0.42, 5), accentMat, 0.16, 0.42, 0.06);
+    aR.rotation.z = -0.85;
+  } else if (spec.wingStyle === 'fortress') {
+    put(headGroup, tor(0.36, 0.05, 6, 14), accentMat, 0, 0.05, 0, Math.PI / 2);
   }
 
   const noseGroup = new THREE.Group();
   noseGroup.position.set(0, 0.55, 0.45);
   chassisPivot.add(noseGroup);
-
-  const noseCone = put(noseGroup, shared('nose', () => new THREE.ConeGeometry(0.52, 2.15, 8)), hullMat, 0, 1.05, 0, 0, 0, 0, true);
-  noseCone.scale.set(1.08, 1, 0.7);
-  put(noseGroup, tor(0.4, 0.05, 6, 14), accentMat, 0, 0.15, 0, Math.PI / 2, 0, 0);
-  put(noseGroup, box(0.16, 0.55, 0.08), darkMat, -0.22, 0.42, -0.28);
-  put(noseGroup, box(0.16, 0.55, 0.08), darkMat, 0.22, 0.42, -0.28);
-
-  const fighterCanopy = put(
-    noseGroup,
-    shared('canopy', () => new THREE.CapsuleGeometry(0.28, 0.78, 6, 10)),
-    canopyMat,
-    0,
-    0.38,
-    -0.32,
-  );
-  fighterCanopy.scale.set(1, 1, 0.62);
+  const nose = put(noseGroup, cone(0.42, 2.05, 14), hullMat, 0, 1.02, 0, 0, 0, 0, true);
+  nose.scale.set(1.15, 1, 0.62);
+  put(noseGroup, tor(0.36, 0.04, 6, 16), accentMat, 0, 0.12, 0, Math.PI / 2);
+  const canopy = put(noseGroup, shared('canopy', () => new THREE.CapsuleGeometry(0.24, 0.7, 6, 12)), canopyMat, 0, 0.32, -0.22);
+  canopy.scale.set(1.05, 1, 0.55);
+  canopy.rotation.z = Math.PI / 2;
 
   const cockpitNode = new THREE.Object3D();
   cockpitNode.position.set(0, 0.8, -0.95);
   root.add(cockpitNode);
 
-  // 3. Arms + weapon-specific cannons. Muzzle anchors stay on the original formula.
   const leftArm = new THREE.Group();
-  leftArm.position.set(-1.12, 0.42, 0);
+  leftArm.position.set(-1.05, 0.48, 0);
   chassisPivot.add(leftArm);
-
   const rightArm = new THREE.Group();
-  rightArm.position.set(1.12, 0.42, 0);
+  rightArm.position.set(1.05, 0.48, 0);
   chassisPivot.add(rightArm);
 
-  const pauldronW = spec.wingStyle === 'fortress' ? 0.98 : spec.wingStyle === 'swept' ? 0.62 : 0.78;
   const barrelLen = spec.weaponStyle === 'rail' ? 2.55 : spec.weaponStyle === 'heavy' ? 1.95 : 1.7;
+  const pauldronScale = spec.wingStyle === 'fortress' ? 1.28 : spec.wingStyle === 'swept' ? 0.82 : 1;
 
   const buildArm = (armGroup: THREE.Group, side: -1 | 1): THREE.Object3D => {
-    put(armGroup, sph(0.28, 10, 8), frameMat, 0, 0.05, 0);
-    const pauldron = put(armGroup, box(pauldronW, 0.42, 0.78), accentMat, side * 0.16, 0.22, 0, 0, 0, side * -0.12, true);
-    put(armGroup, box(pauldronW * 0.72, 0.08, 0.5), glowMat, side * 0.16, 0.4, -0.08);
+    put(armGroup, sph(0.22, 12, 8), darkMat, 0, 0.02, 0);
+    const pauldron = put(
+      armGroup,
+      plate('pauldron', (s) => {
+        s.moveTo(-0.05, 0.22);
+        s.lineTo(0.62, 0.34);
+        s.lineTo(0.95, 0.02);
+        s.lineTo(0.72, -0.28);
+        s.lineTo(0.12, -0.22);
+        s.lineTo(-0.08, 0.02);
+      }, 0.42),
+      accentMat,
+      side * 0.18,
+      0.16,
+      0,
+      0.15,
+      side * -0.4,
+      side * -0.15,
+      true,
+    );
+    pauldron.scale.set(pauldronScale, pauldronScale, 1);
 
-    put(armGroup, box(0.36, 0.62, 0.4), frameMat, side * 0.1, -0.32, 0);
-    put(armGroup, sph(0.2, 8, 6), darkMat, side * 0.12, -0.62, -0.08);
-    put(armGroup, box(0.46, 0.36, 0.92), hullMat, side * 0.14, -0.78, -0.38, 0, 0, 0, true);
-    put(armGroup, box(0.12, 0.16, 0.7), accentMat, side * 0.36, -0.78, -0.4);
+    put(armGroup, cyl(0.11, 0.15, 0.58, 10), frameMat, side * 0.08, -0.36, 0.02);
+    put(
+      armGroup,
+      lathe('upper', [
+        [0.12, -0.28],
+        [0.2, -0.08],
+        [0.18, 0.16],
+        [0.12, 0.28],
+      ]),
+      hullMat,
+      side * 0.1,
+      -0.34,
+      0,
+    );
+    put(armGroup, sph(0.15, 10, 8), darkMat, side * 0.12, -0.66, -0.06);
+    const forearm = put(armGroup, cyl(0.12, 0.16, 0.78, 10), hullMat, side * 0.14, -0.74, -0.48, Math.PI / 2, 0, 0, true);
+    forearm.scale.z = 1;
+    put(armGroup, cyl(0.07, 0.09, 0.55, 8), accentMat, side * 0.14, -0.62, -0.5, Math.PI / 2);
 
     const bx = side * 0.14;
     const by = -0.76;
-    put(armGroup, box(0.58, 0.4, 0.48), frameMat, bx, by, -0.72);
-
     const style = spec.weaponStyle;
     if (style === 'heavy') {
-      put(armGroup, cyl(0.16, 0.2, barrelLen, 10), darkMat, bx, by, -0.9 - barrelLen * 0.32, Math.PI / 2, 0, 0, true);
-      put(armGroup, box(0.46, 0.36, 0.28), accentMat, bx, by, -0.95 - barrelLen * 0.78);
-      put(armGroup, cyl(0.18, 0.18, 0.22, 10), frameMat, bx, by + 0.02, -0.55, 0, 0, Math.PI / 2);
+      put(armGroup, cyl(0.18, 0.26, barrelLen * 0.92, 12), darkMat, bx, by, -1.05 - barrelLen * 0.22, Math.PI / 2, 0, 0, true);
+      put(armGroup, cone(0.32, 0.28, 10), accentMat, bx, by, -0.95 - barrelLen * 0.72, Math.PI / 2);
+      put(armGroup, tor(0.22, 0.04, 6, 14), frameMat, bx, by + 0.02, -0.7, 0, Math.PI / 2);
     } else if (style === 'rail') {
-      put(armGroup, cyl(0.06, 0.07, barrelLen, 8), darkMat, bx, by, -0.9 - barrelLen * 0.32, Math.PI / 2);
-      put(armGroup, box(0.08, 0.08, barrelLen * 0.86), accentMat, bx, by + 0.16, -0.9 - barrelLen * 0.32);
-      put(armGroup, box(0.08, 0.08, barrelLen * 0.86), accentMat, bx, by - 0.16, -0.9 - barrelLen * 0.32);
-      put(armGroup, box(0.28, 0.22, 0.36), glowMat, bx, by + 0.18, -0.85);
+      put(armGroup, cyl(0.045, 0.055, barrelLen, 8), darkMat, bx, by, -0.95 - barrelLen * 0.28, Math.PI / 2);
+      put(armGroup, cyl(0.03, 0.03, barrelLen * 0.9, 6), accentMat, bx, by + 0.14, -0.95 - barrelLen * 0.28, Math.PI / 2);
+      put(armGroup, cyl(0.03, 0.03, barrelLen * 0.9, 6), accentMat, bx, by - 0.14, -0.95 - barrelLen * 0.28, Math.PI / 2);
+      put(armGroup, sph(0.12, 8, 6), glowMat, bx, by + 0.16, -0.82);
     } else if (style === 'pulse') {
-      put(armGroup, cyl(0.055, 0.06, barrelLen * 0.92, 8), darkMat, bx, by + 0.12, -0.88 - barrelLen * 0.28, Math.PI / 2);
-      put(armGroup, cyl(0.055, 0.06, barrelLen * 0.92, 8), darkMat, bx, by - 0.12, -0.88 - barrelLen * 0.28, Math.PI / 2);
-      for (let i = 0; i < 3; i++) {
-        put(armGroup, box(0.34, 0.04, 0.1), accentMat, bx, by, -0.95 - i * 0.28);
-      }
+      put(armGroup, cyl(0.045, 0.05, barrelLen * 0.88, 8), darkMat, bx, by + 0.1, -0.95 - barrelLen * 0.24, Math.PI / 2);
+      put(armGroup, cyl(0.045, 0.05, barrelLen * 0.88, 8), darkMat, bx, by - 0.1, -0.95 - barrelLen * 0.24, Math.PI / 2);
+      for (let i = 0; i < 3; i++) put(armGroup, tor(0.16, 0.018, 5, 12), accentMat, bx, by, -1.05 - i * 0.26, 0, Math.PI / 2);
     } else if (style === 'omega') {
-      put(armGroup, cyl(0.08, 0.09, barrelLen, 8), darkMat, bx, by + 0.1, -0.9 - barrelLen * 0.3, Math.PI / 2);
-      put(armGroup, cyl(0.08, 0.09, barrelLen, 8), darkMat, bx, by - 0.1, -0.9 - barrelLen * 0.3, Math.PI / 2);
-      put(armGroup, tor(0.28, 0.04, 6, 14), glowMat, bx, by, -0.95 - barrelLen * 0.62, 0, Math.PI / 2, 0);
+      put(armGroup, cyl(0.07, 0.08, barrelLen, 10), darkMat, bx, by + 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
+      put(armGroup, cyl(0.07, 0.08, barrelLen, 10), darkMat, bx, by - 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
+      put(armGroup, tor(0.26, 0.035, 8, 18), glowMat, bx, by, -0.95 - barrelLen * 0.55, 0, Math.PI / 2);
+      put(armGroup, tor(0.18, 0.025, 6, 14), accentMat, bx, by, -0.95 - barrelLen * 0.78, 0, Math.PI / 2);
     } else {
-      put(armGroup, cyl(0.09, 0.11, barrelLen, 8), darkMat, bx, by, -0.9 - barrelLen * 0.32, Math.PI / 2);
-      for (let i = 0; i < 3; i++) {
-        put(armGroup, tor(0.16, 0.028, 6, 12), glowMat, bx, by, -1.05 - i * 0.32, 0, Math.PI / 2, 0);
-      }
+      put(armGroup, cyl(0.08, 0.11, barrelLen, 10), darkMat, bx, by, -0.95 - barrelLen * 0.28, Math.PI / 2, 0, 0, true);
+      for (let i = 0; i < 4; i++) put(armGroup, tor(0.15, 0.022, 6, 14), glowMat, bx, by, -1.15 - i * 0.28, 0, Math.PI / 2);
     }
-
-    put(armGroup, box(0.06, 0.06, barrelLen * 0.62), glowMat, bx, by + (style === 'heavy' ? 0.22 : 0.14), -0.85 - barrelLen * 0.28);
 
     const muzzle = new THREE.Object3D();
     muzzle.position.set(bx, by, -0.95 - barrelLen * 0.85);
@@ -586,115 +746,163 @@ export function buildTransformableUnit(
   const muzzleLeft = buildArm(leftArm, -1);
   const muzzleRight = buildArm(rightArm, 1);
 
-  // 4. Pelvis and legs — hips, shin guards, feet, belled nozzles
-  put(chassisPivot, box(1.05, 0.36, 0.78), frameMat, 0, -0.92, 0.02);
-  put(chassisPivot, box(1.28, 0.16, 0.9), accentMat, 0, -0.78, -0.02);
-
   const leftLeg = new THREE.Group();
-  leftLeg.position.set(-0.48, -1.12, 0);
+  leftLeg.position.set(-0.42, -0.95, 0);
   chassisPivot.add(leftLeg);
   const rightLeg = new THREE.Group();
-  rightLeg.position.set(0.48, -1.12, 0);
+  rightLeg.position.set(0.42, -0.95, 0);
   chassisPivot.add(rightLeg);
 
   const mainPlumes: THREE.Mesh[] = [];
   const buildLeg = (legGroup: THREE.Group, side: -1 | 1) => {
-    put(legGroup, sph(0.26, 10, 8), frameMat, 0, 0.02, 0);
-    put(legGroup, box(0.46, 0.82, 0.52), hullMat, 0, -0.42, 0.02, 0, 0, 0, true);
-    put(legGroup, box(0.12, 0.62, 0.56), accentMat, side * 0.26, -0.42, 0.02);
-    put(legGroup, box(0.5, 0.28, 0.58), accentMat, 0, -0.92, -0.16);
-    put(legGroup, box(0.18, 0.16, 0.16), glowMat, 0, -0.92, -0.42);
-    put(legGroup, box(0.5, 0.95, 0.62), hullMat, 0, -1.46, 0.08, 0, 0, 0, true);
-    put(legGroup, box(0.42, 0.7, 0.1), accentMat, 0, -1.42, -0.26);
-    put(legGroup, box(0.62, 0.14, 0.95), frameMat, 0, -2.02, 0.18);
-
-    put(legGroup, cyl(0.2, 0.28, 0.36, 10), darkMat, 0, -2.12, 0.05);
-    put(legGroup, tor(0.24, 0.035, 6, 12), glowMat, 0, -2.28, 0.05, Math.PI / 2, 0, 0);
-
-    const plume = put(legGroup, cone(0.22, 1.7, 10, true), plumeMat, 0, -3.05, 0.05, Math.PI, 0, 0);
+    put(legGroup, sph(0.2, 12, 8), darkMat, 0, 0.02, 0);
+    put(legGroup, cyl(0.09, 0.11, 0.72, 8), darkMat, 0, -0.42, 0.02);
+    const thigh = put(
+      legGroup,
+      lathe('thigh', [
+        [0.14, -0.62],
+        [0.26, -0.38],
+        [0.3, -0.08],
+        [0.18, 0.16],
+      ]),
+      hullMat,
+      0,
+      -0.12,
+      0,
+      0,
+      0,
+      0,
+      true,
+    );
+    thigh.scale.set(bulky * 0.95, 1, 0.86);
+    put(legGroup, tor(0.2, 0.045, 6, 12), accentMat, 0, -0.78, -0.04, Math.PI / 2);
+    put(legGroup, sph(0.08, 8, 6), glowMat, 0, -0.78, -0.22);
+    put(
+      legGroup,
+      lathe('shin', [
+        [0.12, -0.62],
+        [0.22, -0.28],
+        [0.2, 0.08],
+        [0.13, 0.28],
+      ]),
+      hullMat,
+      0,
+      -1.15,
+      0.04,
+      0,
+      0,
+      0,
+      true,
+    );
+    const boot = put(
+      legGroup,
+      plate('boot', (s) => {
+        s.moveTo(-0.28, 0.18);
+        s.lineTo(0.28, 0.18);
+        s.lineTo(0.34, -0.02);
+        s.lineTo(0.22, -0.22);
+        s.lineTo(-0.22, -0.22);
+        s.lineTo(-0.34, -0.02);
+      }, 0.72),
+      frameMat,
+      0,
+      -1.78,
+      0.12,
+      0.35,
+    );
+    boot.scale.x = bulky;
+    put(legGroup, cyl(0.16, 0.24, 0.28, 12), darkMat, 0, -1.92, -0.02);
+    put(legGroup, tor(0.2, 0.03, 6, 14), glowMat, 0, -2.04, -0.02, Math.PI / 2);
+    const plume = put(legGroup, cone(0.18, 1.55, 12, true), plumeMat, 0, -2.85, -0.02, Math.PI);
     mainPlumes.push(plume);
-
-    put(legGroup, box(0.18, 0.55, 0.36), accentMat, side * 0.34, -1.35, 0.16);
-    put(legGroup, box(0.06, 0.08, 0.22), glowMat, side * 0.44, -1.15, 0.16);
+    put(legGroup, cyl(0.05, 0.07, 0.36, 8), accentMat, side * 0.28, -1.2, 0.08);
   };
   buildLeg(leftLeg, -1);
   buildLeg(rightLeg, 1);
 
-  // 5. Flight pack, wings, dorsal burners
   const backpack = new THREE.Group();
-  backpack.position.set(0, 0.22, 0.72);
+  backpack.position.set(0, 0.28, 0.62);
   chassisPivot.add(backpack);
-
-  put(backpack, box(1.05, 1.05, 0.52), frameMat, 0, 0.05, 0.02, 0, 0, 0, true);
-  put(backpack, box(0.7, 0.85, 0.12), darkMat, 0, 0.05, 0.3);
-  put(backpack, box(0.08, 0.55, 0.06), glowMat, -0.18, 0.08, 0.36);
-  put(backpack, box(0.08, 0.55, 0.06), glowMat, 0.18, 0.08, 0.36);
+  put(
+    backpack,
+    lathe('pack', [
+      [0.18, -0.45],
+      [0.42, -0.1],
+      [0.4, 0.28],
+      [0.2, 0.5],
+    ]),
+    frameMat,
+    0,
+    0.05,
+    0.08,
+    0,
+    0,
+    0,
+    true,
+  );
+  put(backpack, cyl(0.06, 0.06, 0.7, 8), glowMat, -0.16, 0.05, 0.28);
+  put(backpack, cyl(0.06, 0.06, 0.7, 8), glowMat, 0.16, 0.05, 0.28);
   if (spec.wingStyle === 'sniper') {
-    put(backpack, box(0.12, 0.55, 0.7), accentMat, 0, 0.72, 0.05);
+    put(backpack, cyl(0.04, 0.08, 0.7, 6), accentMat, 0, 0.72, 0.05);
   } else if (spec.wingStyle === 'solaris') {
-    put(backpack, box(0.55, 0.12, 0.4), glowMat, 0, 0.68, 0.05);
-  } else {
-    put(backpack, box(0.28, 0.22, 0.28), accentMat, 0, 0.62, 0);
+    put(backpack, tor(0.34, 0.03, 6, 16), glowMat, 0, 0.62, 0.05, Math.PI / 3);
   }
 
   const wingGeo = createSweptWingGeometry(spec.wingStyle);
   const leftWingPivot = new THREE.Group();
-  leftWingPivot.position.set(-0.52, 0.15, 0.1);
+  leftWingPivot.position.set(-0.42, 0.18, 0.12);
   backpack.add(leftWingPivot);
   const rightWingPivot = new THREE.Group();
-  rightWingPivot.position.set(0.52, 0.15, 0.1);
+  rightWingPivot.position.set(0.42, 0.18, 0.12);
   backpack.add(rightWingPivot);
 
   const rightWingMesh = new THREE.Mesh(wingGeo, hullMat);
   rightWingMesh.castShadow = true;
   rightWingPivot.add(rightWingMesh);
-  const rightWingStrip = put(rightWingPivot, box(2.4, 0.06, 0.12), glowMat, 1.45, 0.08, -0.28);
-  rightWingStrip.rotation.y = 0.22;
-  put(rightWingPivot, box(0.08, 0.1, 0.7), frameMat, 0.9, 0.06, -0.15);
-  put(rightWingPivot, box(0.08, 0.1, 0.55), frameMat, 1.7, 0.06, -0.35);
-  put(rightWingPivot, cyl(0.06, 0.1, 0.55, 8), frameMat, 0.15, 0, 0.05, 0, 0, Math.PI / 2);
+  const rightEdge = put(rightWingPivot, cyl(0.025, 0.025, 2.4, 6), glowMat, 1.35, 0.04, -0.15);
+  rightEdge.rotation.z = -0.35;
+  rightEdge.rotation.y = 0.4;
 
   const leftWingMesh = new THREE.Mesh(wingGeo, hullMat);
   leftWingMesh.scale.x = -1;
   leftWingMesh.castShadow = true;
   leftWingPivot.add(leftWingMesh);
-  const leftWingStrip = put(leftWingPivot, box(2.4, 0.06, 0.12), glowMat, -1.45, 0.08, -0.28);
-  leftWingStrip.rotation.y = -0.22;
-  put(leftWingPivot, box(0.08, 0.1, 0.7), frameMat, -0.9, 0.06, -0.15);
-  put(leftWingPivot, box(0.08, 0.1, 0.55), frameMat, -1.7, 0.06, -0.35);
-  put(leftWingPivot, cyl(0.06, 0.1, 0.55, 8), frameMat, -0.15, 0, 0.05, 0, 0, Math.PI / 2);
+  const leftEdge = put(leftWingPivot, cyl(0.025, 0.025, 2.4, 6), glowMat, -1.35, 0.04, -0.15);
+  leftEdge.rotation.z = 0.35;
+  leftEdge.rotation.y = -0.4;
 
   if (spec.wingStyle === 'solaris') {
-    const subL = put(leftWingPivot, box(2.2, 0.08, 0.36), accentMat, -1.3, 0.52, 0.18);
-    subL.rotation.z = -0.35;
-    const subR = put(rightWingPivot, box(2.2, 0.08, 0.36), accentMat, 1.3, 0.52, 0.18);
-    subR.rotation.z = 0.35;
-    put(leftWingPivot, box(1.5, 0.05, 0.1), glowMat, -1.15, 0.64, 0.18);
-    put(rightWingPivot, box(1.5, 0.05, 0.1), glowMat, 1.15, 0.64, 0.18);
+    const subGeo = plate('subwing', (s) => {
+      s.moveTo(0, 0.08);
+      s.lineTo(2.1, 0.28);
+      s.lineTo(1.85, -0.08);
+      s.lineTo(0.1, -0.12);
+    }, 0.05);
+    const subL = put(leftWingPivot, subGeo, accentMat, -1.15, 0.42, 0.12);
+    subL.rotation.z = -0.4;
+    const subR = put(rightWingPivot, subGeo, accentMat, 1.15, 0.42, 0.12);
+    subR.rotation.z = 0.4;
   }
 
   const packPlumes: THREE.Mesh[] = [];
-  for (const sx of [-0.36, 0.36]) {
-    put(backpack, cyl(0.16, 0.22, 0.42, 10), darkMat, sx, -0.12, 0.38, Math.PI / 2);
-    put(backpack, tor(0.2, 0.03, 6, 12), accentMat, sx, -0.12, 0.58, 0, Math.PI / 2, 0);
-    const pCone = put(backpack, cone(0.18, 1.45, 10, true), plumeMat, sx, -0.12, 1.28, Math.PI / 2);
-    packPlumes.push(pCone);
+  for (const sx of [-0.28, 0.28]) {
+    put(backpack, cyl(0.12, 0.2, 0.36, 12), darkMat, sx, -0.18, 0.32, Math.PI / 2);
+    put(backpack, tor(0.16, 0.025, 6, 14), accentMat, sx, -0.18, 0.5, 0, Math.PI / 2);
+    packPlumes.push(put(backpack, cone(0.15, 1.35, 12, true), plumeMat, sx, -0.18, 1.15, Math.PI / 2));
   }
 
-  // 6. Vernier jets
-  const ascentJet = put(root, cone(0.26, 1.15, 8, true), vernierMat, 0, -2.05, 0.4, Math.PI);
-  const descentJet = put(root, cone(0.22, 1.0, 8, true), vernierMat, 0, 1.85, 0.2);
+  const ascentJet = put(root, cone(0.22, 1.05, 10, true), vernierMat, 0, -2.15, 0.35, Math.PI);
+  const descentJet = put(root, cone(0.18, 0.9, 10, true), vernierMat, 0, 1.7, 0.15);
 
-  // 7. Shield lattice
   const shieldShellMat = new THREE.MeshBasicMaterial({
     color: glowTint,
     transparent: true,
-    opacity: 0.0,
+    opacity: 0,
     wireframe: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const shieldShell = new THREE.Mesh(shared('shield', () => new THREE.IcosahedronGeometry(2.45, 1)), shieldShellMat);
+  const shieldShell = new THREE.Mesh(shared('shield', () => new THREE.IcosahedronGeometry(2.55, 1)), shieldShellMat);
   root.add(shieldShell);
 
   const applyMorph = (
@@ -710,68 +918,52 @@ export function buildTransformableUnit(
   ) => {
     const t = THREE.MathUtils.clamp(morphT, 0, 1);
     const invT = 1 - t;
-
     const floatBob = Math.sin(elapsed * 2.15) * (0.14 * invT + 0.05 * t);
     chassisPivot.position.y = floatBob;
-
     chassisPivot.rotation.x = -t * (Math.PI * 0.5) - thrust * 0.16 * invT;
     chassisPivot.rotation.z = rollRad;
 
     headGroup.scale.setScalar(1 - t * 0.65);
-    headGroup.position.y = 1.12 - t * 0.42;
+    headGroup.position.y = 1.05 - t * 0.42;
 
     noseGroup.scale.set(0.35 + t * 0.65, 0.35 + t * 0.65, 0.35 + t * 0.65);
     noseGroup.position.set(0, 0.22 + t * 0.92, 0.62 - t * 0.64);
 
-    leftArm.position.set(-1.12 + t * 0.18, 0.42 - t * 0.28, recoil * 0.25);
-    rightArm.position.set(1.12 - t * 0.18, 0.42 - t * 0.28, recoil * 0.25);
+    leftArm.position.set(-1.05 + t * 0.16, 0.48 - t * 0.22, recoil * 0.25);
+    rightArm.position.set(1.05 - t * 0.16, 0.48 - t * 0.22, recoil * 0.25);
     leftArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.12;
     rightArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.12;
 
-    leftLeg.position.x = -0.48 - t * 0.18;
-    rightLeg.position.x = 0.48 + t * 0.18;
+    leftLeg.position.x = -0.42 - t * 0.22;
+    rightLeg.position.x = 0.42 + t * 0.22;
     leftLeg.rotation.x = invT * (0.12 + thrust * 0.22);
     rightLeg.rotation.x = invT * (0.12 + thrust * 0.22);
 
-    const wingAngleZ = invT * 0.58;
-    const wingSweepY = invT * 0.32;
+    const wingAngleZ = invT * 0.72;
+    const wingSweepY = invT * 0.28;
     leftWingPivot.rotation.set(t * (Math.PI * 0.5), wingSweepY, -wingAngleZ);
     rightWingPivot.rotation.set(t * (Math.PI * 0.5), -wingSweepY, wingAngleZ);
 
     const flicker = 0.88 + Math.sin(elapsed * 42) * 0.12;
     const shipPlumeScale = (0.35 + thrust * 0.95 + boost * 1.35) * (0.35 + t * 0.95) * flicker;
-    for (const p of mainPlumes) {
-      p.visible = shipPlumeScale > 0.12;
-      p.scale.set(0.85 + boost * 0.35, shipPlumeScale, 0.85 + boost * 0.35);
+    for (const plume of mainPlumes) {
+      plume.visible = shipPlumeScale > 0.12;
+      plume.scale.set(0.85 + boost * 0.35, shipPlumeScale, 0.85 + boost * 0.35);
     }
-
     const packPlumeScale = (0.28 + thrust * 0.85 + boost * 1.15) * (1.0 - t * 0.4) * flicker;
-    for (const p of packPlumes) {
-      p.visible = packPlumeScale > 0.12;
-      p.scale.set(0.8 + boost * 0.3, packPlumeScale, 0.8 + boost * 0.3);
+    for (const plume of packPlumes) {
+      plume.visible = packPlumeScale > 0.12;
+      plume.scale.set(0.8 + boost * 0.3, packPlumeScale, 0.8 + boost * 0.3);
     }
-
     ascentJet.visible = ascend;
     if (ascend) ascentJet.scale.set(1, 0.8 + flicker * 0.55, 1);
     descentJet.visible = descend;
     if (descend) descentJet.scale.set(1, 0.8 + flicker * 0.55, 1);
-
     shieldShell.rotation.y = elapsed * 0.65;
     shieldShellMat.opacity = invT * shieldRatio * 0.085;
   };
 
-  // chestCore / visor kept so the main volumes stay referenced for readability
-  void chestCore;
-  void visor;
-
-  return {
-    root,
-    muzzleLeft,
-    muzzleRight,
-    cockpitNode,
-    shieldShell,
-    applyMorph,
-  };
+  return { root, muzzleLeft, muzzleRight, cockpitNode, shieldShell, applyMorph };
 }
 
 export interface SpaceTrooperRig {
@@ -781,80 +973,107 @@ export interface SpaceTrooperRig {
   muzzle: THREE.Object3D;
 }
 
-export function buildSpaceTrooperModel(
-  team: TeamId,
-  textures: StarlightTexturePack,
-): SpaceTrooperRig {
+export function buildSpaceTrooperModel(team: TeamId, textures: StarlightTexturePack): SpaceTrooperRig {
   const root = new THREE.Group();
-  const armorColor = team === 'blue' ? 0xcad8eb : 0x3b353e;
+  const armorColor = team === 'blue' ? 0xd5e2f2 : 0x3c3640;
   const trimColor = team === 'blue' ? 0x2563eb : 0xe11d48;
   const glowColor = team === 'blue' ? 0x38bdf8 : 0xff5733;
-
   const armorMat = new THREE.MeshStandardMaterial({
     color: armorColor,
     map: textures.hullPanelMap,
     bumpMap: textures.hullBumpMap,
-    bumpScale: 0.05,
-    metalness: 0.6,
-    roughness: 0.34,
+    bumpScale: 0.03,
+    metalness: 0.72,
+    roughness: 0.26,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: trimColor,
-    metalness: 0.55,
-    roughness: 0.36,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({
-    color: 0x121820,
-    metalness: 0.7,
-    roughness: 0.45,
-  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, metalness: 0.66, roughness: 0.3 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x10151c, metalness: 0.7, roughness: 0.42 });
   const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
   const plumeMat = new THREE.MeshBasicMaterial({
     color: glowColor,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.8,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
 
-  put(root, box(0.78, 0.92, 0.48), armorMat, 0, 0.02, 0, 0, 0, 0, true);
-  put(root, box(0.84, 0.36, 0.16), trimMat, 0, 0.18, -0.28);
-  put(root, box(0.28, 0.16, 0.06), glowMat, 0, 0.16, -0.36);
-  put(root, box(0.7, 0.12, 0.52), darkMat, 0, -0.42, 0);
+  const torso = put(
+    root,
+    lathe('tr-torso', [
+      [0.16, -0.48],
+      [0.28, -0.15],
+      [0.36, 0.12],
+      [0.24, 0.4],
+    ]),
+    armorMat,
+    0,
+    0.05,
+    0,
+    0,
+    0,
+    0,
+    true,
+  );
+  torso.scale.z = 0.75;
+  put(
+    root,
+    plate('tr-breast', (s) => {
+      s.moveTo(0, 0.28);
+      s.lineTo(0.22, 0.08);
+      s.lineTo(0.12, -0.22);
+      s.lineTo(0, -0.28);
+      s.lineTo(-0.12, -0.22);
+      s.lineTo(-0.22, 0.08);
+    }, 0.08),
+    trimMat,
+    0,
+    0.12,
+    -0.26,
+    0.4,
+  );
+  put(root, sph(0.06, 8, 6), glowMat, 0, 0.16, -0.32);
 
-  put(root, sph(0.3, 12, 10), armorMat, 0, 0.74, 0, 0, 0, 0, true);
-  put(root, box(0.4, 0.08, 0.16), darkMat, 0, 0.74, -0.26);
-  put(root, box(0.34, 0.1, 0.06), glowMat, 0, 0.74, -0.32);
-  put(root, cyl(0.02, 0.015, 0.28, 5), trimMat, 0, 1.02, 0);
+  const helm = put(root, sph(0.26, 14, 10), armorMat, 0, 0.62, 0, 0, 0, 0, true);
+  helm.scale.set(1, 1.05, 0.9);
+  put(
+    root,
+    plate('tr-visor', (s) => {
+      s.moveTo(-0.14, 0.05);
+      s.lineTo(0.14, 0.05);
+      s.lineTo(0.1, -0.08);
+      s.lineTo(-0.1, -0.08);
+    }, 0.04),
+    glowMat,
+    0,
+    0.62,
+    -0.22,
+  );
 
-  put(root, box(0.32, 0.18, 0.4), trimMat, -0.48, 0.28, 0);
-  put(root, box(0.32, 0.18, 0.4), trimMat, 0.48, 0.28, 0);
-  put(root, box(0.16, 0.42, 0.2), armorMat, -0.5, -0.02, -0.02);
-  put(root, box(0.16, 0.38, 0.18), darkMat, 0.52, -0.08, -0.16);
+  put(root, sph(0.12, 8, 6), trimMat, -0.32, 0.28, 0);
+  put(root, sph(0.12, 8, 6), trimMat, 0.32, 0.28, 0);
+  put(root, cyl(0.06, 0.07, 0.36, 8), armorMat, -0.34, 0.02, -0.04);
+  put(root, cyl(0.05, 0.06, 0.32, 8), darkMat, 0.36, -0.02, -0.2, 0.4);
 
-  put(root, box(0.62, 0.7, 0.3), trimMat, 0, 0.06, 0.38);
-  put(root, cyl(0.09, 0.12, 0.22, 8), darkMat, -0.18, -0.22, 0.5, Math.PI / 2);
-  put(root, cyl(0.09, 0.12, 0.22, 8), darkMat, 0.18, -0.22, 0.5, Math.PI / 2);
+  put(root, cyl(0.1, 0.14, 0.42, 10), trimMat, 0, 0.08, 0.28);
+  put(root, cyl(0.07, 0.1, 0.18, 8), darkMat, -0.12, -0.12, 0.4, Math.PI / 2);
+  put(root, cyl(0.07, 0.1, 0.18, 8), darkMat, 0.12, -0.12, 0.4, Math.PI / 2);
+  const plumeGeo = cone(0.08, 0.7, 8, true);
+  const plumeL = put(root, plumeGeo, plumeMat, -0.12, -0.55, 0.4, Math.PI);
+  const plumeR = put(root, plumeGeo, plumeMat, 0.12, -0.55, 0.4, Math.PI);
 
-  const plumeGeo = cone(0.1, 0.85, 7, true);
-  const plumeL = put(root, plumeGeo, plumeMat, -0.18, -0.72, 0.5, Math.PI);
-  const plumeR = put(root, plumeGeo, plumeMat, 0.18, -0.72, 0.5, Math.PI);
-
-  for (const sx of [-0.22, 0.22]) {
-    put(root, box(0.26, 0.55, 0.28), armorMat, sx, -0.78, 0.06);
-    put(root, box(0.28, 0.12, 0.3), trimMat, sx, -1.02, 0.02);
-    put(root, box(0.24, 0.28, 0.3), armorMat, sx, -1.22, 0.12);
-    put(root, box(0.28, 0.1, 0.4), darkMat, sx, -1.38, 0.16);
+  for (const sx of [-0.16, 0.16]) {
+    put(root, cyl(0.07, 0.09, 0.46, 8), armorMat, sx, -0.62, 0.04);
+    put(root, sph(0.08, 8, 6), trimMat, sx, -0.86, 0.02);
+    put(root, cyl(0.06, 0.08, 0.32, 8), armorMat, sx, -1.05, 0.08);
+    put(root, cone(0.09, 0.16, 6), darkMat, sx, -1.26, 0.12);
   }
 
-  put(root, box(0.12, 0.14, 0.28), darkMat, 0.5, 0.02, -0.22);
-  put(root, cyl(0.05, 0.06, 0.85, 7), trimMat, 0.5, 0.0, -0.62, Math.PI / 2);
-  put(root, box(0.1, 0.08, 0.22), darkMat, 0.5, 0.1, -0.48);
-  put(root, box(0.08, 0.08, 0.08), glowMat, 0.5, 0.0, -1.02);
+  put(root, cyl(0.045, 0.055, 0.9, 8), trimMat, 0.42, 0.02, -0.55, Math.PI / 2);
+  put(root, cyl(0.03, 0.03, 0.22, 6), darkMat, 0.42, 0.1, -0.42, Math.PI / 2);
+  put(root, sph(0.04, 6, 5), glowMat, 0.42, 0.02, -0.98);
 
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0.5, 0.0, -1.12);
+  muzzle.position.set(0.56, 0.02, -1.16);
   root.add(muzzle);
-
   return { root, plumeL, plumeR, muzzle };
 }
