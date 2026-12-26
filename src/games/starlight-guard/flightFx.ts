@@ -69,6 +69,9 @@ export class FlightFx {
     }
     const speed = velocity.length();
     if (speed > 9) {
+      const warpRatio = Math.min(1, Math.max(0, (speed - 38) / 82));
+      const streakAlpha = Math.min(0.72, (speed - 9) * 0.008 + warpRatio * 0.28);
+      const streakLen = 0.036 + warpRatio * 0.068;
       for (const grain of this.grains) {
         grain.add(this.previous).sub(pos).addScalar(31);
         grain
@@ -78,13 +81,7 @@ export class FlightFx {
             grain.z - 62 * Math.floor(grain.z / 62),
           )
           .subScalar(31);
-        this.line(
-          this.origin.copy(grain).add(pos),
-          velocity,
-          this.blue,
-          Math.min(0.44, (speed - 9) * 0.007),
-          0.037,
-        );
+        this.line(this.origin.copy(grain).add(pos), velocity, this.blue, streakAlpha, streakLen);
       }
     }
     this.previous.copy(pos);

@@ -4,8 +4,11 @@ import { StarlightEngine } from './StarlightEngine';
 import {
   STARLIGHT_UNITS,
   type StarlightHudSnapshot,
+  type TeamId,
   type UnitChassisId,
 } from './starlightTypes';
+
+const PLAYER_NAME_STORAGE_KEY = 'saltline_starlight_guard_player_name_v1';
 
 interface StarlightGuardGameProps {
   onExitToPlatform: () => void;
@@ -18,6 +21,16 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopToast, setShopToast] = useState<string | null>(null);
+  const [selectedTeam, setSelectedTeam] = useState<TeamId>('blue');
+  const [callsign, setCallsign] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(PLAYER_NAME_STORAGE_KEY);
+      if (saved && saved.trim()) return saved.trim().slice(0, 16);
+    } catch {
+      // ignore storage errors
+    }
+    return '星穹指挥官';
+  });
   const touchLookRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -40,6 +53,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (hud?.phase === 'setup') return;
       if (e.code === 'KeyB') {
         setShopOpen((prev) => !prev);
       } else if (e.code === 'KeyH') {
@@ -50,7 +65,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shopOpen]);
+  }, [shopOpen, hud?.phase]);
+
+  const handleDeploy = () => {
+    const trimmed = callsign.trim().slice(0, 16) || '星穹指挥官';
+    setCallsign(trimmed);
+    setShopOpen(false);
+    engineRef.current?.startMatch(selectedTeam, trimmed);
+  };
 
   const handleBuyOrEquip = (id: UnitChassisId) => {
     const res = engineRef.current?.purchaseOrEquipUnit(id);
@@ -61,10 +83,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
 
   return (
     <div
-      className={`relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none ${shopOpen ? '' : 'touch-game-surface'}`}
+      className={`relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none ${
+        shopOpen || hud?.phase === 'setup' ? '' : 'touch-game-surface'
+      }`}
       style={{ height: 'var(--app-h, 100vh)' }}
       onTouchStart={(e) => {
-        if (shopOpen || (e.target as HTMLElement).closest('button')) return;
+        if (shopOpen || hud?.phase !== 'playing' || (e.target as HTMLElement).closest('button, input')) return;
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           if (t.clientX > window.innerWidth * 0.42 && !touchLookRef.current) {
@@ -113,14 +137,62 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         </div>
       )}
 
-      {/* Subtle Red Hit Vignette */}
-      {hud && hud.damageFlash > 0.02 && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10"
-          style={{
-            boxShadow: `inset 0 0 95px rgba(244, 63, 94, ${hud.damageFlash * 0.65})`,
-          }}
-        />
+      {/* Directional Red Edge Hit Flashes (Top=Front, Bottom=Back, Left, Right) */}
+      {hud && hud.phase === 'playing' && (
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          {hud.damageDir.front > 0.02 && (
+            <div
+              className="absolute inset-x-0 top-0 h-28"
+              style={{
+                opacity: Math.min(1, hud.damageDir.front * 0.95),
+                background:
+                  'linear-gradient(to bottom, rgba(239, 35, 60, 0.72) 0%, rgba(225, 29, 72, 0.28) 42%, rgba(225, 29, 72, 0) 100%)',
+                boxShadow: 'inset 0 4px 16px rgba(255, 92, 114, 0.85)',
+              }}
+            />
+          )}
+          {hud.damageDir.back > 0.02 && (
+            <div
+              className="absolute inset-x-0 bottom-0 h-28"
+              style={{
+                opacity: Math.min(1, hud.damageDir.back * 0.95),
+                background:
+                  'linear-gradient(to top, rgba(239, 35, 60, 0.72) 0%, rgba(225, 29, 72, 0.28) 42%, rgba(225, 29, 72, 0) 100%)',
+                boxShadow: 'inset 0 -4px 16px rgba(255, 92, 114, 0.85)',
+              }}
+            />
+          )}
+          {hud.damageDir.left > 0.02 && (
+            <div
+              className="absolute inset-y-0 left-0 w-28"
+              style={{
+                opacity: Math.min(1, hud.damageDir.left * 0.95),
+                background:
+                  'linear-gradient(to right, rgba(239, 35, 60, 0.72) 0%, rgba(225, 29, 72, 0.28) 42%, rgba(225, 29, 72, 0) 100%)',
+                boxShadow: 'inset 4px 0 16px rgba(255, 92, 114, 0.85)',
+              }}
+            />
+          )}
+          {hud.damageDir.right > 0.02 && (
+            <div
+              className="absolute inset-y-0 right-0 w-28"
+              style={{
+                opacity: Math.min(1, hud.damageDir.right * 0.95),
+                background:
+                  'linear-gradient(to left, rgba(239, 35, 60, 0.72) 0%, rgba(225, 29, 72, 0.28) 42%, rgba(225, 29, 72, 0) 100%)',
+                boxShadow: 'inset -4px 0 16px rgba(255, 92, 114, 0.85)',
+              }}
+            />
+          )}
+          {hud.damageFlash > 0.04 && (
+            <div
+              className="absolute inset-0"
+              style={{
+                boxShadow: `inset 0 0 60px rgba(244, 63, 94, ${hud.damageFlash * 0.34})`,
+              }}
+            />
+          )}
+        </div>
       )}
 
       {/* 3D Projected World Waypoints & Enemy Brackets */}
@@ -148,21 +220,32 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   >
                     <span className="-rotate-45 text-xs font-bold tabular-nums">{m.label}</span>
                   </div>
-                  <span className="mt-1 text-[11px] font-mono tabular-nums text-slate-200 drop-shadow">
+                  <span className="mt-1 text-[11px] font-mono tabular-nums text-slate-200 drop-shadow whitespace-nowrap">
                     {m.subLabel}
-                    {m.contested ? ' 争夺' : ''}
+                    {m.lockTimer && m.lockTimer > 0
+                      ? ` · 锁定 ${m.lockTimer}s`
+                      : m.contested
+                        ? ' · 争夺'
+                        : ''}
                   </span>
                 </div>
               );
             }
             if (m.kind === 'base') {
+              const isRedBase = m.owner === 'red';
               return (
                 <div
                   key={m.id}
                   className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
                   style={{ left, top }}
                 >
-                  <div className="px-2 py-0.5 border border-sky-400/80 bg-[#061326]/85 text-[11px] font-semibold text-sky-200 whitespace-nowrap">
+                  <div
+                    className={`px-2 py-0.5 border text-[11px] font-semibold whitespace-nowrap ${
+                      isRedBase
+                        ? 'border-rose-400/80 bg-[#220811]/85 text-rose-200'
+                        : 'border-sky-400/80 bg-[#061326]/85 text-sky-200'
+                    }`}
+                  >
                     {m.label} · {m.subLabel}
                   </div>
                 </div>
@@ -274,6 +357,26 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   strokeDasharray={`${hud.barrelGlow*100} 100`}/>
               </svg>
             )}
+            {/* Directional Incoming Hit Threat Arc */}
+            {hud.damageAngleRad !== null && (
+              <svg
+                viewBox="0 0 140 140"
+                className="absolute w-36 h-36"
+                style={{
+                  transform: `rotate(${(hud.damageAngleRad * 180) / Math.PI}deg)`,
+                  opacity: Math.max(0.45, Math.min(1, hud.damageFlash + 0.35)),
+                }}
+              >
+                <path
+                  d="M44 19 A54 54 0 0 1 96 19"
+                  fill="none"
+                  stroke="#ff3b5c"
+                  strokeWidth="4.2"
+                  strokeLinecap="square"
+                />
+                <polygon points="70,6 63,17 77,17" fill="#ff5c77" />
+              </svg>
+            )}
             {/* Hit Marker X */}
             {hud.hitFlash > 0.05 && (
               <svg
@@ -290,17 +393,144 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </svg>
             )}
           </div>
+          {hud.damageHint && (
+            <div className="absolute -mt-32 flex items-center gap-1.5 px-3 py-1 bg-[#240610]/90 border-l-2 border-r-2 border-rose-500 text-xs font-bold tracking-wider text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.45)]">
+              <span className="inline-block w-1.5 h-1.5 bg-rose-400" />
+              <span>{hud.damageHint}</span>
+            </div>
+          )}
           {hud.overheated && (
-            <div className="absolute mt-24 text-xs font-semibold tracking-wider text-rose-300 bg-[#1a0912]/90 px-3 py-1 border border-rose-500/70">
-              武器过热 · 按 R 紧急散热
+            <div className="absolute mt-28 text-xs font-semibold tracking-wider text-rose-300 bg-[#1a0912]/90 px-3 py-1 border border-rose-500/70 tabular-nums">
+              {hud.ventCooldown > 0
+                ? `武器过热冷却中 · R 散热冷却 ${hud.ventCooldown.toFixed(1)}s`
+                : '武器过热 · 按 R 紧急散热'}
             </div>
           )}
         </div>
       )}
 
       {hud && hud.phase === 'playing' && !shopOpen && (
-        <FlightHud hud={hud} engine={engineRef.current} collapsed={dockCollapsed}
-          toggle={()=>setDockCollapsed(v=>!v)} hangar={()=>setShopOpen(true)} exit={onExitToPlatform}/>
+        <FlightHud
+          hud={hud}
+          engine={engineRef.current}
+          collapsed={dockCollapsed}
+          toggle={() => setDockCollapsed((v) => !v)}
+          hangar={() => setShopOpen(true)}
+          exit={onExitToPlatform}
+        />
+      )}
+
+      {/* Pre-Game Team Selection & Callsign Deployment Overlay */}
+      {hud && hud.phase === 'setup' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#020612]/62 backdrop-blur-[3px] p-4">
+          <div className="w-full max-w-xl bg-[#061022]/94 border border-slate-700/80 p-6 md:p-7 flex flex-col gap-5 shadow-[0_28px_80px_rgba(2,6,18,0.85)]">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <div className="text-[11px] font-mono tracking-[0.22em] text-sky-300/90">
+                  ORBITAL GUARD · 轨道出击编队
+                </div>
+                <h1 className="mt-1 text-2xl font-bold tracking-wider text-white">星空守卫</h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  选择参战阵营并设定驾驶员代号，以战甲与战舰双形态争夺三座远距轨道资源点。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onExitToPlatform}
+                className="px-3 py-1.5 border border-slate-700 hover:border-slate-500 bg-slate-900/80 text-xs text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                返回平台
+              </button>
+            </div>
+
+            {/* Player Callsign Input */}
+            <div>
+              <label htmlFor="sg-callsign-input" className="block text-xs font-semibold text-slate-300 mb-2">
+                驾驶员名称
+              </label>
+              <input
+                id="sg-callsign-input"
+                type="text"
+                maxLength={16}
+                value={callsign}
+                onChange={(e) => setCallsign(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleDeploy();
+                }}
+                placeholder="输入你的驾驶员代号..."
+                className="w-full px-3.5 py-2.5 bg-[#030a18] border border-slate-700 focus:border-sky-400 focus:outline-none text-sm text-white placeholder:text-slate-500 select-text"
+              />
+            </div>
+
+            {/* Team Selection Cards */}
+            <div>
+              <div className="text-xs font-semibold text-slate-300 mb-2">选择阵营</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTeam('blue')}
+                  className={`p-4 text-left border transition-colors cursor-pointer ${
+                    selectedTeam === 'blue'
+                      ? 'bg-[#0a213d] border-sky-400 text-white'
+                      : 'bg-[#081326] border-slate-700/80 hover:border-slate-500 text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-base font-bold text-sky-300">蓝方 · 星穹守卫</span>
+                    <span className="text-[11px] font-mono text-sky-200/80">
+                      {selectedTeam === 'blue' ? '已选择' : '南翼母舰'}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
+                    天蓝涂装轨道防卫舰队，由南侧母舰机库弹射起飞，与 2 名蓝翼王牌及太空兵协同突进。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedTeam('red')}
+                  className={`p-4 text-left border transition-colors cursor-pointer ${
+                    selectedTeam === 'red'
+                      ? 'bg-[#2a0c19] border-rose-400 text-white'
+                      : 'bg-[#081326] border-slate-700/80 hover:border-slate-500 text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-base font-bold text-rose-300">红方 · 猩红舰队</span>
+                    <span className="text-[11px] font-mono text-rose-200/80">
+                      {selectedTeam === 'red' ? '已选择' : '北翼母舰'}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
+                    猩红涂装突击舰队，由北侧母舰机库弹射起飞，与 2 名猩红王牌及太空兵合围据点。
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            {/* Concise Battle Rules Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 bg-[#040b18] border border-slate-800/90 px-4 py-3 text-[11px] text-slate-300">
+              <div>· 远距 A / B / C 据点占领后锁定 60 秒</div>
+              <div>· 机甲主力占点 · 太空兵辅助压制</div>
+              <div>· 控温阶段连射 · 过热可按 R 散热</div>
+              <div>· 中立能源补给仓击毁 40 秒后刷新</div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleDeploy}
+                className={`w-full sm:w-auto px-8 py-2.5 text-sm font-bold text-slate-950 cursor-pointer transition-colors whitespace-nowrap ${
+                  selectedTeam === 'blue'
+                    ? 'bg-sky-400 hover:bg-sky-300'
+                    : 'bg-rose-400 hover:bg-rose-300'
+                }`}
+              >
+                进入战场 · {selectedTeam === 'blue' ? '蓝方出击' : '红方出击'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Respawn Countdown Overlay */}
@@ -312,7 +542,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               {hud.respawnTimer.toFixed(1)}s
             </div>
             <p className="mt-2 text-xs text-slate-300">
-              正在蓝方母舰机库重新整备，等待期间可按 B 打开机库用积分购置更强战甲/战舰。
+              正在{hud.playerTeam === 'blue' ? '蓝方' : '红方'}母舰机库重新整备，等待期间可按 B 打开机库用积分购置更强战甲/战舰。
             </p>
             <button
               type="button"
@@ -449,14 +679,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </div>
             </div>
 
-            {!hud.inBlueBase && (
+            {!hud.inFriendlyBase && (
               <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-950/40 border border-amber-500/50 px-4 py-3 text-xs text-amber-200">
                 <span>
-                  你当前位于轨道空域（距离蓝方出生点机库 {hud.distToBlueBase}m），需返回出生点才能购置或更换机体。
+                  你当前位于轨道空域（距离{hud.playerTeam === 'blue' ? '蓝方' : '红方'}出生点机库 {hud.distToFriendlyBase}m），需返回出生点才能购置或更换机体。
                 </span>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.warpToBlueBase()}
+                  onClick={() => engineRef.current?.warpToFriendlyBase()}
                   className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
                 >
                   立即跃迁返回出生点机库
@@ -558,12 +788,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
 
                     <button
                       type="button"
-                      disabled={equipped || !hud.inBlueBase || (!owned && !canAfford)}
+                      disabled={equipped || !hud.inFriendlyBase || (!owned && !canAfford)}
                       onClick={() => handleBuyOrEquip(unit.id)}
                       className={`w-full py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                         equipped
                           ? 'bg-sky-500/20 border border-sky-400/60 text-sky-200 cursor-default'
-                          : !hud.inBlueBase
+                          : !hud.inFriendlyBase
                             ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                             : owned
                               ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer'
@@ -574,7 +804,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                     >
                       {equipped
                         ? '当前驾驶'
-                        : !hud.inBlueBase
+                        : !hud.inFriendlyBase
                           ? '需返回出生点机库'
                           : owned
                             ? '切换驾驶此机体'
@@ -600,11 +830,16 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   hud.phase === 'victory' ? 'text-sky-300' : 'text-rose-400'
                 }`}
               >
-                {hud.phase === 'victory' ? '蓝方全占 3 个轨道资源点 · 战略胜利' : '红方占领全部资源点 · 防线失守'}
+                {hud.phase === 'victory'
+                  ? `${hud.playerTeam === 'blue' ? '蓝方' : '红方'}全占 3 个轨道资源点 · 战略胜利`
+                  : `${hud.playerTeam === 'blue' ? '红方' : '蓝方'}占领全部资源点 · 防线失守`}
               </div>
               <h2 className="mt-2 text-3xl font-bold text-white">
                 {hud.phase === 'victory' ? '星空防线告捷' : '轨道防线失利'}
               </h2>
+              <div className="mt-1 text-xs text-slate-400">
+                驾驶员：{hud.playerName} · {hud.playerTeam === 'blue' ? '蓝方 · 星穹守卫' : '红方 · 猩红舰队'}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-y border-slate-800 py-4 text-xs font-mono tabular-nums">
@@ -626,26 +861,36 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </div>
             </div>
 
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-slate-400 tabular-nums">
               本局用时 {formatClock(hud.elapsedSec)} · 占点 {hud.captures} 次 · 摧毁浮空建筑{' '}
-              {hud.structuresDestroyed}/{hud.structuresTotal} · 阵亡 {hud.deaths} 次
+              {hud.structuresDestroyed} · 阵亡 {hud.deaths} 次
             </div>
 
-            <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => {
                   setShopOpen(false);
-                  engineRef.current?.resetMatch(false);
+                  engineRef.current?.resetMatch(false, false);
                 }}
-                className="px-6 py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-sm font-bold cursor-pointer whitespace-nowrap"
+                className="px-5 py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-sm font-bold cursor-pointer whitespace-nowrap"
               >
                 再战一局
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setShopOpen(false);
+                  engineRef.current?.enterSetup();
+                }}
+                className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
+              >
+                重新选队
+              </button>
+              <button
+                type="button"
                 onClick={onExitToPlatform}
-                className="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-semibold text-white cursor-pointer whitespace-nowrap"
+                className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sm font-semibold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
               >
                 返回游戏平台
               </button>

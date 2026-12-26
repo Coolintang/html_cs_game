@@ -9,7 +9,7 @@ export type UnitChassisId =
   | 'titan-tn99'
   | 'solaris-omega';
 
-export type MatchPhase = 'playing' | 'victory' | 'defeat';
+export type MatchPhase = 'setup' | 'playing' | 'victory' | 'defeat';
 
 export type UnitSkillKind = 'heal' | 'berserk' | 'jam' | 'fortress' | 'orbital';
 export type WeaponArchetype = 'autocannon' | 'blade_smg' | 'laser_emp' | 'gatling_shield' | 'prism_array';
@@ -79,7 +79,7 @@ export const FORM_MODIFIERS: Record<
   mecha: {
     label: '战甲形态',
     shortLabel: '战甲',
-    speedMult: 1.0,
+    speedMult: 1.08,
     damageMult: 1.48,
     fireRateMult: 1.0,
     defenseBonus: 0.28,
@@ -89,7 +89,7 @@ export const FORM_MODIFIERS: Record<
   ship: {
     label: '战舰形态',
     shortLabel: '战舰',
-    speedMult: 1.62,
+    speedMult: 2.05,
     damageMult: 0.88,
     fireRateMult: 1.65,
     defenseBonus: 0.0,
@@ -115,7 +115,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     boostSpeed: 47,
     baseDamage: 15,
     baseFireRate: 9.0,
-    heatPerShot: 2.1,
+    heatPerShot: 2.6,
     spreadRad: 0.015,
     projectileSpeed: 285,
     energyCapacity: 105,
@@ -153,7 +153,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     boostSpeed: 62,
     baseDamage: 12.5,
     baseFireRate: 13.5,
-    heatPerShot: 1.55,
+    heatPerShot: 1.85,
     spreadRad: 0.02,
     projectileSpeed: 310,
     energyCapacity: 135,
@@ -191,7 +191,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     boostSpeed: 52,
     baseDamage: 22,
     baseFireRate: 7.8,
-    heatPerShot: 2.5,
+    heatPerShot: 3.1,
     spreadRad: 0.003,
     projectileSpeed: 420,
     energyCapacity: 120,
@@ -229,7 +229,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     boostSpeed: 40,
     baseDamage: 18,
     baseFireRate: 10.5,
-    heatPerShot: 1.75,
+    heatPerShot: 2.1,
     spreadRad: 0.017,
     projectileSpeed: 280,
     energyCapacity: 115,
@@ -267,7 +267,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     boostSpeed: 59,
     baseDamage: 20,
     baseFireRate: 11.8,
-    heatPerShot: 1.65,
+    heatPerShot: 2.0,
     spreadRad: 0.005,
     projectileSpeed: 390,
     energyCapacity: 150,
@@ -301,6 +301,7 @@ export interface ControlPointHudState {
   owner: TeamId | 'neutral';
   progress: number; // -100 (Red) to +100 (Blue)
   contested: boolean;
+  lockTimer: number; // seconds remaining of 60s post-capture immunity
   blueCount: number;
   redCount: number;
 }
@@ -315,6 +316,7 @@ export interface ProjectedMarker {
   kind: 'point' | 'base' | 'enemy_ace' | 'enemy_trooper' | 'structure';
   owner?: TeamId | 'neutral';
   contested?: boolean;
+  lockTimer?: number;
   hpRatio?: number;
   signal?: string;
   jammed?: boolean;
@@ -345,6 +347,8 @@ export interface KillFeedItem {
 
 export interface StarlightHudSnapshot {
   phase: MatchPhase;
+  playerTeam: TeamId;
+  playerName: string;
   elapsedSec: number;
   chassisId: UnitChassisId;
   ownedUnits: UnitChassisId[];
@@ -363,6 +367,7 @@ export interface StarlightHudSnapshot {
   ventGlow: number;
   weaponHeat: number; // 0..100
   overheated: boolean;
+  ventCooldown: number;
   speed: number; // m/s
   altitude: number; // Y coordinate
   propulsionSpool: number; // 0..1 thruster ignition readiness
@@ -388,8 +393,8 @@ export interface StarlightHudSnapshot {
   structuresTotal: number;
   captures: number;
   deaths: number;
-  inBlueBase: boolean;
-  distToBlueBase: number;
+  inFriendlyBase: boolean;
+  distToFriendlyBase: number;
   respawnTimer: number;
   points: ControlPointHudState[];
   bluePointsHeld: number;
@@ -401,6 +406,9 @@ export interface StarlightHudSnapshot {
   pointerLocked: boolean;
   hitFlash: number; // 0..1 player hit marker
   damageFlash: number; // 0..1 player took damage
+  damageDir: { front: number; back: number; left: number; right: number };
+  damageAngleRad: number | null; // 0 front(top), +PI/2 right, PI back(bottom), -PI/2 left
+  damageHint: string | null;
   killBanner: string | null;
   markers: ProjectedMarker[];
   radarBlips: RadarBlip[];

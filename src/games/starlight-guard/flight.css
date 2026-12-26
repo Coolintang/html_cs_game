@@ -150,6 +150,10 @@
   height: 3px;
   bottom: 0;
 }
+.sg-objective.sg-locked {
+  border-top: 2px solid currentColor;
+  box-shadow: inset 0 0 12px #ffffff1f;
+}
 .sg-objective small {
   position: absolute;
   top: 39px;
@@ -157,6 +161,11 @@
   right: 0;
   font-size: 10px;
   transform: skew(12deg);
+  white-space: nowrap;
+}
+.sg-objective.sg-locked small {
+  color: #fde68a;
+  font-weight: 700;
 }
 .sg-mission {
   top: 84px;

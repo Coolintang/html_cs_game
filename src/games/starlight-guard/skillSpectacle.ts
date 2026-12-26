@@ -94,6 +94,7 @@ export class SkillSpectacle {
     pilots: Pilot[],
     beam: THREE.Group,
     cockpit: boolean,
+    playerTeam: string = 'blue',
   ) {
     this.field.visible = false;
     if (!kind || remaining <= 0) return;
@@ -150,7 +151,7 @@ export class SkillSpectacle {
       }
       const beat = (age % 0.4) / 0.4;
       for (const u of pilots) {
-        if (!u.alive || u.team !== 'blue' || u.pos.distanceToSquared(pos) > 68 * 68) continue;
+        if (!u.alive || u.team !== playerTeam || u.pos.distanceToSquared(pos) > 68 * 68) continue;
         c.copy(u.pos).addScaledVector(Y, 2.1 + beat * 0.45);
         for (const axis of [x, y]) {
           a.copy(c).addScaledVector(axis, -0.48);

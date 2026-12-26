@@ -39,7 +39,16 @@ function Radar({ hud }: { hud: StarlightHudSnapshot }) {
         <circle r="55" strokeDasharray="1 6.2" strokeWidth="3" />
       </g>
       {hud.radarBlips.map((b, i) => {
-        const side = b.kind.startsWith('enemy') || b.kind === 'base_red' ? 'red' : 'blue';
+        const allyColor = colors[hud.playerTeam];
+        const enemyColor = colors[hud.playerTeam === 'blue' ? 'red' : 'blue'];
+        const blipColor =
+          b.kind === 'base_blue'
+            ? colors.blue
+            : b.kind === 'base_red'
+              ? colors.red
+              : b.kind.startsWith('enemy')
+                ? enemyColor
+                : allyColor;
         return (
           <g key={i} transform={`translate(${b.x * 57},${b.z * 57})`}>
             {b.kind === 'point' ? (
@@ -56,11 +65,11 @@ function Radar({ hud }: { hud: StarlightHudSnapshot }) {
                 {b.label}
               </text>
             ) : b.kind.startsWith('base') ? (
-              <rect x="-3" y="-3" width="6" height="6" stroke={colors[side]} fill="none" />
+              <rect x="-3" y="-3" width="6" height="6" stroke={blipColor} fill="none" />
             ) : b.kind === 'structure' ? (
               <polygon points="0,-2.3 2.3,0 0,2.3 -2.3,0" fill="#fbbf24" />
             ) : (
-              <circle r={b.kind.endsWith('ace') ? 2.3 : 1.35} fill={colors[side]} />
+              <circle r={b.kind.endsWith('ace') ? 2.3 : 1.35} fill={blipColor} />
             )}
           </g>
         );
@@ -91,31 +100,50 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </button>
         <div>
           <b>星空守卫</b>
-          <small>ORBITAL GUARD</small>
+          <small style={{ color: colors[h.playerTeam] }}>
+            {h.playerName} · {h.playerTeam === 'blue' ? '蓝方' : '红方'}
+          </small>
         </div>
         <time>{clock}</time>
       </div>
       <div className="sg-score">
         <strong style={{ color: colors.blue }}>
           {h.bluePointsHeld}
-          <small>兵力 {h.blueAliveTroopers + h.blueAliveAces + (h.respawnTimer > 0 ? 0 : 1)}</small>
+          <small>
+            兵力 {h.blueAliveTroopers + h.blueAliveAces + (h.playerTeam === 'blue' && h.respawnTimer <= 0 ? 1 : 0)}
+          </small>
         </strong>
         {h.points.map((p) => (
-          <div className="sg-objective" key={p.id} style={{ color: colors[p.contested ? 'gold' : p.owner] }}>
+          <div
+            className={'sg-objective' + (p.lockTimer > 0 ? ' sg-locked' : '')}
+            key={p.id}
+            style={{ color: colors[p.contested ? 'gold' : p.owner] }}
+          >
             <span>{p.id}</span>
             <i
               style={{ width: Math.abs(p.progress) + '%', background: p.progress < 0 ? colors.red : colors.blue }}
             />
-            <small>{p.contested ? '争夺' : p.blueCount + ' / ' + p.redCount}</small>
+            <small>
+              {p.lockTimer > 0
+                ? `锁 ${p.lockTimer}s`
+                : p.contested
+                  ? '争夺'
+                  : p.blueCount + ' / ' + p.redCount}
+            </small>
           </div>
         ))}
         <strong style={{ color: colors.red }}>
           {h.redPointsHeld}
-          <small>兵力 {h.redAliveTroopers + h.redAliveAces}</small>
+          <small>
+            兵力 {h.redAliveTroopers + h.redAliveAces + (h.playerTeam === 'red' && h.respawnTimer <= 0 ? 1 : 0)}
+          </small>
         </strong>
       </div>
       <div className="sg-mission">
-        {h.killBanner || (h.inBlueBase ? '母舰修复区　·　占领全部三座据点' : '占领全部三座据点')}
+        {h.killBanner ||
+          (h.inFriendlyBase
+            ? `${h.playerTeam === 'blue' ? '蓝方' : '红方'}母舰修复区　·　占领全部三座据点`
+            : '占领全部三座据点 · 机甲主力占点')}
       </div>
       <Radar hud={h} />
       <div className="sg-comms">
@@ -182,10 +210,12 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </button>
       </div>
       <div className="sg-starboard">
-        {!h.overheated && (h.barrelGlow > 0.8 || h.hullGlow > 0.8 || h.ventGlow > 0.15) && (
+        {!h.overheated && (h.weaponHeat > 68 || h.barrelGlow > 0.8 || h.hullGlow > 0.8 || h.ventGlow > 0.15) && (
           <span className={h.ventGlow > 0.15 ? 'sg-temperature sg-cooling' : 'sg-temperature'}>
-            {h.ventGlow > 0.15 ? '冷却喷流' : h.hullGlow > 0.8 ? '机体高温' : '炮管高温'}
-            {h.ventGlow <= 0.15 && <kbd>R 散热</kbd>}
+            {h.ventGlow > 0.15 ? '冷却喷流' : h.weaponHeat > 82 ? '即将过热' : h.hullGlow > 0.8 ? '机体高温' : '炮管升温'}
+            {h.ventGlow <= 0.15 && (
+              <kbd>{h.ventCooldown > 0 ? `R ${h.ventCooldown.toFixed(1)}s` : 'R 散热'}</kbd>
+            )}
           </span>
         )}
         <div className="sg-speed">
@@ -195,14 +225,14 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           <b>{String(h.speed).padStart(3, '0')}</b> m/s
         </div>
         <Gauge label="能量" value={h.energy} max={h.maxEnergy} color={colors.cyan} />
-        <Gauge label="炮热" value={h.weaponHeat} max={100} color={h.weaponHeat > 78 ? colors.red : colors.gold} />
+        <Gauge label="炮热" value={h.weaponHeat} max={100} color={h.weaponHeat > 72 ? colors.red : colors.gold} />
       </div>
       <div className="sg-nav">
         {!collapsed && (
           <>
             {!h.pointerLocked && (
               <button className="sg-hint" onClick={() => engine?.requestPointerLock()}>
-                点击画面锁定视角　·　按住左键连射
+                点击画面锁定视角　·　按住左键阶段连射
               </button>
             )}
             <div className="sg-actions">
@@ -225,7 +255,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
               <button onClick={hangar}>
                 <kbd>B</kbd>机库
               </button>
-              <button onClick={() => engine?.warpToBlueBase()}>
+              <button onClick={() => engine?.warpToFriendlyBase()}>
                 <kbd>G</kbd>返航
               </button>
               <button onClick={() => engine?.toggleCameraMode()}>

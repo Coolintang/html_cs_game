@@ -29,6 +29,7 @@ export interface DestructibleStructureNode {
   id: string;
   name: string;
   kind: 'relay_pod' | 'sentry_turret' | 'supply_buoy';
+  team: TeamId | 'neutral';
   group: THREE.Group;
   position: THREE.Vector3;
   baseY: number;
@@ -37,6 +38,8 @@ export interface DestructibleStructureNode {
   maxHp: number;
   hp: number;
   alive: boolean;
+  respawnTimer: number;
+  respawnDuration: number;
   hitFlash: number;
   fireCooldown: number;
   coreMat: THREE.MeshStandardMaterial;
@@ -60,6 +63,7 @@ export interface StarlightArenaResult {
     playerPos: THREE.Vector3,
     pointOwners: Record<ControlPointId, TeamId | 'neutral'>,
     pointContested: Record<ControlPointId, boolean>,
+    pointLocked: Record<ControlPointId, boolean>,
   ) => void;
 }
 
@@ -75,8 +79,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   const skyDome = orbitalSky(textures.noise);
   group.add(skyDome);
 
-  // Local, faint grains give the pilot velocity cues against the fixed stars.
-  const starCount = 1900;
+  // Local, faint grains give the pilot interstellar velocity & parallax cues against fixed stars.
+  const starCount = 2600;
   const starPositions = new Float32Array(starCount * 3);
   const starColors = new Float32Array(starCount * 3);
   let seed = 424291;
@@ -93,7 +97,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   for (let i = 0; i < starCount; i++) {
     const u = rand() * 2 - 1;
     const theta = rand() * Math.PI * 2;
-    const rad = 24 + rand() * 280;
+    const rad = 45 + rand() * 780;
     const s = Math.sqrt(1 - u * u);
     starPositions[i * 3] = rad * s * Math.cos(theta);
     starPositions[i * 3 + 1] = rad * u;
@@ -142,10 +146,10 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     roughness: 0.56,
   });
 
-  // 4. Build Blue & Red Orbital Carrier Spawn Bases
-  const blueBasePos = new THREE.Vector3(0, 8, 168);
-  const redBasePos = new THREE.Vector3(0, 8, -168);
-  const baseSafeRadius = 42;
+  // 4. Build Blue & Red Orbital Carrier Spawn Bases (grand interstellar sector scale)
+  const blueBasePos = new THREE.Vector3(0, 18, 480);
+  const redBasePos = new THREE.Vector3(0, 18, -480);
+  const baseSafeRadius = 54;
 
   const buildCarrierBase = (pos: THREE.Vector3, team: TeamId) => {
     const carrier = new THREE.Group();
@@ -225,11 +229,11 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   buildCarrierBase(blueBasePos, 'blue');
   buildCarrierBase(redBasePos, 'red');
 
-  // 5. Build 3 Strategic Orbital Resource Points (A, B, C)
+  // 5. Build 3 Strategic Orbital Resource Points (A, B, C) spaced across an interstellar expanse
   const pointConfigs: Array<{ id: ControlPointId; name: string; pos: THREE.Vector3; radius: number }> = [
-    { id: 'A', name: 'A · 苍穹中继站', pos: new THREE.Vector3(-112, 22, 0), radius: 30 },
-    { id: 'B', name: 'B · 星核反应塔', pos: new THREE.Vector3(0, 0, 0), radius: 34 },
-    { id: 'C', name: 'C · 陨石采矿坞', pos: new THREE.Vector3(112, -18, 0), radius: 30 },
+    { id: 'A', name: 'A · 苍穹中继站', pos: new THREE.Vector3(-380, 62, -45), radius: 42 },
+    { id: 'B', name: 'B · 星核反应塔', pos: new THREE.Vector3(0, 0, 0), radius: 46 },
+    { id: 'C', name: 'C · 陨石采矿坞', pos: new THREE.Vector3(380, -54, 45), radius: 42 },
   ];
 
   const controlPoints: ControlPointSceneNode[] = [];
@@ -274,8 +278,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     ringMesh.position.y = -3.5;
     ptGroup.add(ringMesh);
 
-    // Vertical Holographic Beacon Beam (visible across entire orbital sector)
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.58, 75, 8, 1, true), beaconMat);
+    // Vertical Holographic Beacon Beam (visible across entire interstellar sector)
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.92, 138, 8, 1, true), beaconMat);
     ptGroup.add(beam);
 
     // 4 Floating Armored Cover Bulkheads around the Resource Point
@@ -316,7 +320,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     });
   }
 
-  buildWorks(group, controlPoints);
+  buildWorks(group, controlPoints, blueBasePos.z, blueBasePos.y);
 
   // 6. Instanced Orbital Asteroid Belt & Tactical Zero-G Cover Rocks
   function rockGeometry(detail: number) {
@@ -356,12 +360,12 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     return true;
   };
 
-  for (let i = 0; i < 68; i++) {
-    const x = (rand() * 2 - 1) * 195;
-    const y = (rand() * 2 - 1) * 58;
-    const z = (rand() * 2 - 1) * 155;
-    const scale = 4.2 + rand() * 8.5;
-    if (!isClearOfKeyZones(x, y, z, scale + 8)) continue;
+  for (let i = 0; i < 128; i++) {
+    const x = (rand() * 2 - 1) * 520;
+    const y = (rand() * 2 - 1) * 115;
+    const z = (rand() * 2 - 1) * 420;
+    const scale = 5.4 + rand() * 12.5;
+    if (!isClearOfKeyZones(x, y, z, scale + 14)) continue;
     asteroidTransforms.push({
       pos: new THREE.Vector3(x, y, z),
       rot: new THREE.Euler(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI),
@@ -372,14 +376,14 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   }
 
   const coverCount = asteroidTransforms.length;
-  // Outer perimeter scenic asteroid ring (horizon depth framing)
-  for (let i = 0; i < 85; i++) {
+  // Outer perimeter scenic asteroid ring (grand horizon depth framing)
+  for (let i = 0; i < 135; i++) {
     const ang = rand() * Math.PI * 2;
-    const dist = 375 + rand() * 190;
+    const dist = 880 + rand() * 440;
     const x = Math.cos(ang) * dist;
     const z = Math.sin(ang) * dist;
-    const y = (rand() * 2 - 1) * 95;
-    const scale = 1 + Math.pow(rand(), 3) * 13;
+    const y = (rand() * 2 - 1) * 195;
+    const scale = 2.0 + Math.pow(rand(), 3) * 24;
     asteroidTransforms.push({
       pos: new THREE.Vector3(x, y, z),
       rot: new THREE.Euler(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI),
@@ -411,35 +415,36 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   placeRocks(asteroidTransforms.slice(0, coverCount), false);
   placeRocks(asteroidTransforms.slice(coverCount), true);
 
-  // 7. Destructible Small Floating Orbital Structures (16 pods/turrets/buoys across lanes)
+  // 7. Destructible Small Floating Orbital Structures (16 pods/turrets/buoys across interstellar lanes)
   const destructibles: DestructibleStructureNode[] = [];
   const structSpecs: Array<{
     kind: DestructibleStructureNode['kind'];
+    team: TeamId | 'neutral';
     name: string;
     x: number;
     y: number;
     z: number;
   }> = [
-    // Mid-lane & B approaches
-    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: -24, y: 12, z: -42 },
-    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 26, y: -8, z: -44 },
-    { kind: 'supply_buoy', name: '浮空能源补给坞', x: -22, y: -6, z: 46 },
-    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 24, y: 14, z: 48 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -48, y: 16, z: -8 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 48, y: -12, z: 10 },
-    // Around Point A (West High)
-    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: -94, y: 32, z: -38 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -136, y: 18, z: 34 },
-    { kind: 'supply_buoy', name: '浮空能源补给坞', x: -78, y: 18, z: 54 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -84, y: 34, z: -76 },
-    // Around Point C (East Low)
-    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 96, y: -10, z: -40 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 138, y: -24, z: 32 },
-    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 76, y: -14, z: 58 },
-    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 86, y: -22, z: -78 },
-    // Forward orbital outposts
-    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 0, y: 26, z: -78 },
-    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 0, y: -20, z: 82 },
+    // Neutral Supply Pods (respawn every 40s after destruction!)
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: -185, y: 26, z: 128 },
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: 185, y: -22, z: -128 },
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: -195, y: 32, z: -135 },
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: 195, y: -28, z: 135 },
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: 0, y: 38, z: 210 },
+    { kind: 'supply_buoy', team: 'neutral', name: '中立能源补给仓', x: 0, y: -36, z: -210 },
+    // Red Forward Sentry Turrets
+    { kind: 'sentry_turret', team: 'red', name: '红方浮空哨戒塔', x: -96, y: 28, z: -225 },
+    { kind: 'sentry_turret', team: 'red', name: '红方浮空哨戒塔', x: 108, y: -18, z: -220 },
+    { kind: 'sentry_turret', team: 'red', name: '红方浮空哨戒塔', x: -305, y: 68, z: -162 },
+    // Blue Forward Sentry Turrets
+    { kind: 'sentry_turret', team: 'blue', name: '蓝方浮空哨戒塔', x: 96, y: 26, z: 225 },
+    { kind: 'sentry_turret', team: 'blue', name: '蓝方浮空哨戒塔', x: -108, y: -18, z: 220 },
+    { kind: 'sentry_turret', team: 'blue', name: '蓝方浮空哨戒塔', x: 305, y: -58, z: 162 },
+    // Neutral Orbital Relay Pods on outer A/C flanks
+    { kind: 'relay_pod', team: 'neutral', name: '浮空轨道中继舱', x: -275, y: 46, z: 92 },
+    { kind: 'relay_pod', team: 'neutral', name: '浮空轨道中继舱', x: 275, y: -40, z: -92 },
+    { kind: 'relay_pod', team: 'neutral', name: '浮空轨道中继舱', x: -455, y: 42, z: -85 },
+    { kind: 'relay_pod', team: 'neutral', name: '浮空轨道中继舱', x: 455, y: -36, z: 85 },
   ];
 
   const install = installationFactory(textures.flare);
@@ -449,7 +454,13 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     sg.position.set(cfg.x, cfg.y, cfg.z);
 
     const emissiveHex =
-      cfg.kind === 'sentry_turret' ? 0xf43f5e : cfg.kind === 'supply_buoy' ? 0x38bdf8 : 0xf59e0b;
+      cfg.kind === 'sentry_turret'
+        ? cfg.team === 'blue'
+          ? 0x38bdf8
+          : 0xf43f5e
+        : cfg.kind === 'supply_buoy'
+          ? 0x34d399
+          : 0xf59e0b;
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x243447,
       emissive: emissiveHex,
@@ -465,6 +476,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       id: `struct-${idx}`,
       name: cfg.name,
       kind: cfg.kind,
+      team: cfg.team,
       group: sg,
       position: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
       baseY: cfg.y,
@@ -473,6 +485,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       maxHp: cfg.kind === 'sentry_turret' ? 210 : 165,
       hp: cfg.kind === 'sentry_turret' ? 210 : 165,
       alive: true,
+      respawnTimer: 0,
+      respawnDuration: cfg.kind === 'supply_buoy' ? 40 : 0,
       hitFlash: 0,
       fireCooldown: 1.5 + (idx % 4) * 0.6,
       coreMat,
@@ -487,11 +501,13 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     playerPos: THREE.Vector3,
     pointOwners: Record<ControlPointId, TeamId | 'neutral'>,
     pointContested: Record<ControlPointId, boolean>,
+    pointLocked: Record<ControlPointId, boolean>,
   ) => {
     skyDome.position.copy(playerPos);
 
     for (const pt of controlPoints) {
-      pt.gyroGroup.rotation.y += dt * 0.55;
+      const locked = pointLocked[pt.id];
+      pt.gyroGroup.rotation.y += dt * (locked ? 1.15 : 0.55);
       pt.gyroGroup.rotation.z = Math.sin(elapsed * 0.7 + pt.position.x * 0.02) * 0.25;
 
       const owner = pointOwners[pt.id];
@@ -508,7 +524,14 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       pt.ringMat.color.lerp(targetColor, Math.min(1, dt * 6));
       pt.beaconMat.color.lerp(targetColor, Math.min(1, dt * 6));
       pt.coreMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
-      pt.beaconMat.opacity = contested ? 0.24 + Math.sin(elapsed * 8) * 0.08 : owner === 'neutral' ? 0.14 : 0.22;
+      pt.coreMat.emissiveIntensity = locked ? 1.25 + Math.sin(elapsed * 5) * 0.25 : 0.85;
+      pt.beaconMat.opacity = contested
+        ? 0.24 + Math.sin(elapsed * 8) * 0.08
+        : locked
+          ? 0.3 + Math.sin(elapsed * 4) * 0.05
+          : owner === 'neutral'
+            ? 0.14
+            : 0.22;
     }
 
     for (const s of destructibles) {

@@ -5,10 +5,16 @@ export class StarlightAudio {
   private masterGain: GainNode | null = null;
   private thrusterOsc: OscillatorNode | null = null;
   private thrusterSub: OscillatorNode | null = null;
+  private thrusterShimmerA: OscillatorNode | null = null;
+  private thrusterShimmerB: OscillatorNode | null = null;
   private thrusterFilter: BiquadFilterNode | null = null;
+  private thrusterShimmerFilter: BiquadFilterNode | null = null;
   private thrusterGain: GainNode | null = null;
+  private thrusterShimmerGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private lastShotAudioAt = 0;
+  private lastBoostEngageAt = 0;
+  private lastHitAudioAt = 0;
   public muted = false;
 
   public unlock(): void {
@@ -20,7 +26,7 @@ export class StarlightAudio {
       if (!AC) return;
       this.ctx = new AC();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.44;
+      this.masterGain.gain.value = this.muted ? 0 : 0.46;
       this.masterGain.connect(this.ctx.destination);
       this.noiseBuf = this.buildNoiseBuffer(this.ctx);
       this.initThrusterBed();
@@ -33,12 +39,12 @@ export class StarlightAudio {
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.44, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.46, this.ctx.currentTime, 0.04);
     }
   }
 
   private buildNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    const length = ctx.sampleRate * 1.2;
+    const length = ctx.sampleRate * 1.4;
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
@@ -49,34 +55,64 @@ export class StarlightAudio {
 
   private initThrusterBed(): void {
     if (!this.ctx || !this.masterGain) return;
+
+    // Deep cosmic warp drive core (triangle ion hum + sub resonance)
     const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.value = 54;
+    osc.type = 'triangle';
+    osc.frequency.value = 96;
 
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.value = 34;
+    sub.frequency.value = 42;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 140;
-    filter.Q.value = 2.4;
+    filter.frequency.value = 220;
+    filter.Q.value = 2.6;
 
     const gain = this.ctx.createGain();
-    gain.gain.value = 0.02;
+    gain.gain.value = 0.015;
 
     osc.connect(filter);
     sub.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
 
+    // Ethereal starlight harmonic shimmer (detuned celestial 5th pad that blooms during flight & boost)
+    const shimmerA = this.ctx.createOscillator();
+    shimmerA.type = 'sine';
+    shimmerA.frequency.value = 293.66;
+
+    const shimmerB = this.ctx.createOscillator();
+    shimmerB.type = 'sine';
+    shimmerB.frequency.value = 440.5;
+
+    const shimmerFilter = this.ctx.createBiquadFilter();
+    shimmerFilter.type = 'bandpass';
+    shimmerFilter.frequency.value = 720;
+    shimmerFilter.Q.value = 1.8;
+
+    const shimmerGain = this.ctx.createGain();
+    shimmerGain.gain.value = 0.004;
+
+    shimmerA.connect(shimmerFilter);
+    shimmerB.connect(shimmerFilter);
+    shimmerFilter.connect(shimmerGain);
+    shimmerGain.connect(this.masterGain);
+
     osc.start();
     sub.start();
+    shimmerA.start();
+    shimmerB.start();
 
     this.thrusterOsc = osc;
     this.thrusterSub = sub;
+    this.thrusterShimmerA = shimmerA;
+    this.thrusterShimmerB = shimmerB;
     this.thrusterFilter = filter;
+    this.thrusterShimmerFilter = shimmerFilter;
     this.thrusterGain = gain;
+    this.thrusterShimmerGain = shimmerGain;
   }
 
   public updatePropulsion(
@@ -86,23 +122,112 @@ export class StarlightAudio {
     form: UnitForm,
     alive: boolean,
   ): void {
-    if (!this.ctx || !this.thrusterOsc || !this.thrusterSub || !this.thrusterFilter || !this.thrusterGain) {
+    if (
+      !this.ctx ||
+      !this.thrusterOsc ||
+      !this.thrusterSub ||
+      !this.thrusterShimmerA ||
+      !this.thrusterShimmerB ||
+      !this.thrusterFilter ||
+      !this.thrusterShimmerFilter ||
+      !this.thrusterGain ||
+      !this.thrusterShimmerGain
+    ) {
       return;
     }
     const now = this.ctx.currentTime;
     if (!alive) {
-      this.thrusterGain.gain.setTargetAtTime(0.005, now, 0.12);
+      this.thrusterGain.gain.setTargetAtTime(0.003, now, 0.12);
+      this.thrusterShimmerGain.gain.setTargetAtTime(0.001, now, 0.12);
       return;
     }
-    const formPitch = form === 'ship' ? 1.28 : 0.96;
-    const targetFreq = (50 + speedRatio * 55 + spool * 26 + (boosting ? 42 : 0)) * formPitch;
-    const targetCutoff = 130 + speedRatio * 340 + spool * 160 + (boosting ? 520 : 0);
-    const targetGain = 0.025 + speedRatio * 0.055 + spool * 0.035 + (boosting ? 0.075 : 0);
 
-    this.thrusterOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
-    this.thrusterSub.frequency.setTargetAtTime(targetFreq * 0.52, now, 0.08);
-    this.thrusterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
-    this.thrusterGain.gain.setTargetAtTime(targetGain, now, 0.08);
+    const clampedSpeed = Math.min(1.8, Math.max(0, speedRatio));
+    const formPitch = form === 'ship' ? 1.32 : 1.0;
+
+    // Smooth stellar warp drive hum
+    const baseFreq = (76 + clampedSpeed * 52 + spool * 32 + (boosting ? 56 : 0)) * formPitch;
+    const targetCutoff = 190 + clampedSpeed * 420 + spool * 210 + (boosting ? 760 : 0);
+    const targetGain = 0.02 + clampedSpeed * 0.045 + spool * 0.028 + (boosting ? 0.068 : 0);
+
+    this.thrusterOsc.frequency.setTargetAtTime(baseFreq, now, 0.09);
+    this.thrusterSub.frequency.setTargetAtTime(baseFreq * 0.48, now, 0.09);
+    this.thrusterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.09);
+    this.thrusterGain.gain.setTargetAtTime(targetGain, now, 0.09);
+
+    // Ethereal cosmic starlight harmonic choir (swells cleanly during high-speed / Shift warp)
+    const shimmerRoot = (260 + clampedSpeed * 125 + spool * 65 + (boosting ? 175 : 0)) * (form === 'ship' ? 1.18 : 1.0);
+    const shimmerGain =
+      0.004 + clampedSpeed * 0.014 + spool * 0.012 + (boosting ? 0.048 : 0);
+    this.thrusterShimmerA.frequency.setTargetAtTime(shimmerRoot, now, 0.11);
+    this.thrusterShimmerB.frequency.setTargetAtTime(shimmerRoot * 1.498, now, 0.11);
+    this.thrusterShimmerFilter.frequency.setTargetAtTime(shimmerRoot * 1.65, now, 0.11);
+    this.thrusterShimmerGain.gain.setTargetAtTime(shimmerGain, now, 0.11);
+  }
+
+  public playBoostEngage(form: UnitForm): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBoostEngageAt < 0.55) return;
+    this.lastBoostEngageAt = now;
+
+    // 1. Starlight warp harmonic sweep (celestial fifth interval rising into hyperspace)
+    const roots = form === 'ship' ? [329.63, 493.88, 659.25] : [261.63, 392.0, 523.25];
+    roots.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f * 0.72, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.92, now + 0.34);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.38, now + 0.62);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.11 : 0.075, now + 0.07);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
+
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.68);
+    });
+
+    // 2. Deep gravity-well ignition sub pulse
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.36);
+    const subG = this.ctx.createGain();
+    subG.gain.setValueAtTime(0.001, now);
+    subG.gain.linearRampToValueAtTime(0.22, now + 0.04);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    sub.connect(subG);
+    subG.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.44);
+
+    // 3. Airy cosmic solar-wind whoosh
+    if (this.noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.Q.value = 2.8;
+      filt.frequency.setValueAtTime(380, now);
+      filt.frequency.exponentialRampToValueAtTime(2900, now + 0.24);
+      filt.frequency.exponentialRampToValueAtTime(920, now + 0.56);
+
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.14, now + 0.09);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+
+      src.connect(filt);
+      filt.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.6);
+    }
   }
 
   public playTransform(toShip: boolean): void {
@@ -111,12 +236,12 @@ export class StarlightAudio {
 
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(toShip ? 190 : 460, now);
-    osc.frequency.exponentialRampToValueAtTime(toShip ? 520 : 170, now + 0.28);
+    osc.frequency.setValueAtTime(toShip ? 220 : 540, now);
+    osc.frequency.exponentialRampToValueAtTime(toShip ? 660 : 200, now + 0.28);
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.22, now + 0.05);
+    g.gain.linearRampToValueAtTime(0.2, now + 0.05);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
 
     osc.connect(g);
@@ -124,102 +249,209 @@ export class StarlightAudio {
     osc.start(now);
     osc.stop(now + 0.36);
 
-    const lock = this.ctx.createOscillator();
-    lock.type = 'square';
-    lock.frequency.setValueAtTime(toShip ? 680 : 320, now + 0.24);
-    lock.frequency.exponentialRampToValueAtTime(toShip ? 980 : 220, now + 0.33);
+    const chime = this.ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(toShip ? 880 : 440, now + 0.22);
+    chime.frequency.exponentialRampToValueAtTime(toShip ? 1320 : 330, now + 0.35);
     const lg = this.ctx.createGain();
-    lg.gain.setValueAtTime(0.001, now + 0.24);
-    lg.gain.linearRampToValueAtTime(0.14, now + 0.25);
-    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-    lock.connect(lg);
+    lg.gain.setValueAtTime(0.001, now + 0.22);
+    lg.gain.linearRampToValueAtTime(0.14, now + 0.24);
+    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    chime.connect(lg);
     lg.connect(this.masterGain);
-    lock.start(now + 0.24);
-    lock.stop(now + 0.36);
+    chime.start(now + 0.22);
+    chime.stop(now + 0.4);
   }
 
   public playWeaponFire(form: UnitForm, style: WeaponArchetype, isBladeWave = false): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    // Prevent audio clipping at 20+ shots/sec while keeping rapid staccato punch
-    if (now - this.lastShotAudioAt < 0.036) return;
+    // Prevent audio clipping at 20+ shots/sec while preserving crisp cosmic texture
+    if (now - this.lastShotAudioAt < 0.038) return;
     this.lastShotAudioAt = now;
 
-    const jitter = 0.94 + Math.random() * 0.12;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
+    const jitter = 0.95 + Math.random() * 0.1;
+    const pitchBoost = form === 'ship' ? 1.18 : 1.0;
 
-    if (isBladeWave) {
-      // Slicing plasma blade wave whoosh
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(1180 * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(240, now + 0.13);
-      g.gain.setValueAtTime(0.22, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    } else if (style === 'laser_emp') {
-      // Sharp phased laser zap
-      osc.type = 'sawtooth';
-      const base = (form === 'mecha' ? 1480 : 1720) * jitter;
-      osc.frequency.setValueAtTime(base, now);
-      osc.frequency.exponentialRampToValueAtTime(290, now + 0.11);
-      g.gain.setValueAtTime(0.19, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    } else if (style === 'gatling_shield') {
-      // Punchy heavy rotary autocannon thump + snap
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime((form === 'mecha' ? 320 : 390) * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(62, now + 0.085);
-      g.gain.setValueAtTime(0.24, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    } else if (style === 'blade_smg') {
-      // Ultra-crisp rapid sub-cannon dart
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime((form === 'ship' ? 1020 : 840) * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(220, now + 0.055);
-      g.gain.setValueAtTime(0.16, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
-    } else if (style === 'prism_array') {
-      // Twin prism laser hum-crack
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime((form === 'mecha' ? 1150 : 1380) * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(210, now + 0.095);
-      g.gain.setValueAtTime(0.2, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
-    } else {
-      // Rapid pulse autocannon
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime((form === 'mecha' ? 620 : 810) * jitter, now);
-      osc.frequency.exponentialRampToValueAtTime(140, now + 0.075);
-      g.gain.setValueAtTime(0.19, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-    }
+    // Layer 1: Primary cosmic plasma/laser sweep
+    const core = this.ctx.createOscillator();
+    const coreGain = this.ctx.createGain();
+    // Layer 2: Crystalline starlight overtone shimmer
+    const harmonic = this.ctx.createOscillator();
+    const harmGain = this.ctx.createGain();
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = style === 'gatling_shield' ? 540 : 1450;
-    filter.Q.value = 1.1;
+    filter.Q.value = 1.6;
 
-    osc.connect(filter);
-    filter.connect(g);
-    g.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.15);
+    let dur = 0.13;
+    if (isBladeWave) {
+      // Sweeping celestial plasma blade wave
+      dur = 0.22;
+      core.type = 'triangle';
+      core.frequency.setValueAtTime(1680 * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(290, now + 0.2);
+      coreGain.gain.setValueAtTime(0.18, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
 
-    // Add brief transient noise punch on kinetic/gatling/autocannon shots for tactile recoil feel
-    if (this.noiseBuf && (style === 'gatling_shield' || style === 'autocannon' || style === 'blade_smg')) {
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(2840 * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(760, now + 0.19);
+      harmGain.gain.setValueAtTime(0.11, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      filter.frequency.value = 1950;
+    } else if (style === 'laser_emp') {
+      // Glassy deep-space quantum ion beam
+      dur = 0.17;
+      core.type = 'sine';
+      core.frequency.setValueAtTime(2250 * pitchBoost * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(420, now + 0.15);
+      coreGain.gain.setValueAtTime(0.17, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+      harmonic.type = 'triangle';
+      harmonic.frequency.setValueAtTime(1120 * pitchBoost * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(210, now + 0.15);
+      harmGain.gain.setValueAtTime(0.1, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      filter.frequency.value = 1850;
+    } else if (style === 'gatling_shield') {
+      // Magnetic star-rail rapid pulse with metallic celestial ring
+      dur = 0.12;
+      core.type = 'triangle';
+      core.frequency.setValueAtTime(440 * pitchBoost * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(86, now + 0.1);
+      coreGain.gain.setValueAtTime(0.22, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(1780 * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(640, now + 0.085);
+      harmGain.gain.setValueAtTime(0.085, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      filter.frequency.value = 920;
+    } else if (style === 'blade_smg') {
+      // High-RPM crystalline starlight darts
+      dur = 0.095;
+      core.type = 'sine';
+      core.frequency.setValueAtTime(1580 * pitchBoost * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(460, now + 0.08);
+      coreGain.gain.setValueAtTime(0.14, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.088);
+
+      harmonic.type = 'triangle';
+      harmonic.frequency.setValueAtTime(2460 * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(980, now + 0.075);
+      harmGain.gain.setValueAtTime(0.075, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.082);
+      filter.frequency.value = 2100;
+    } else if (style === 'prism_array') {
+      // Chorused dual-prism starlight resonance
+      dur = 0.15;
+      core.type = 'sine';
+      core.frequency.setValueAtTime(1760 * pitchBoost * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(520, now + 0.13);
+      coreGain.gain.setValueAtTime(0.16, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(2640 * pitchBoost * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(780, now + 0.13);
+      harmGain.gain.setValueAtTime(0.11, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      filter.frequency.value = 2250;
+    } else {
+      // Autocannon: bright futuristic star-pulse blaster with ethereal harmonic tail
+      dur = 0.13;
+      core.type = 'triangle';
+      core.frequency.setValueAtTime(1240 * pitchBoost * jitter, now);
+      core.frequency.exponentialRampToValueAtTime(240, now + 0.11);
+      coreGain.gain.setValueAtTime(0.17, now);
+      coreGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+      harmonic.type = 'sine';
+      harmonic.frequency.setValueAtTime(2320 * pitchBoost * jitter, now);
+      harmonic.frequency.exponentialRampToValueAtTime(740, now + 0.1);
+      harmGain.gain.setValueAtTime(0.09, now);
+      harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      filter.frequency.value = 1720;
+    }
+
+    core.connect(filter);
+    filter.connect(coreGain);
+    coreGain.connect(this.masterGain);
+
+    harmonic.connect(harmGain);
+    harmGain.connect(this.masterGain);
+
+    core.start(now);
+    harmonic.start(now);
+    core.stop(now + dur);
+    harmonic.stop(now + dur);
+
+    // Subtle starry ion-air transient shimmer
+    if (this.noiseBuf) {
       const nSrc = this.ctx.createBufferSource();
       nSrc.buffer = this.noiseBuf;
       const nFilt = this.ctx.createBiquadFilter();
-      nFilt.type = 'highpass';
-      nFilt.frequency.value = style === 'gatling_shield' ? 650 : 1200;
+      nFilt.type = 'bandpass';
+      nFilt.frequency.value = style === 'gatling_shield' ? 1400 : 3400;
+      nFilt.Q.value = 2.2;
       const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(style === 'gatling_shield' ? 0.16 : 0.09, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      nGain.gain.setValueAtTime(style === 'gatling_shield' ? 0.1 : 0.065, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
       nSrc.connect(nFilt);
       nFilt.connect(nGain);
       nGain.connect(this.masterGain);
       nSrc.start(now);
-      nSrc.stop(now + 0.05);
+      nSrc.stop(now + 0.07);
+    }
+  }
+
+  public playPlayerHit(shielded: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastHitAudioAt < 0.08) return;
+    this.lastHitAudioAt = now;
+
+    if (shielded) {
+      // Crystalline shield deflection chime + soft impact thump
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.14);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else {
+      // Armor hull impact thud + urgent warning chirp
+      const thud = this.ctx.createOscillator();
+      thud.type = 'triangle';
+      thud.frequency.setValueAtTime(195, now);
+      thud.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.28, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      thud.connect(tg);
+      tg.connect(this.masterGain);
+      thud.start(now);
+      thud.stop(now + 0.19);
+
+      const alert = this.ctx.createOscillator();
+      alert.type = 'square';
+      alert.frequency.setValueAtTime(640, now);
+      alert.frequency.setValueAtTime(480, now + 0.06);
+      const ag = this.ctx.createGain();
+      ag.gain.setValueAtTime(0.08, now);
+      ag.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      alert.connect(ag);
+      ag.connect(this.masterGain);
+      alert.start(now);
+      alert.stop(now + 0.15);
     }
   }
 
@@ -256,7 +488,6 @@ export class StarlightAudio {
       osc.start(now);
       osc.stop(now + 0.58);
     } else if (kind === 'jam') {
-      // Descending EMP wave distortion
       const osc = this.ctx.createOscillator();
       osc.type = 'square';
       osc.frequency.setValueAtTime(1250, now);
@@ -269,7 +500,6 @@ export class StarlightAudio {
       osc.start(now);
       osc.stop(now + 0.58);
     } else if (kind === 'fortress') {
-      // Deep resonant barrier lock
       [180, 270, 360].forEach((f) => {
         if (!this.ctx || !this.masterGain) return;
         const osc = this.ctx.createOscillator();
@@ -285,7 +515,6 @@ export class StarlightAudio {
         osc.stop(now + 0.52);
       });
     } else {
-      // Orbital hyper-beam discharge
       const osc = this.ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(90, now);
@@ -342,10 +571,10 @@ export class StarlightAudio {
     src.stop(now + 0.58);
   }
 
-  public playPointCaptured(isBlue: boolean): void {
+  public playPointCaptured(isFriendly: boolean): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const notes = isBlue ? [440, 554.37, 659.25, 880] : [392, 349.23, 293.66];
+    const notes = isFriendly ? [440, 554.37, 659.25, 880] : [392, 349.23, 293.66];
     notes.forEach((freq, idx) => {
       if (!this.ctx || !this.masterGain) return;
       const osc = this.ctx.createOscillator();
@@ -386,6 +615,8 @@ export class StarlightAudio {
     try {
       this.thrusterOsc?.stop();
       this.thrusterSub?.stop();
+      this.thrusterShimmerA?.stop();
+      this.thrusterShimmerB?.stop();
     } catch {
       // already stopped
     }
@@ -394,7 +625,11 @@ export class StarlightAudio {
     this.masterGain = null;
     this.thrusterOsc = null;
     this.thrusterSub = null;
+    this.thrusterShimmerA = null;
+    this.thrusterShimmerB = null;
     this.thrusterFilter = null;
+    this.thrusterShimmerFilter = null;
     this.thrusterGain = null;
+    this.thrusterShimmerGain = null;
   }
 }

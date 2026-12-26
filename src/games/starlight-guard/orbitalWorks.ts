@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ControlPointSceneNode } from './starlightArena';
 
 // All fixed construction is batched into two instanced draws per site.
-export function buildWorks(group: THREE.Group, points: ControlPointSceneNode[]) {
+export function buildWorks(group: THREE.Group, points: ControlPointSceneNode[], baseZ = 480, baseY = 18) {
   const panel = new THREE.BoxGeometry();
   const alloy = new THREE.MeshStandardMaterial({ metalness: 0.68, roughness: 0.39 });
   const light = new THREE.MeshBasicMaterial({ toneMapped: false });
@@ -73,7 +73,7 @@ export function buildWorks(group: THREE.Group, points: ControlPointSceneNode[]) 
         beam(14.15 * s, 7, z, 0.12, 2.12, 2, strip, true);
       }
     }
-    finish(new THREE.Vector3(0, 8, 168 * side), side === 1 ? 0 : Math.PI);
+    finish(new THREE.Vector3(0, baseY, baseZ * side), side === 1 ? 0 : Math.PI);
   }
 
   for (const point of points) {
@@ -171,5 +171,5 @@ export function buildWorks(group: THREE.Group, points: ControlPointSceneNode[]) 
       radial(391, 0.9, 1, 0, 1, amber, true);
     }
   }
-  finish(new THREE.Vector3(365, -246, -462), -0.28);
+  finish(new THREE.Vector3(880, -410, -1040), -0.28);
 }
