@@ -2,7 +2,7 @@
 // 完整接入由 SkyportInstall.mjs 完成。手动引入此模块时，请同时更新客户端与服务端。
 const definitions = {
   dust2:{
-    halfX:66,halfZ:78, title:'盐线沙垒',tag:'132 × 156 m · 沙袋包点 / 立柱拉枪 / 跳上掩体',
+    halfX:66,halfZ:78, title:'盐线沙垒',tag:'132 × 156 m · 红蓝制高点 / 中路架枪 / 穿透木箱 / 破碎玻璃',
     zones:['西门长街','沙钟驿站','东市风道','北崖营地','南门商队'],
     start:[[-39,66],[-34,69],[-29,66],[-6,69],[4,69],[27,66],[34,69],[40,66]],
     sites:[[-45,-18],[42,19]],
@@ -16,19 +16,30 @@ const definitions = {
       [57,26,11,6,6],[54,6,5,9,3.8],[-55,18,8,6,5],
       [-43,23,4,5,1.14,'crate'],[46,38,4,4,1.26,'crate'],
       [-8,27,14,5,4.9],[11,18,6,14,5.6],[-10,9,7,6,2.5,'crate'],
-      [28,0,3,4,1.28,'crate'],[-60,65,5,6,3,'crate'],[5,44,4,4,1.24,'crate']
+      [28,0,3,4,1.28,'crate'],[-60,65,5,6,3,'crate'],[5,44,4,4,1.24,'crate'],
+      // 中路两级可踩跳架枪木箱（可穿射）
+      [-4.5,16,2.2,2.2,2.1,'crate'],[-4.5,13.8,1.8,1.5,1.12,'crate']
     ],
     single:[[0,0,8,8,8.6],
       [-41,-13,3.6,0.9,1.12,'bag'],[-49,-22,0.9,3.4,1.12,'bag'],[-36,-25,0.58,0.58,2.05,'post'],
       [38,15,3.4,0.85,1.12,'bag'],[47,24,0.85,3.0,1.12,'bag'],[34,27,0.58,0.58,2.05,'post'],
       [9,16,2.4,0.72,1.12,'bag'],[-10,-14,0.72,2.2,1.12,'bag'],
       [-44,24,2.2,0.72,1.12,'bag'],[44,-20,0.72,2.2,1.12,'bag']],vents:[[-60,0,20,'z'],[60,0,20,'z']],
+    vantages:[
+      {x:-16,z:44,y:3.1,w:7,d:5.6,team:'CT',faceDir:'N',rampSide:'W',rampLen:7.6,rampW:3.2},
+      {x:16,z:-44,y:3.1,w:7,d:5.6,team:'T',faceDir:'S',rampSide:'E',rampLen:7.6,rampW:3.2}
+    ],
+    glassWindows:[
+      [-5.5,0,0,0.22,2.5,3.4],[5.5,0,0,0.22,2.5,3.4],
+      [-1.4,0,14.5,2.6,2.4,0.22],[1.4,0,-14.5,2.6,2.4,0.22],
+      [-45.2,0,12,2.6,2.4,0.22],[45.2,0,-12,2.6,2.4,0.22]
+    ],
     bridges:[],pads:[],exits:[[51,-66],[-51,66]],
     loot:[[0,0,7,3],[-48,0,-9,3],[42,0,19,2],[-45,0,-18,2],[-15,0,36,1],[15,0,-36,1],[29,0,21,2],[-29,0,-21,2],[-53,0,35,1],[53,0,-35,1],[0,0,49,1],[0,0,-49,1]],
     goals:[[0,8],[0,-8],[-46,2],[46,-2],[31,19],[-31,-19]]
   },
   warehouse:{
-    halfX:72,halfZ:48,title:'铜坞港栈',tag:'144 × 96 m · 货柜夹角 / 沙袋堵门 / 立柱反打',
+    halfX:72,halfZ:48,title:'铜坞港栈',tag:'144 × 96 m · 红蓝狙击高台 / 检票玻璃 / 穿透木箱',
     zones:['西吊机','装卸闸口','东货场','北堆场','南堆场'],
     start:[[-40,40],[-34,37],[-28,40],[-5,38],[4,38],[26,40],[34,37],[40,40]],
     sites:[[-51,-8],[51,8]],
@@ -42,19 +53,30 @@ const definitions = {
       [51,23,11,4,3.4,'rust'],[-54,13,14,4,3.4,'blue'],
       [-62,31,6,8,5],[61,8,4,12,4,'olive'],[63,37,6,4,2.4,'crate'],
       [-48,38,4,5,2.1,'crate'],[-43,19,4,5,1.17,'crate'],[22,10,3,4,1.22,'crate'],
-      [50,1,5,3,1.23,'crate'],[-67,6,4,4,2.4,'crate'],[-29,19,3,4,2.3,'crate']
+      [50,1,5,3,1.23,'crate'],[-67,6,4,4,2.4,'crate'],[-29,19,3,4,2.3,'crate'],
+      // 中路检票口两级架枪木箱（可穿射）
+      [-3.5,9,2.1,2.1,2.05,'crate'],[-1.6,9,1.4,1.6,1.12,'crate']
     ],
     single:[
       [-46,-3,2.8,0.82,1.1,'bag'],[49,5,0.82,2.6,1.1,'bag'],
       [-58,8,0.55,0.55,2.05,'post'],[56,-8,0.55,0.55,2.05,'post'],
       [2,14,2.6,0.7,1.1,'bag'],[-16,-10,0.7,2.2,1.1,'bag']
-    ],vents:[[0,22,16,'x'],[0,-22,16,'x']],bridges:[],pads:[],
+    ],vents:[[0,22,16,'x'],[0,-22,16,'x']],
+    vantages:[
+      {x:-16,z:36,y:3.0,w:6.4,d:4.8,team:'CT',faceDir:'N',rampSide:'W',rampLen:7.2,rampW:3.0},
+      {x:16,z:-36,y:3.0,w:6.4,d:4.8,team:'T',faceDir:'S',rampSide:'E',rampLen:7.2,rampW:3.0}
+    ],
+    glassWindows:[
+      [2.2,0,8.8,2.5,2.4,0.22],[-2.2,0,-8.8,2.5,2.4,0.22],
+      [-45.6,0,16,2.5,2.4,0.22],[45.6,0,-16,2.5,2.4,0.22]
+    ],
+    bridges:[],pads:[],
     exits:[[-62,-20],[62,20]],
     loot:[[0,0,0,3],[-32,0,6,3],[-50,0,-8,2],[50,0,8,2],[-57,0,24,1],[57,0,-24,1],[11,0,19,2],[-11,0,-19,2],[62,0,29,1],[-62,0,-29,1],[-22,0,24,1],[22,0,-24,1]],
     goals:[[-4,0],[4,0],[-32,6],[32,-6],[46,-7],[-46,7]]
   },
   mirage:{
-    halfX:64,halfZ:68,title:'烬色庭院',tag:'128 × 136 m · 桥下沙袋 / 庭院立柱 / 可跳掩体',
+    halfX:64,halfZ:68,title:'烬色庭院',tag:'128 × 136 m · 飞廊狙击玻璃 / 红蓝高台 / 穿透木箱',
     zones:['西庭','悬月飞廊','东庭','北莲池','南钟楼'],
     start:[[-2,38],[2,38],[-2,43],[2,43],[-2,48],[2,48],[-11,44],[10,46]],
     sites:[[-18,-39],[18,39]],
@@ -66,13 +88,25 @@ const definitions = {
       [30,24,7,18,5.8],[18,13,15,4,5.2],[-21,25,5,7,4.5],
       [29,4,12,5,4.8],[10,4,4,4,5.5],[-13,18,5,4,2.35,'crate'],
       [-34,40,4,4,1.18,'crate'],[55,14,4,4,1.25,'crate'],[14,57,4,4,2.4,'crate'],
-      [33,57,7,4,3.2],[-57,58,4,5,3.8]
+      [33,57,7,4,3.2],[-57,58,4,5,3.8],
+      // 飞廊下中路架枪两级木箱（可穿射）
+      [6.5,15,2.2,2.2,2.1,'crate'],[6.5,13.1,1.8,1.5,1.12,'crate']
     ],
     single:[
       [-15,-34,3.2,0.78,1.12,'bag'],[16,33,0.78,3.0,1.12,'bag'],
       [7,7,0.55,0.55,2.1,'post'],[-8,-9,0.55,0.55,2.1,'post'],
       [22,-6,2.2,0.7,1.12,'bag'],[-21,12,0.7,2.2,1.12,'bag']
     ],vents:[],
+    vantages:[
+      {x:-20,z:48,y:3.3,w:6.8,d:5.2,team:'CT',faceDir:'N',rampSide:'S',rampLen:7.6,rampW:3.2},
+      {x:20,z:-48,y:3.3,w:6.8,d:5.2,team:'T',faceDir:'S',rampSide:'N',rampLen:7.6,rampW:3.2}
+    ],
+    glassWindows:[
+      [-2.88,5.15,4,0.18,1.45,3.6],[2.88,5.15,4,0.18,1.45,3.6],
+      [-2.88,5.15,-4,0.18,1.45,3.6],[2.88,5.15,-4,0.18,1.45,3.6],
+      [-5.4,0,0,0.22,2.4,2.8],[5.4,0,0,0.22,2.4,2.8],
+      [-32.8,0,0,2.4,2.4,0.22],[32.8,0,0,2.4,2.4,0.22]
+    ],
     // 空中走廊与下层横穿道，坡道可步行，跳板跃升高度可直接越过护栏上桥
     bridges:[[0,4.2,0,6,44]],pads:[[-6,0,10,17.8,5.2,0],[6,0,-10,17.8,-5.2,0]],
     exits:[[-40,-57],[40,57]],
@@ -95,7 +129,12 @@ for(const [id,m] of Object.entries(definitions)){
 export function field(id){return definitions[id]??definitions.dust2}
 export function callout(id,x,z){
  const m=field(id)
- for(let i=0;i<m.sites.length;i++){
+  for(const v of (m.vantages||[])){
+   if(Math.hypot(x-v.x,z-v.z)<Math.max(v.w,v.d)*0.85){
+    return v.team==='CT'?'蓝方狙击高台':'红方狙击高台'
+   }
+  }
+  for(let i=0;i<m.sites.length;i++){
   if(Math.hypot(x-m.sites[i][0],z-m.sites[i][1])<9){
    if(id==='dust2')return i?'B区·东市风塔':'A区·西门红拱'
    if(id==='warehouse')return i?'B区·青钢船坞':'A区·琥珀泊位'
@@ -113,7 +152,7 @@ export function callout(id,x,z){
 }
 // 在原 arena.ts 的入口注册碰撞、射线、坡道和雷达。装饰件用顶点实例色批量绘制。
 export function drawField(id,c){
- const {T,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp}=c
+ const {T,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp}=c
  const m=field(id),X=m.halfX,Z=m.halfZ,port=id==='warehouse',garden=id==='mirage'
  const brass=0xe3a24b,iron=0x284653,ivory=0xffe1a4,rust=0xc35b39,teal=0x287d83
  const bins=[[],[],[]],obj=new T.Object3D(),paint=new T.Color()
@@ -542,6 +581,8 @@ export function drawField(id,c){
   }
  }
  for(const [x,z,len,axis] of m.vents)addVentTunnel('duct'+x+'_'+z,x,z,len,axis,3.8,1.62)
+ if(addVantageTower)for(const v of (m.vantages||[]))addVantageTower(v)
+ if(addGlassWindow)for(const [x,y,z,w,h,d] of (m.glassWindows||[]))addGlassWindow(x,y,z,w,h,d,true)
  for(const [x,y,z,w,d] of m.bridges){
   addSkybridge(x,y,z,w,d,'z')
   addRamp(x-w/2,x+w/2,z-d/2-13,z-d/2,0,y,'z')

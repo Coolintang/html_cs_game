@@ -294,6 +294,47 @@ class TacticalAudioEngine {
     }
   }
 
+  public playGlassShatter(volume = 0.36) {
+    if (this.muted || !this.ctx || volume <= 0.02) return;
+    if (!this.acquireVoice(0.32, true)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+
+    // 1. Crisp high-passed crystalline burst
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2600, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(volume * 0.85, t);
+      g.gain.exponentialRampToValueAtTime(0.004, t + 0.19);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(ctx.destination);
+      src.start(t, Math.random() * 0.6, 0.2);
+    }
+
+    // 2. Cascading high-frequency glass shard tinkles
+    const shardFreqs = [3450, 4280, 2920, 5120, 3860];
+    for (let i = 0; i < shardFreqs.length; i++) {
+      const delay = i * 0.024 + Math.random() * 0.015;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const f = shardFreqs[i] + (Math.random() - 0.5) * 320;
+      osc.frequency.setValueAtTime(f, t + delay);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.78, t + delay + 0.09);
+      g.gain.setValueAtTime(volume * (0.28 - i * 0.03), t + delay);
+      g.gain.exponentialRampToValueAtTime(0.003, t + delay + 0.095);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + 0.1);
+    }
+  }
+
   public playHit(isHeadshot: boolean, armorAbsorbed = 0, isKill = false) {
     if (this.muted || !this.ctx) return;
     const t = this.ctx.currentTime;

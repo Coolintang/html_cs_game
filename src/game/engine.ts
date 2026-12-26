@@ -1521,12 +1521,51 @@ export class CSGameEngine {
     this.showBuyMessage('☢ 已装备【核能轨道激光炮】· 1发贯穿击杀并摧毁沿途障碍物！');
   }
 
+  private shatterGlass(glassId: string, silent = false, broadcast = true) {
+    if (this.destroyedObstacleIds.has(glassId)) return;
+    const entry = this.destructibleMap.get(glassId);
+    if (!entry) return;
+    this.destroyedObstacleIds.add(glassId);
+
+    for (const obj of entry.objects) {
+      obj.visible = false;
+      obj.removeFromParent();
+    }
+
+    this.wallMeshes = this.wallMeshes.filter(
+      (m) => (m.userData?.destructibleId as string | undefined) !== glassId
+    );
+    this.colliders = this.colliders.filter((c) => c.destructibleId !== glassId);
+    this.planner08 = groundPlanner(this.mapId, this.colliders, this.ramps);
+
+    if (!silent) {
+      const cx = (entry.box.minX + entry.box.maxX) * 0.5;
+      const cy = Math.max(0.5, (entry.box.minY + entry.box.maxY) * 0.5);
+      const cz = (entry.box.minZ + entry.box.maxZ) * 0.5;
+      const center = new THREE.Vector3(cx, cy, cz);
+      this.spawnRadialBurst(center, 0x9ce8f7, 2, 12, 2.2, 5.2);
+      this.spawnRadialBurst(center, 0xeefbff, 1, 8, 1.6, 4.0);
+      const dist = center.distanceTo(this.player.pos);
+      const vol = Math.max(0.05, 0.36 * (1 - dist / 65));
+      audioEngine.playGlassShatter(vol);
+    }
+
+    if (broadcast) {
+      this.lastLocalLaserAt = performance.now();
+      this.sendWs({ type: 'shatterGlass', glassId });
+    }
+  }
+
   private destroyObstacles(ids: string[], silent = false) {
     if (!ids.length) return;
     const destroyedBoxes: AabbCollider[] = [];
     const removedSet = new Set<string>();
 
     for (const id of ids) {
+      if (id.startsWith('glass-')) {
+        this.shatterGlass(id, silent, false);
+        continue;
+      }
       if (this.destroyedObstacleIds.has(id)) continue;
       const entry = this.destructibleMap.get(id);
       if (!entry) continue;
@@ -2951,6 +2990,8 @@ export class CSGameEngine {
             this.reconcileDestroyedObstacles(msg.allDestroyedObstacles as string[], false);
           }
         }
+      } else if (msg.type === 'glassShattered' && typeof msg.glassId === 'string') {
+        this.shatterGlass(msg.glassId, false, false);
       } else if (msg.type === 'extracted') {
         if (typeof msg.score === 'number') this.player.score = msg.score;
         this.pendingScore = 0;
@@ -4795,7 +4836,9 @@ export class CSGameEngine {
         toFlash.normalize();
         this.raycaster.set(eyePos, toFlash);
         this.raycaster.far = d;
-        const occluded = this.raycaster.intersectObjects(this.wallMeshes, false).length > 0;
+        const occluded = this.raycaster
+          .intersectObjects(this.wallMeshes, false)
+          .some((h) => !h.object.userData?.glassId);
         if (!occluded) {
           const lookDir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
           const facing = lookDir.dot(toFlash);
@@ -4815,7 +4858,11 @@ export class CSGameEngine {
         _tmpVecB.subVectors(g.pos, _tmpVecA).normalize();
         this.raycaster.set(_tmpVecA, _tmpVecB);
         this.raycaster.far = d;
-        if (this.raycaster.intersectObjects(this.wallMeshes, false).length === 0) {
+        if (
+          !this.raycaster
+            .intersectObjects(this.wallMeshes, false)
+            .some((h) => !h.object.userData?.glassId)
+        ) {
           ent.blindTimer = 3.5;
         }
       });
@@ -4869,6 +4916,16 @@ export class CSGameEngine {
       this.flashBursts.push({ light: blastLight, life: 0.24 });
 
       const blastRadius = 9.8;
+      // Blow out nearby transparent glass windows from HE concussion
+      for (const [id, entry] of this.destructibleMap) {
+        if (!id.startsWith('glass-') || this.destroyedObstacleIds.has(id)) continue;
+        const gcx = (entry.box.minX + entry.box.maxX) * 0.5;
+        const gcy = (entry.box.minY + entry.box.maxY) * 0.5;
+        const gcz = (entry.box.minZ + entry.box.maxZ) * 0.5;
+        if (Math.hypot(gcx - blastOrigin.x, gcy - blastOrigin.y, gcz - blastOrigin.z) <= 8.5) {
+          this.shatterGlass(id, false, g.isLocalThrower);
+        }
+      }
       // Check local player radial blast damage with wall LOS occlusion
       if (this.playMode === 'playing' && this.player.alive && distToMe < blastRadius) {
         const chestPos = _tmpVecA.set(this.player.pos.x, this.player.pos.y + 1.05, this.player.pos.z);
@@ -5312,10 +5369,18 @@ export class CSGameEngine {
     // Split per-target body vs head damage aggregation (fixes Nova mixed-pellet inflation!)
     const hitAgg = new Map<
       string,
-      { bodyDmg: number; headDmg: number; hitPos: THREE.Vector3 }
+      { bodyDmg: number; headDmg: number; hitPos: THREE.Vector3; wallbang: boolean }
     >();
     let anyHit: 'none' | 'body' | 'head' | 'kill' = 'none';
     let surfaceAudioPlayed = false;
+    const woodRetention =
+      spec.kind === 'sniper'
+        ? 0.78
+        : spec.kind === 'rifle' || spec.kind === 'lmg'
+          ? 0.64
+          : spec.kind === 'smg' || spec.kind === 'pistol'
+            ? 0.48
+            : 0.42;
 
     for (let p = 0; p < pellets; p++) {
       const disk = sampleAngularDiskSpread(spreadRad, rng);
@@ -5330,16 +5395,16 @@ export class CSGameEngine {
       // Ray 1: Logical eye -> world + active hitboxes
       this.raycaster.set(_eyeOrigin, _aimDir);
       this.raycaster.far = spec.range;
-      const hits = this.raycaster.intersectObjects([...this.wallMeshes, ...activeHitboxes], false);
+      let orderedHits = this.raycaster.intersectObjects([...this.wallMeshes, ...activeHitboxes], false);
 
       _tmpVecA.copy(_eyeOrigin).addScaledVector(_aimDir, Math.min(spec.range, 95));
-      let primaryHit = hits.length > 0 ? hits[0] : null;
-      if (primaryHit) {
-        _tmpVecA.copy(primaryHit.point);
+      const firstHit = orderedHits.length > 0 ? orderedHits[0] : null;
+      if (firstHit) {
+        _tmpVecA.copy(firstHit.point);
       }
 
-      // Ray 2: Near-wall barrel check (only if eye-ray isn't already point-blank)
-      if (!primaryHit || primaryHit.distance > 1.25) {
+      // Ray 2: Near-wall barrel check (skip if blocking mesh is shatterable glass or penetrable wood)
+      if (!firstHit || firstHit.distance > 1.25) {
         _tmpVecB.subVectors(_tmpVecA, _muzzleLogic);
         const segLen = _tmpVecB.length();
         if (segLen > 0.25) {
@@ -5347,70 +5412,124 @@ export class CSGameEngine {
           this.raycaster.set(_muzzleLogic, _tmpVecB);
           this.raycaster.far = Math.min(segLen - 0.12, 2.2);
           const nearWalls = this.raycaster.intersectObjects(this.wallMeshes, false);
-          if (nearWalls.length > 0 && nearWalls[0].distance < 1.65) {
-            primaryHit = nearWalls[0];
-            _tmpVecA.copy(primaryHit.point);
+          if (
+            nearWalls.length > 0 &&
+            nearWalls[0].distance < 1.65 &&
+            !nearWalls[0].object.userData?.glassId &&
+            !nearWalls[0].object.userData?.penetrable
+          ) {
+            orderedHits = [nearWalls[0]];
           }
         }
       }
 
-      if (primaryHit) {
-        const entId = primaryHit.object.userData?.entityId as string | undefined;
-        const hitIsHead = primaryHit.object.userData?.part === 'head';
-        const surface = (primaryHit.object.userData?.surface as SurfaceMaterial | undefined) || 'stone';
+      // Multi-hit penetration walk: shatter transparent glass (94% dmg) & penetrate wood crates (up to 2)
+      let damageMult = 1.0;
+      let woodPenetrations = 0;
+      let wasWallbang = false;
+      const seenWoodIds = new Set<string>();
+      const hitEntsThisPellet = new Set<string>();
+      _tmpVecA.copy(_eyeOrigin).addScaledVector(_aimDir, Math.min(spec.range, 95));
 
-        if (p < 3) {
-          let worldNormal: THREE.Vector3 | undefined;
-          if (primaryHit.face) {
-            worldNormal = primaryHit.face.normal
-              .clone()
-              .transformDirection(primaryHit.object.matrixWorld)
-              .normalize();
+      for (let hi = 0; hi < orderedHits.length; hi++) {
+        const hit = orderedHits[hi];
+        const entId = hit.object.userData?.entityId as string | undefined;
+        const hitIsHead = hit.object.userData?.part === 'head';
+        const glassId = hit.object.userData?.glassId as string | undefined;
+        const isPenetrable = Boolean(hit.object.userData?.penetrable);
+        const surface = (hit.object.userData?.surface as SurfaceMaterial | undefined) || 'stone';
+
+        let worldNormal: THREE.Vector3 | undefined;
+        if (p < 3 && hit.face) {
+          worldNormal = hit.face.normal
+            .clone()
+            .transformDirection(hit.object.matrixWorld)
+            .normalize();
+        }
+
+        if (glassId) {
+          this.shatterGlass(glassId, false, true);
+          if (p < 3) {
+            this.spawnImpact(hit.point, false, worldNormal, 'wall', 'glass');
           }
-          this.spawnImpact(
-            primaryHit.point,
-            !entId,
-            worldNormal,
-            entId ? (hitIsHead ? 'head' : 'body') : 'wall',
-            surface
-          );
-          if (!entId && !surfaceAudioPlayed) {
-            surfaceAudioPlayed = true;
-            const dVol = Math.max(0.03, 0.18 * (1 - primaryHit.distance / 48));
-            audioEngine.playSurfaceImpact(surface, dVol);
-          }
+          damageMult *= 0.94;
+          continue;
         }
 
         if (entId) {
+          if (hitEntsThisPellet.has(entId)) continue;
           const ent = this.entities.get(entId);
           if (ent && this.isFriendlyEntity(ent)) {
             continue;
           }
-          let dmg = hitIsHead ? spec.headshotDamage : spec.damage;
+          hitEntsThisPellet.add(entId);
+          if (p < 3) {
+            this.spawnImpact(hit.point, false, worldNormal, hitIsHead ? 'head' : 'body', surface);
+          }
 
-          if (spec.falloffStart && primaryHit.distance > spec.falloffStart) {
+          let dmg = hitIsHead ? spec.headshotDamage : spec.damage;
+          if (spec.falloffStart && hit.distance > spec.falloffStart) {
             const fallFrac = THREE.MathUtils.clamp(
-              1 - ((primaryHit.distance - spec.falloffStart) / Math.max(1, spec.range - spec.falloffStart)) * 0.65,
+              1 - ((hit.distance - spec.falloffStart) / Math.max(1, spec.range - spec.falloffStart)) * 0.65,
               0.35,
               1
             );
             dmg = Math.max(4, Math.round(dmg * fallFrac));
           }
+          dmg = Math.max(4, Math.round(dmg * damageMult));
 
           const prev = hitAgg.get(entId);
           if (prev) {
             if (hitIsHead) prev.headDmg += dmg;
             else prev.bodyDmg += dmg;
+            if (wasWallbang) prev.wallbang = true;
           } else {
             hitAgg.set(entId, {
               bodyDmg: hitIsHead ? 0 : dmg,
               headDmg: hitIsHead ? dmg : 0,
-              hitPos: primaryHit.point.clone(),
+              hitPos: hit.point.clone(),
+              wallbang: wasWallbang,
             });
           }
           if (hitIsHead) anyHit = 'head';
           else if (anyHit === 'none') anyHit = 'body';
+          _tmpVecA.copy(hit.point);
+          break;
         }
+
+        if (isPenetrable) {
+          const woodKey = (hit.object.userData?.destructibleId as string | undefined) || hit.object.uuid;
+          if (seenWoodIds.has(woodKey)) continue;
+          if (p < 3) {
+            this.spawnImpact(hit.point, true, worldNormal, 'wall', 'wood');
+            if (!surfaceAudioPlayed) {
+              surfaceAudioPlayed = true;
+              const dVol = Math.max(0.03, 0.18 * (1 - hit.distance / 48));
+              audioEngine.playSurfaceImpact('wood', dVol);
+            }
+          }
+          if (woodPenetrations < 2) {
+            seenWoodIds.add(woodKey);
+            woodPenetrations++;
+            damageMult *= woodRetention;
+            wasWallbang = true;
+            continue;
+          }
+          _tmpVecA.copy(hit.point);
+          break;
+        }
+
+        // Solid non-penetrable wall / stone / metal stops the round
+        if (p < 3) {
+          this.spawnImpact(hit.point, true, worldNormal, 'wall', surface);
+          if (!surfaceAudioPlayed) {
+            surfaceAudioPlayed = true;
+            const dVol = Math.max(0.03, 0.18 * (1 - hit.distance / 48));
+            audioEngine.playSurfaceImpact(surface, dVol);
+          }
+        }
+        _tmpVecA.copy(hit.point);
+        break;
       }
 
       const endPoint = _tmpVecA.clone();
@@ -5482,7 +5601,13 @@ export class CSGameEngine {
             maxLife: 0.65,
           });
           if (this.worldPopups.length > 10) this.worldPopups.shift();
-          this.applyDamageToBot(ent, settled.appliedHp, isHead, spec.shortName, 'player');
+          this.applyDamageToBot(
+            ent,
+            settled.appliedHp,
+            isHead,
+            info.wallbang ? `${spec.shortName} [穿箱]` : spec.shortName,
+            'player'
+          );
         } else {
           // Remote human player: record pending shotId & send split body/head hit for authoritative fireResult!
           const perTargetShotId = `${shotId}:${entId}`;
@@ -5585,6 +5710,12 @@ export class CSGameEngine {
 
     const entId = chosenHit.object.userData?.entityId as string | undefined;
     if (!entId) {
+      const glassId = chosenHit.object.userData?.glassId as string | undefined;
+      if (glassId) {
+        this.shatterGlass(glassId, false, true);
+        this.spawnImpact(chosenHit.point, false, worldNormal, 'wall', 'glass');
+        return;
+      }
       const surface = (chosenHit.object.userData?.surface as SurfaceMaterial | undefined) || 'stone';
       this.spawnImpact(chosenHit.point, true, worldNormal, 'wall', surface);
       audioEngine.playSurfaceImpact(surface, heavy ? 0.28 : 0.18);
@@ -6165,8 +6296,13 @@ export class CSGameEngine {
             this.raycaster.set(_tmpVecA, _tmpVecB);
             this.raycaster.far = bestDist;
             const wallHits = this.raycaster.intersectObjects(this.wallMeshes, false);
+            const hasSolidWall = wallHits.some((h) => !h.object.userData?.glassId);
 
-            if (wallHits.length === 0) {
+            if (!hasSolidWall) {
+              for (const gh of wallHits) {
+                const gid = gh.object.userData?.glassId as string | undefined;
+                if (gid) this.shatterGlass(gid, false, false);
+              }
               // Periodic combat tactical dodge-roll when engaging at close/mid range
               if (
                 bestDist < 26 &&
@@ -6278,18 +6414,20 @@ export class CSGameEngine {
       ? 0xff4f32
       : isEntity
         ? 0xffd54f
-        : surface === 'metal'
-          ? 0xffd25a
-          : surface === 'wood'
-            ? 0xe8b572
-            : surface === 'grass'
-              ? 0xa4c977
-              : 0xfff0c2;
+        : surface === 'glass'
+          ? 0x9ce8f7
+          : surface === 'metal'
+            ? 0xffd25a
+            : surface === 'wood'
+              ? 0xe8b572
+              : surface === 'grass'
+                ? 0xa4c977
+                : 0xfff0c2;
     const ringMat = new THREE.MeshBasicMaterial({
       color: ringCol,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: isEntity ? 0.95 : surface === 'metal' ? 0.88 : 0.72,
+      opacity: isEntity ? 0.95 : surface === 'metal' || surface === 'glass' ? 0.88 : 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -6300,35 +6438,49 @@ export class CSGameEngine {
     } else {
       ring.lookAt(point.x + nrm.x, point.y + nrm.y, point.z + nrm.z);
     }
-    ring.scale.setScalar(isHead ? 1.1 : surface === 'metal' ? 0.85 : 0.68);
+    ring.scale.setScalar(isHead ? 1.1 : surface === 'metal' || surface === 'glass' ? 0.88 : 0.68);
     this.scene.add(ring);
     this.impacts.push({
       mesh: ring,
       life: isHead ? 0.24 : 0.18,
       maxLife: isHead ? 0.24 : 0.18,
-      expandRate: isHead ? 10.5 : isEntity ? 7.8 : surface === 'metal' ? 6.4 : 4.8,
+      expandRate: isHead ? 10.5 : isEntity ? 7.8 : surface === 'metal' || surface === 'glass' ? 6.4 : 4.8,
       fadeMat: ringMat,
       disposeMat: true,
       faceCamera: isEntity,
     });
 
-    // 2. Directional flying sparks / wood splinters / stone chips along surface normal
-    const sparkCount = isHead ? 9 : isEntity ? 7 : surface === 'metal' ? 7 : surface === 'wood' ? 5 : surface === 'grass' ? 3 : 4;
+    // 2. Directional flying sparks / glass shards / wood splinters / stone chips along surface normal
+    const sparkCount = isHead
+      ? 9
+      : isEntity
+        ? 7
+        : surface === 'glass'
+          ? 8
+          : surface === 'metal'
+            ? 7
+            : surface === 'wood'
+              ? 5
+              : surface === 'grass'
+                ? 3
+                : 4;
     const sparkHex = isHead
       ? 0xff6e38
       : isEntity
         ? 0xffe266
-        : surface === 'metal'
-          ? 0xffb833
-          : surface === 'wood'
-            ? 0xd69648
-            : surface === 'grass'
-              ? 0x8bb858
-              : 0xede2c4;
-    const useAdditiveSparks = isEntity || surface === 'metal';
+        : surface === 'glass'
+          ? 0xbcf2ff
+          : surface === 'metal'
+            ? 0xffb833
+            : surface === 'wood'
+              ? 0xd69648
+              : surface === 'grass'
+                ? 0x8bb858
+                : 0xede2c4;
+    const useAdditiveSparks = isEntity || surface === 'metal' || surface === 'glass';
     for (let i = 0; i < sparkCount; i++) {
       const sm = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 && useAdditiveSparks ? 0xfff8cf : sparkHex,
+        color: i % 2 === 0 && useAdditiveSparks ? (surface === 'glass' ? 0xffffff : 0xfff8cf) : sparkHex,
         transparent: true,
         opacity: 0.95,
         depthWrite: false,
@@ -6337,7 +6489,7 @@ export class CSGameEngine {
       const sp = new THREE.Mesh(this.sparkGeo, sm);
       sp.position.copy(point).addScaledVector(nrm, 0.04);
 
-      const speedBase = isHead ? 6.4 : surface === 'metal' ? 5.8 : surface === 'wood' ? 4.2 : 3.8;
+      const speedBase = isHead ? 6.4 : surface === 'metal' || surface === 'glass' ? 5.8 : surface === 'wood' ? 4.2 : 3.8;
       const vel = new THREE.Vector3(
         nrm.x + (Math.random() - 0.5) * 1.65,
         nrm.y + (Math.random() - 0.25) * 1.45,
@@ -6346,7 +6498,7 @@ export class CSGameEngine {
         .normalize()
         .multiplyScalar(speedBase + Math.random() * 3.5);
       sp.quaternion.setFromUnitVectors(_upAxis, vel.clone().normalize());
-      sp.scale.setScalar(isHead ? 1.25 : surface === 'wood' ? 1.15 : 0.92);
+      sp.scale.setScalar(isHead ? 1.25 : surface === 'wood' || surface === 'glass' ? 1.15 : 0.92);
       this.scene.add(sp);
       const life = 0.2 + Math.random() * 0.1;
       this.impacts.push({
@@ -6360,8 +6512,8 @@ export class CSGameEngine {
       });
     }
 
-    // 3. Wall impact: surface-tinted dust puff + separate-quota bullet hole decal
-    if (leaveDecal) {
+    // 3. Wall impact: surface-tinted dust puff + separate-quota bullet hole decal (skip on shattered glass)
+    if (leaveDecal && surface !== 'glass') {
       const puffCol =
         surface === 'wood'
           ? 0xdcb47a
@@ -6941,7 +7093,7 @@ export class CSGameEngine {
     this.raycaster.far = Math.max(0.1, dist - 0.35);
     this.raycaster.set(_tmpVecA, _tmpVecC.set(dx / dist, dy / dist, dz / dist));
     const chestHits = this.raycaster.intersectObjects(this.wallMeshes, false);
-    if (chestHits.length === 0) {
+    if (!chestHits.some((h) => !h.object.userData?.glassId)) {
       this.raycaster.far = prevFar;
       return true;
     }
@@ -6956,7 +7108,7 @@ export class CSGameEngine {
       this.raycaster.set(_tmpVecA, _tmpVecC.set(dx / hDist, hdy / hDist, dz / hDist));
       const headHits = this.raycaster.intersectObjects(this.wallMeshes, false);
       this.raycaster.far = prevFar;
-      return headHits.length === 0;
+      return !headHits.some((h) => !h.object.userData?.glassId);
     }
 
     this.raycaster.far = prevFar;

@@ -16,7 +16,7 @@ export const REF_ASPECT = 16 / 9;
 const REF_TAN_HALF_V = Math.tan(((REF_VFOV_DEG * Math.PI) / 180) * 0.5);
 const REF_TAN_HALF_H = REF_TAN_HALF_V * REF_ASPECT;
 
-export type SurfaceMaterial = 'stone' | 'wood' | 'metal' | 'grass';
+export type SurfaceMaterial = 'stone' | 'wood' | 'metal' | 'grass' | 'glass';
 
 export interface PelletHitSummary {
   bodyHits: number;

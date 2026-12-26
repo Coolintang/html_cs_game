@@ -107,6 +107,7 @@ export function buildArenaMap(
   const colliders: AabbCollider[] = [];
   const destructibleMap = new Map<string, DestructibleObstacleEntry>();
   let destructibleSeq = 0;
+  let glassSeq = 0;
   const ramps: RampSurface[] = [];
   const jumpPads: JumpPad[] = [];
   const portals: PortalNode[] = [];
@@ -208,6 +209,29 @@ export function buildArenaMap(
         ? mats.mirageWall
         : mats.sandstoneWall;
   const trimMat = mapId === 'warehouse' ? mats.crateTrim : mats.sandstoneTrim;
+
+  // Shared tactical materials for shatterable transparent glass & CT/T high-ground banners
+  const breakableGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x9ce8f7,
+    emissive: 0x164452,
+    emissiveIntensity: 0.28,
+    roughness: 0.1,
+    metalness: 0.24,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const glassSheenMat = new THREE.MeshBasicMaterial({
+    color: 0xe6fbff,
+    transparent: true,
+    opacity: 0.54,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ctBannerMat = new THREE.MeshStandardMaterial({ color: 0x1f6fb2, roughness: 0.72, metalness: 0.08 });
+  const tBannerMat = new THREE.MeshStandardMaterial({ color: 0xc23b2b, roughness: 0.72, metalness: 0.08 });
+  extraMaterials.push(breakableGlassMat, glassSheenMat, ctBannerMat, tBannerMat);
 
   // Layered canopy tree
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.52, 2.8, 7));
@@ -373,6 +397,7 @@ export function buildArenaMap(
     core.castShadow = true;
     core.receiveShadow = true;
     core.userData.surface = 'wood';
+    core.userData.penetrable = true;
     core.userData.destructibleId = destId;
     addInkEdges(core);
     arenaRoot.add(core);
@@ -385,16 +410,264 @@ export function buildArenaMap(
     );
     topBand.position.set(x, y + h - bandH / 2 + 0.005, z);
     topBand.userData.destructibleId = destId;
+    topBand.userData.penetrable = true;
     const sideBand = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(Math.min(0.12, w * 0.18), h * 0.72, d + 0.05)),
       mats.crateTrim
     );
     sideBand.position.set(x, y + h * 0.42, z);
     sideBand.userData.destructibleId = destId;
+    sideBand.userData.penetrable = true;
     arenaRoot.add(topBand, sideBand);
 
     const box = registerBox(x, y, z, w + 0.04, h + 0.01, d + 0.04, true, destId);
     destructibleMap.set(destId, { id: destId, objects: [core, topBand, sideBand], box });
+  };
+
+  /** Breakable transparent glass window. Visible sightline; shatters on first bullet/knife leaving frame intact. */
+  const addGlassWindow = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    withFrame = true
+  ) => {
+    const glassId = `glass-${glassSeq++}`;
+    const glassObjects: THREE.Object3D[] = [];
+    const alongX = w >= d;
+    const paneW = alongX ? Math.max(0.24, w - (withFrame ? 0.14 : 0)) : Math.max(0.08, w);
+    const paneD = alongX ? Math.max(0.08, d) : Math.max(0.24, d - (withFrame ? 0.14 : 0));
+    const paneH = Math.max(0.24, h - (withFrame ? 0.14 : 0));
+
+    const pane = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(paneW, paneH, paneD)), breakableGlassMat);
+    pane.position.set(x, y + h / 2, z);
+    pane.renderOrder = 3;
+    pane.userData.surface = 'glass';
+    pane.userData.glassId = glassId;
+    pane.userData.destructibleId = glassId;
+    arenaRoot.add(pane);
+    wallMeshes.push(pane);
+    glassObjects.push(pane);
+
+    // Two subtle diagonal specular glints so transparent glass reads clearly against sunlit sky
+    const span = alongX ? paneW : paneD;
+    const sheenLen = Math.min(span, paneH) * 0.74;
+    for (const [offset, width] of [
+      [-span * 0.14, 0.1],
+      [span * 0.12, 0.055],
+    ] as const) {
+      const sheenGeo = alongX
+        ? trackGeo(new THREE.BoxGeometry(width, sheenLen, paneD + 0.02))
+        : trackGeo(new THREE.BoxGeometry(paneW + 0.02, sheenLen, width));
+      const sheen = new THREE.Mesh(sheenGeo, glassSheenMat);
+      sheen.position.set(
+        x + (alongX ? offset : 0),
+        y + h / 2,
+        z + (alongX ? 0 : offset)
+      );
+      if (alongX) sheen.rotation.z = -0.58;
+      else sheen.rotation.x = 0.58;
+      sheen.renderOrder = 4;
+      arenaRoot.add(sheen);
+      glassObjects.push(sheen);
+    }
+
+    if (withFrame) {
+      const ft = 0.11;
+      const fd = Math.max(0.16, alongX ? d + 0.06 : w + 0.06);
+      const topBar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(alongX ? w : fd, ft, alongX ? fd : d)),
+        mats.gunDarkSteel
+      );
+      topBar.position.set(x, y + h - ft / 2, z);
+      const botBar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(alongX ? w : fd, ft, alongX ? fd : d)),
+        mats.gunDarkSteel
+      );
+      botBar.position.set(x, y + ft / 2, z);
+      arenaRoot.add(topBar, botBar);
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(alongX ? ft : fd, h, alongX ? fd : ft)),
+          mats.gunDarkSteel
+        );
+        post.position.set(
+          x + (alongX ? side * (w / 2 - ft / 2) : 0),
+          y + h / 2,
+          z + (alongX ? 0 : side * (d / 2 - ft / 2))
+        );
+        arenaRoot.add(post);
+      }
+    }
+
+    const box = registerBox(x, y, z, Math.max(w, 0.22), h, Math.max(d, 0.22), false, glassId);
+    destructibleMap.set(glassId, { id: glassId, objects: glassObjects, box });
+  };
+
+  /** Elevated CT/T high-ground sniper platform with smooth ramp, head-glitch parapet, team banner, shatterable glass & wood flank crate. */
+  const addVantageTower = (cfg: {
+    x: number;
+    z: number;
+    y: number;
+    w: number;
+    d: number;
+    team: 'CT' | 'T';
+    faceDir: 'N' | 'S' | 'E' | 'W';
+    rampSide: 'N' | 'S' | 'E' | 'W';
+    rampLen: number;
+    rampW: number;
+  }) => {
+    const { x, z, y, w, d, team, faceDir, rampSide, rampLen, rampW } = cfg;
+    const deckH = 0.34;
+    const bannerMat = team === 'CT' ? ctBannerMat : tBannerMat;
+
+    // Main elevated deck (walkable top, open walkthrough underside)
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, deckH, d)), mats.steelBridge);
+    deck.position.set(x, y - deckH / 2, z);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    deck.userData.surface = 'stone';
+    arenaRoot.add(deck);
+    wallMeshes.push(deck);
+    registerBox(x, y - deckH, z, w, deckH, d, false);
+
+    // 4 corner structural columns (wide open center beneath platform)
+    const colH = y - deckH;
+    const colGeo = trackGeo(new THREE.BoxGeometry(0.42, colH, 0.42));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cx = x + sx * (w / 2 - 0.28);
+        const cz = z + sz * (d / 2 - 0.28);
+        const col = new THREE.Mesh(colGeo, mats.crateTrim);
+        col.position.set(cx, colH / 2, cz);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        col.userData.surface = 'wood';
+        arenaRoot.add(col);
+        wallMeshes.push(col);
+        registerBox(cx, 0, cz, 0.44, colH, 0.44, false);
+      }
+    }
+
+    // Smooth walkable access ramp
+    if (rampSide === 'W') {
+      addRamp(x - w / 2 - rampLen, x - w / 2, z - rampW / 2, z + rampW / 2, 0, y, 'x');
+    } else if (rampSide === 'E') {
+      addRamp(x + w / 2, x + w / 2 + rampLen, z - rampW / 2, z + rampW / 2, y, 0, 'x');
+    } else if (rampSide === 'N') {
+      addRamp(x - rampW / 2, x + rampW / 2, z - d / 2 - rampLen, z - d / 2, 0, y, 'z');
+    } else {
+      addRamp(x - rampW / 2, x + rampW / 2, z + d / 2, z + d / 2 + rampLen, y, 0, 'z');
+    }
+
+    // Helper for adding parapet / side guard segments
+    const addDeckParapet = (px: number, pz: number, pw: number, ph: number, pd: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(pw, ph, pd)), mat);
+      m.position.set(px, y + ph / 2, pz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.userData.surface = 'stone';
+      arenaRoot.add(m);
+      wallMeshes.push(m);
+      registerBox(px, y, pz, pw, ph, pd, false);
+    };
+
+    const pThick = 0.3;
+    const frontH = 1.12; // Head-glitch / crouch cover height
+    const sideH = 0.92;
+    const sides: Array<'N' | 'S' | 'E' | 'W'> = ['N', 'S', 'E', 'W'];
+
+    for (const side of sides) {
+      const isNS = side === 'N' || side === 'S';
+      const dir = side === 'S' || side === 'E' ? 1 : -1;
+      const edgeSpan = isNS ? w : d;
+      const cx = isNS ? x : x + dir * (w / 2 - pThick / 2);
+      const cz = isNS ? z + dir * (d / 2 - pThick / 2) : z;
+
+      if (side === faceDir) {
+        // Front head-glitch stone parapet + team banner + 2 breakable sniper glass windows above
+        addDeckParapet(cx, cz, isNS ? w : pThick, frontH, isNS ? pThick : d, mats.concreteBarrier);
+
+        // Team-colored exterior banner strip (clearly marks CT blue vs T crimson high ground)
+        const banner = new THREE.Mesh(
+          trackGeo(
+            new THREE.BoxGeometry(
+              isNS ? w * 0.78 : 0.08,
+              0.56,
+              isNS ? 0.08 : d * 0.78
+            )
+          ),
+          bannerMat
+        );
+        banner.position.set(
+          isNS ? x : x + dir * (w / 2 + 0.04),
+          y + 0.42,
+          isNS ? z + dir * (d / 2 + 0.04) : z
+        );
+        arenaRoot.add(banner);
+
+        // Central steel pier + 2 shatterable transparent sniper glass panes above parapet
+        const pier = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(isNS ? 0.34 : pThick, 1.32, isNS ? pThick : 0.34)),
+          mats.gunDarkSteel
+        );
+        pier.position.set(cx, y + frontH + 0.66, cz);
+        pier.userData.surface = 'metal';
+        arenaRoot.add(pier);
+        wallMeshes.push(pier);
+        registerBox(cx, y + frontH, cz, isNS ? 0.36 : pThick, 1.32, isNS ? pThick : 0.36, false);
+
+        const glassSpan = Math.max(1.2, (edgeSpan - 0.9) / 2);
+        const glassOffset = 0.17 + glassSpan / 2;
+        for (const gSide of [-1, 1]) {
+          const gx = isNS ? x + gSide * glassOffset : cx;
+          const gz = isNS ? cz : z + gSide * glassOffset;
+          addGlassWindow(
+            gx,
+            y + frontH,
+            gz,
+            isNS ? glassSpan : 0.18,
+            1.28,
+            isNS ? 0.18 : glassSpan,
+            true
+          );
+        }
+      } else if (side === rampSide) {
+        // Leave ramp opening completely clear; add short side cheeks if deck is wider than ramp
+        const cheek = (edgeSpan - rampW - 0.3) / 2;
+        if (cheek > 0.35) {
+          for (const cSide of [-1, 1]) {
+            const off = cSide * (edgeSpan / 2 - cheek / 2);
+            addDeckParapet(
+              isNS ? x + off : cx,
+              isNS ? cz : z + off,
+              isNS ? cheek : 0.22,
+              sideH,
+              isNS ? 0.22 : cheek,
+              mats.steelBridge
+            );
+          }
+        }
+      } else {
+        // Protective side / rear railing
+        addDeckParapet(cx, cz, isNS ? w : 0.22, sideH, isNS ? 0.22 : d, mats.steelBridge);
+      }
+    }
+
+    // Penetrable wood crate on back corner opposite the ramp for extra cover & boost angle
+    const crateSize = 1.25;
+    const backX = faceDir === 'E' ? -1 : faceDir === 'W' ? 1 : rampSide === 'W' ? 1 : -1;
+    const backZ = faceDir === 'S' ? -1 : faceDir === 'N' ? 1 : rampSide === 'N' ? 1 : -1;
+    addCrate(
+      x + backX * (w / 2 - crateSize / 2 - 0.42),
+      y,
+      z + backZ * (d / 2 - crateSize / 2 - 0.42),
+      crateSize,
+      1.16,
+      crateSize
+    );
   };
 
   const addContainer = (
@@ -958,7 +1231,7 @@ export function buildArenaMap(
 
   const layout = field(mapId)
   const X = layout.halfX, Z = layout.halfZ
-  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
+  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
   const spawnPoints = layout.spawns.map((s: any)=>({pos:new THREE.Vector3(s.x,0,s.z), yaw:s.yaw,team:s.team as TeamId}))
 
   const addWindpostCottage = (

@@ -1074,7 +1074,7 @@ async function startServer() {
         const rawIds: unknown[] = Array.isArray(msg.destroyedIds) ? msg.destroyedIds : [];
         const destroyedIds: string[] = [];
         for (const item of rawIds) {
-          if (typeof item === 'string' && /^obs-\d{1,4}$/.test(item) && destroyedIds.length < 64) {
+          if (typeof item === 'string' && /^(obs-\d{1,4}|glass-\d{1,3})$/.test(item) && destroyedIds.length < 64) {
             room.destroyedObstacles.add(item);
             destroyedIds.push(item);
           }
@@ -1096,6 +1096,22 @@ async function startServer() {
             ],
             destroyedIds,
             allDestroyedObstacles: Array.from(room.destroyedObstacles),
+          },
+          player.id
+        );
+      } else if (msg.type === 'shatterGlass') {
+        const room = rooms.get(player.roomId);
+        if (!room || (!player.alive && Date.now() - player.lastDeathAt > 500)) return;
+        const glassId = typeof msg.glassId === 'string' ? msg.glassId : '';
+        if (!/^glass-\d{1,3}$/.test(glassId)) return;
+        if (room.destroyedObstacles.has(glassId) || room.destroyedObstacles.size >= 256) return;
+        room.destroyedObstacles.add(glassId);
+        broadcastRoom(
+          player.roomId,
+          {
+            type: 'glassShattered',
+            glassId,
+            shooterId: player.id,
           },
           player.id
         );

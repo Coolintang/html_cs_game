@@ -300,6 +300,13 @@ fn is_valid_obs_id(s: &str) -> bool {
     }
 }
 
+fn is_valid_glass_id(s: &str) -> bool {
+    match s.strip_prefix("glass-") {
+        Some(rest) => (1..=3).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
 fn send_json(tx: &mpsc::Sender<WsOut>, val: &Value) {
     if let Ok(s) = serde_json::to_string(val) {
         let _ = tx.try_send(WsOut::Text(Arc::<str>::from(s)));
@@ -1524,7 +1531,7 @@ impl GameServer {
                                 break;
                             }
                             if let Some(s) = item.as_str() {
-                                if is_valid_obs_id(s) {
+                                if is_valid_obs_id(s) || is_valid_glass_id(s) {
                                     room.destroyed_obstacles.insert(s.to_string());
                                     destroyed_ids.push(s.to_string());
                                 }
@@ -1553,6 +1560,43 @@ impl GameServer {
                     }),
                     Some(player_id),
                 );
+            }
+            "shatterGlass" => {
+                let can_fire = self
+                    .players
+                    .get(player_id)
+                    .map(|p| p.alive || now.saturating_sub(p.last_death_at) <= 500)
+                    .unwrap_or(false);
+                if !can_fire {
+                    return;
+                }
+                let Some(glass_id) = msg.get("glassId").and_then(|v| v.as_str()) else {
+                    return;
+                };
+                if !is_valid_glass_id(glass_id) {
+                    return;
+                }
+                let newly_shattered = {
+                    let Some(room) = self.rooms.get_mut(room_id) else {
+                        return;
+                    };
+                    if room.destroyed_obstacles.len() >= 256 {
+                        false
+                    } else {
+                        room.destroyed_obstacles.insert(glass_id.to_string())
+                    }
+                };
+                if newly_shattered {
+                    self.broadcast_room(
+                        room_id,
+                        &json!({
+                            "type": "glassShattered",
+                            "glassId": glass_id,
+                            "shooterId": player_id,
+                        }),
+                        Some(player_id),
+                    );
+                }
             }
             "extractAlert" => {
                 let valid_room = self
