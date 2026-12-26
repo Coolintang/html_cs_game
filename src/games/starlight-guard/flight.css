@@ -499,3 +499,28 @@
 .sg-hangar button:focus-visible {
   outline: 2px solid #91ebff;
 }
+
+.sg-thermal, .sg-thermal > div {
+  position:absolute; inset:0; z-index:9;
+  pointer-events:none;
+}
+.sg-thermal .sg-hot-frame {
+  background:radial-gradient(ellipse at center,transparent 57%,#e63b0624 77%,#ff500089);
+}
+.sg-thermal .sg-vent-frame {
+  background:linear-gradient(90deg,#75ebffa3,transparent 22%,transparent 78%,#75ebffa3);
+}
+.sg-thermal .sg-morph-sweep {
+  height:13%;bottom:auto;
+  background:linear-gradient(transparent,#b2f8ff24 48%,#83faff9a 50%,#85eaff16 52%,transparent);
+}
+.sg-temperature {
+  position:absolute;bottom:calc(100% + 6px);right:0;
+  padding:4px 11px;background:#180e0bba;border-inline:2px solid;
+  color:#ffae61;white-space:nowrap;font:bold 12px monospace;
+}
+.sg-temperature kbd {margin-left:8px}
+.sg-temperature.sg-cooling {color:#87efff;background:#062139bc}
+@media (prefers-reduced-motion:reduce) {
+  .sg-thermal .sg-morph-sweep {display:none}
+}

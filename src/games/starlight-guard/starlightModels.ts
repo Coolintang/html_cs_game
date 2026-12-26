@@ -312,6 +312,7 @@ function put(
 }
 
 export interface TransformableUnitRig {
+  updateTemperature: (barrel:number,hull:number,vent:number)=>void;
   setDetail: (near: boolean, morphT: number) => void;
   root: THREE.Group;
   muzzleLeft: THREE.Object3D;
@@ -621,6 +622,22 @@ export function buildTransformableUnit(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const muzzleBands = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
+  const radiator = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
+  const fins: THREE.Mesh[] = [];
+  const cold = new THREE.Color(glowTint),
+    hot = new THREE.Color(0xff3c0b),
+    coolant = new THREE.Color(0xd3fffc);
+  const updateTemperature = (barrel: number, hull: number, vent: number) => {
+    const heat = THREE.MathUtils.smoothstep(barrel, 0.2, 1);
+    muzzleBands.color.copy(cold).lerp(hot, heat).lerp(coolant, vent);
+    radiator.color
+      .copy(cold)
+      .lerp(hot, THREE.MathUtils.smoothstep(hull, 0.32, 0.95))
+      .lerp(coolant, vent);
+    for (const fin of fins) fin.rotation.x = -0.12 - 0.72 * Math.max(hull, vent);
+    plumeMat.color.copy(radiator.color);
+  };
   const rotaryGroups: THREE.Group[] = [];
   const empRings: THREE.Mesh[] = [];
 
@@ -803,6 +820,63 @@ export function buildTransformableUnit(
       }
     }
 
+    if (hero) {
+      // Weapon-specific ceramic jackets, heat sinks and focusing apertures.
+      const sleeve = new THREE.Group();
+      sleeve.position.set(bx, by, -0.95 - barrelLen * 0.85);
+      armGroup.add(sleeve);
+      const axial = (r: number, length: number, z: number, mat: THREE.Material, x = 0, y = 0, n = 10) =>
+        put(sleeve, cyl(r, r, length, n), mat, x, y, z, Math.PI / 2);
+      if (style === 'gatling_shield' && side === 1) {
+        rotaryGroups.push(sleeve);
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          axial(0.057, 0.19, 0.093, muzzleBands, 0.14 * Math.cos(a), 0.14 * Math.sin(a), 6);
+        }
+        for (const z of [0.22, 0.59, 1.14]) put(sleeve, tor(0.205, 0.043, 5, 12), frameMat, 0, 0, z);
+        axial(0.235, 0.37, 1.33, hullMat);
+      } else if (style === 'blade_smg') {
+        for (const y of [-0.08, -0.2]) axial(0.073, 0.59, 0.29, frameMat, 0, y);
+        for (const y of [-0.08, -0.2]) axial(0.063, 0.08, 0.03, muzzleBands, 0, y);
+        put(sleeve, cyl(0.027, 0.014, 2.49, 6), muzzleBands, side * 0.17, 0.24, 0.31, Math.PI / 2);
+      } else if (style === 'laser_emp') {
+        for (let i = 0; i < 3; i++) {
+          const coil = put(
+            sleeve,
+            tor(0.18 + i * 0.044, 0.021, 5, 16),
+            i === 1 ? accentMat : muzzleBands,
+            0,
+            0,
+            0.09 + 0.17 * i,
+          );
+          empRings.push(coil);
+        }
+        axial(0.097, 0.67, 0.34, frameMat);
+        put(sleeve, sph(0.082), muzzleBands, 0, 0, -0.02);
+      } else if (style === 'prism_array') {
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI * 2) / 3;
+          const optic = put(
+            sleeve,
+            cone(0.095, 0.73, 4),
+            muzzleBands,
+            0.22 * Math.cos(a),
+            0.22 * Math.sin(a),
+            0.31,
+            -Math.PI / 2,
+          );
+          optic.rotation.z = a;
+        }
+        put(sleeve, tor(0.296, 0.039, 5, 6), hullMat, 0, 0, 0.62);
+      } else {
+        for (const x of [-0.086, 0.086]) {
+          axial(0.09, 0.44, 0.23, frameMat, x);
+          axial(0.092, 0.048, 0.09, muzzleBands, x);
+        }
+        axial(0.198, 0.37, 0.54, hullMat);
+        axial(0.206, 0.05, 0.74, accentMat);
+      }
+    }
     const muzzle = new THREE.Object3D();
     muzzle.position.set(bx, by, -0.95 - barrelLen * 0.85);
     armGroup.add(muzzle);
@@ -989,6 +1063,31 @@ export function buildTransformableUnit(
     subR.rotation.z = 0.4;
   }
 
+  if (hero)
+    for (const side of [-1, 1]) {
+      const sink = put(backpack, cyl(0.14, 0.12, 0.82, 6), frameMat, side * 0.5, 0.05, 0.35);
+      sink.scale.z = 0.7;
+      for (let i = 0; i < 5; i++) {
+        const fin = put(
+          backpack,
+          plate(
+            'radiator',
+            (s) => {
+              s.moveTo(-0.105, 0);
+              s.lineTo(0.105, 0);
+              s.lineTo(0.082, 0.066);
+              s.lineTo(-0.082, 0.066);
+            },
+            0.08,
+          ),
+          radiator,
+          side * 0.5,
+          -0.24 + i * 0.13,
+          0.46,
+        );
+        fins.push(fin);
+      }
+    }
   const packPlumes: THREE.Mesh[] = [];
   const turbines = new THREE.Group();
   backpack.add(turbines);
@@ -1023,6 +1122,7 @@ export function buildTransformableUnit(
 
   let lastShield = 1;
   let hitTime = -10;
+  let lastPoseTime=0;
   const applyMorph = (
     morphT: number,
     elapsed: number,
@@ -1055,8 +1155,9 @@ export function buildTransformableUnit(
 
     // Spin rotary gatling barrels when firing & pulse EMP rings
     for (const rg of rotaryGroups) {
-      rg.rotation.z += (0.04 + recoil * 0.55);
+      rg.rotation.z += Math.min(0.05, Math.max(0, elapsed - lastPoseTime)) * (2.4 + recoil * 33);
     }
+    lastPoseTime = elapsed;
     for (let r = 0; r < empRings.length; r++) {
       const s = 0.9 + Math.sin(elapsed * 7 + r * 1.4) * 0.14;
       empRings[r].scale.setScalar(s);
@@ -1101,10 +1202,10 @@ export function buildTransformableUnit(
     if (shieldRatio < lastShield) hitTime = elapsed;
     lastShield = shieldRatio;
     const pulse = Math.exp(-Math.max(0, elapsed - hitTime) * 10);
-    if (skillAuraColor !== null) {
+    if (skillAuraColor) {
       shieldShell.visible = true;
       shieldShellMat.color.setHex(skillAuraColor);
-      shieldShellMat.opacity = 0.28 + Math.sin(elapsed * 10) * 0.08;
+      shieldShellMat.opacity = 0.08 + Math.sin(elapsed * 5) * 0.03 + .23*pulse;
       shieldShell.rotation.y = elapsed * 1.5;
       shieldShell.scale.setScalar(1.18);
     } else {
@@ -1161,7 +1262,7 @@ export function buildTransformableUnit(
     distant[0].visible = !near && t<.5;
     distant[1].visible = !near && t>=.5;
   };
-  return { root, muzzleLeft, muzzleRight, cockpitNode, shieldShell, setDetail, applyMorph };
+  return { root, muzzleLeft, muzzleRight, cockpitNode, shieldShell, setDetail, applyMorph, updateTemperature };
 }
 
 export interface SpaceTrooperRig {

@@ -182,6 +182,12 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </button>
       </div>
       <div className="sg-starboard">
+        {!h.overheated && (h.barrelGlow > 0.8 || h.hullGlow > 0.8 || h.ventGlow > 0.15) && (
+          <span className={h.ventGlow > 0.15 ? 'sg-temperature sg-cooling' : 'sg-temperature'}>
+            {h.ventGlow > 0.15 ? '冷却喷流' : h.hullGlow > 0.8 ? '机体高温' : '炮管高温'}
+            {h.ventGlow <= 0.15 && <kbd>R 散热</kbd>}
+          </span>
+        )}
         <div className="sg-speed">
           <small>
             {propulsion[h.propulsionState]}　高度 {h.altitude} m

@@ -316,6 +316,7 @@ export interface ProjectedMarker {
   owner?: TeamId | 'neutral';
   contested?: boolean;
   hpRatio?: number;
+  signal?: string;
   jammed?: boolean;
 }
 
@@ -356,6 +357,10 @@ export interface StarlightHudSnapshot {
   maxShield: number;
   energy: number;
   maxEnergy: number;
+  // Visual load only, normalised 0..1. weaponHeat remains authoritative.
+  barrelGlow: number;
+  hullGlow: number;
+  ventGlow: number;
   weaponHeat: number; // 0..100
   overheated: boolean;
   speed: number; // m/s

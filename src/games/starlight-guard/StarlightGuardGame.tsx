@@ -103,6 +103,16 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       {/* Isolated WebGL Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 z-0" />
 
+      {hud && !shopOpen && hud.phase==='playing' && hud.respawnTimer<=0 && (
+        <div className="sg-thermal">
+          {hud.skillActiveTimer>0 && <div style={{boxShadow:`inset 0 0 65px ${hud.skillAccentCss}35`}}/>}
+          {hud.hullGlow>.5 && <div className="sg-hot-frame" style={{opacity:(hud.hullGlow-.5)*2}}/>}
+          {hud.ventGlow>0 && <div className="sg-vent-frame" style={{opacity:hud.ventGlow}}/>}
+          {hud.morphProgress>.015 && hud.morphProgress<.985 &&
+            <div className="sg-morph-sweep" style={{top:(hud.morphProgress*120-10)+'%',opacity:Math.sin(Math.PI*hud.morphProgress)}}/>}
+        </div>
+      )}
+
       {/* Subtle Red Hit Vignette */}
       {hud && hud.damageFlash > 0.02 && (
         <div
@@ -165,15 +175,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
                   style={{ left, top }}
                 >
-                  <span className="text-[10px] font-semibold text-amber-300 whitespace-nowrap mb-0.5 drop-shadow">
+                  <span className="text-[10px] whitespace-nowrap px-1 bg-[#041020cc] text-white" style={{ borderLeft: '2px solid ' + m.signal }}>
                     {m.label} · {m.distance}m
                   </span>
-                  <div className="w-3.5 h-3.5 rotate-45 border border-amber-400/90 bg-amber-500/15" />
                   {m.hpRatio !== undefined && (
                     <div className="mt-1 w-10 h-1 bg-slate-900/90 overflow-hidden">
                       <div
-                        className="h-full bg-amber-400"
-                        style={{ width: `${Math.round(m.hpRatio * 100)}%` }}
+                        className="h-full"
+                        style={{ backgroundColor: m.signal, width: `${Math.round(m.hpRatio * 100)}%` }}
                       />
                     </div>
                   )}
@@ -257,12 +266,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </svg>
             )}
 
-            {(hud.weaponHeat>5 || hud.propulsionSpool>0) && (
+            {(hud.barrelGlow>.05 || hud.propulsionSpool>0) && (
               <svg className="absolute inset-0" viewBox="0 0 96 96" fill="none" strokeWidth="2">
                 <path d="M20 72 A37 37 0 0 1 20 24" pathLength="100" stroke="#7de8ff"
                   strokeDasharray={`${hud.propulsionSpool*100} 100`}/>
-                <path d="M76 72 A37 37 0 0 0 76 24" pathLength="100" stroke={hud.weaponHeat>75?'#ff6053':'#ffc378'}
-                  strokeDasharray={`${hud.weaponHeat} 100`}/>
+                <path d="M76 72 A37 37 0 0 0 76 24" pathLength="100" stroke={hud.barrelGlow>.75?'#ff6053':'#ffc378'}
+                  strokeDasharray={`${hud.barrelGlow*100} 100`}/>
               </svg>
             )}
             {/* Hit Marker X */}
