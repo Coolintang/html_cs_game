@@ -57,6 +57,8 @@ function Radar({ hud }: { hud: StarlightHudSnapshot }) {
               </text>
             ) : b.kind.startsWith('base') ? (
               <rect x="-3" y="-3" width="6" height="6" stroke={colors[side]} fill="none" />
+            ) : b.kind === 'structure' ? (
+              <polygon points="0,-2.3 2.3,0 0,2.3 -2.3,0" fill="#fbbf24" />
             ) : (
               <circle r={b.kind.endsWith('ace') ? 2.3 : 1.35} fill={colors[side]} />
             )}
@@ -118,8 +120,10 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
       <Radar hud={h} />
       <div className="sg-comms">
         <div>
-          积分 <b>{h.credits}</b>　太空兵 <b>{h.trooperKills}</b>　王牌 <b>{h.aceKills}</b>　占领{' '}
-          <b>{h.captures}</b>
+          积分 <b>{h.credits}</b>　太空兵 <b>{h.trooperKills}</b>　王牌 <b>{h.aceKills}</b>　设施{' '}
+          <b>
+            {h.structuresDestroyed}/{h.structuresTotal}
+          </b>
         </div>
         {h.killFeed.slice(0, 3).map((m) => (
           <p key={m.id} style={{ color: colors[m.accent] }}>
@@ -142,6 +146,40 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </div>
         <Gauge label="护盾" value={h.shield} max={h.maxShield} color={colors.blue} />
         <Gauge label="装甲" value={h.hp} max={h.maxHp} color={h.hp < h.maxHp * 0.3 ? colors.red : '#f0f7ff'} />
+        <button
+          type="button"
+          className={
+            'sg-skill-bar' +
+            (h.skillReady ? ' sg-skill-ready' : '') +
+            (h.skillActiveTimer > 0 ? ' sg-skill-active' : '')
+          }
+          style={{ color: h.skillAccentCss }}
+          onClick={() => engine?.activateSkill()}
+          title="按 F 释放战甲专属技能"
+        >
+          <span className="sg-skill-head">
+            <kbd>F</kbd>
+            <b>{h.skillName}</b>
+            <small>{h.skillTag}</small>
+            <strong>
+              {h.skillActiveTimer > 0
+                ? `${h.skillActiveTimer.toFixed(1)}s`
+                : h.skillReady
+                  ? '就绪'
+                  : `${h.skillKills}/${h.skillKillsRequired}`}
+            </strong>
+          </span>
+          <i>
+            <b
+              style={{
+                width:
+                  (h.skillActiveTimer > 0
+                    ? Math.min(100, (100 * h.skillActiveTimer) / Math.max(0.1, h.skillDuration))
+                    : Math.min(100, (100 * h.skillKills) / Math.max(1, h.skillKillsRequired))) + '%',
+              }}
+            />
+          </i>
+        </button>
       </div>
       <div className="sg-starboard">
         <div className="sg-speed">
@@ -158,13 +196,25 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           <>
             {!h.pointerLocked && (
               <button className="sg-hint" onClick={() => engine?.requestPointerLock()}>
-                点击画面锁定视角　·　左键开火
+                点击画面锁定视角　·　按住左键连射
               </button>
             )}
             <div className="sg-actions">
               <button onClick={() => engine?.toggleForm()}>
-                <kbd>F</kbd>
+                <kbd>Q</kbd>
                 {h.form === 'mecha' ? '变战舰' : '变战甲'}
+              </button>
+              <button
+                className={h.skillReady ? 'sg-skill-btn-ready' : ''}
+                style={h.skillReady || h.skillActiveTimer > 0 ? { color: h.skillAccentCss } : undefined}
+                onClick={() => engine?.activateSkill()}
+              >
+                <kbd>F</kbd>
+                {h.skillActiveTimer > 0
+                  ? `${h.skillTag} ${h.skillActiveTimer.toFixed(1)}s`
+                  : h.skillReady
+                    ? `释放 ${h.skillTag}`
+                    : `${h.skillTag} ${h.skillKills}/${h.skillKillsRequired}`}
               </button>
               <button onClick={hangar}>
                 <kbd>B</kbd>机库
@@ -181,7 +231,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
                 {h.muted ? '开声音' : '静音'}
               </button>
             </div>
-            <small className="sg-keys">WASD 移动　空格 上升　C 下沉　Shift 加力　R 散热</small>
+            <small className="sg-keys">WASD 移动　空格 上升　C 下沉　Shift 加力　Q/右键 变形　F 技能　R 散热</small>
           </>
         )}
         <button className="sg-fold" onClick={toggle} aria-label={collapsed ? '展开面板' : '收起面板'}>

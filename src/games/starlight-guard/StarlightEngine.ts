@@ -3,7 +3,11 @@ import * as THREE from 'three';
 import { KEY_DIRECTION } from './orbitalSky';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { StarlightAudio } from './starlightAudio';
-import { buildStarlightArena, type StarlightArenaResult } from './starlightArena';
+import {
+  buildStarlightArena,
+  type DestructibleStructureNode,
+  type StarlightArenaResult,
+} from './starlightArena';
 import {
   buildSpaceTrooperModel,
   buildTransformableUnit,
@@ -27,6 +31,7 @@ import {
   type TeamId,
   type UnitChassisId,
   type UnitForm,
+  type UnitSkillKind,
 } from './starlightTypes';
 
 const BEST_SCORE_STORAGE_KEY = 'saltline_starlight_guard_best_score_v1';
@@ -77,7 +82,10 @@ interface AiUnitEntity {
   recoil: number;
   hitRadius: number;
   altFireToggle: boolean;
+  jamTimer: number;
 }
+
+type ProjectileVisualKind = 'bolt' | 'laser' | 'blade' | 'gatling' | 'emp' | 'prism';
 
 interface ProjectileEntity {
   active: boolean;
@@ -88,7 +96,26 @@ interface ProjectileEntity {
   vel: THREE.Vector3;
   damage: number;
   life: number;
+  kind: ProjectileVisualKind;
+  pierce: boolean;
+  hitRadius: number;
   mesh: THREE.Mesh;
+}
+
+interface BeamStreak {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+}
+
+interface DebrisChunk {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  age: number;
+  maxAge: number;
 }
 
 interface BurstEffect {
@@ -154,17 +181,34 @@ export class StarlightEngine {
   private overheated = false;
   private fireCooldown = 0;
   private recoil = 0;
+  private cameraRecoil = 0;
   private altMuzzle = false;
+  private shotCounter = 0;
   private propulsionSpool = 0;
   private respawnTimer = 0;
   private camCurrentPos = new THREE.Vector3(0, 14, 165);
   private camCurrentLook = new THREE.Vector3(0, 10, 130);
+
+  // Unit Ultimate Skill (F key)
+  private skillKills = 0;
+  private skillActiveTimer = 0;
+  private skillActiveKind: UnitSkillKind | null = null;
+  private skillEffectTick = 0;
+  private skillWaveMesh: THREE.Mesh;
+  private skillWaveMat: THREE.MeshBasicMaterial;
+  private skillWaveAge = 0;
+  private skillWaveMaxAge = 0;
+  private skillWaveMaxRadius = 1;
+  private orbitalBeamGroup: THREE.Group;
+  private orbitalBeamCoreMat: THREE.MeshBasicMaterial;
+  private orbitalBeamGlowMat: THREE.MeshBasicMaterial;
 
   // Scoring & stats
   private credits = 0;
   private totalScore = 0;
   private trooperKills = 0;
   private aceKills = 0;
+  private structuresDestroyed = 0;
   private captures = 0;
   private deaths = 0;
   private bestScore = 0;
@@ -175,18 +219,27 @@ export class StarlightEngine {
   private killFeed: KillFeedItem[] = [];
   private feedSeq = 1;
 
-  // Control points & AI entities
+  // Control points, AI entities, projectiles & VFX
   private points: ControlPointRuntime[] = [];
   private aiUnits: AiUnitEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
+  private beamStreaks: BeamStreak[] = [];
+  private debrisChunks: DebrisChunk[] = [];
   private bursts: BurstEffect[] = [];
   private projGeoBlue: THREE.CylinderGeometry;
+  private projGeoBlade: THREE.BoxGeometry;
+  private beamUnitGeo: THREE.CylinderGeometry;
+  private debrisGeo: THREE.BoxGeometry;
   private projMatBlue: THREE.MeshBasicMaterial;
   private projMatRed: THREE.MeshBasicMaterial;
-  private projMatRail: THREE.MeshBasicMaterial;
+  private projMatLaser: THREE.MeshBasicMaterial;
+  private projMatGatling: THREE.MeshBasicMaterial;
+  private projMatBlade: THREE.MeshBasicMaterial;
+  private projMatEmp: THREE.MeshBasicMaterial;
+  private projMatPrism: THREE.MeshBasicMaterial;
   private fx: FlightFx;
   private environment: THREE.WebGLRenderTarget;
-  private muzzleLight = new THREE.PointLight(0x70dfff, 0, 9);
+  private muzzleLight = new THREE.PointLight(0x70dfff, 0, 11);
   private muzzleGlow: THREE.Sprite;
 
   // Input state
@@ -288,21 +341,78 @@ export class StarlightEngine {
     this.arena = buildStarlightArena(this.textures);
     this.scene.add(this.arena.group);
 
-    // Shared projectile geometries/materials
-    this.projGeoBlue = new THREE.CylinderGeometry(0.16, 0.16, 4.4, 6);
+    // Shared projectile, beam, skill & debris geometries/materials
+    this.projGeoBlue = new THREE.CylinderGeometry(0.15, 0.15, 4.8, 6);
     this.projGeoBlue.rotateX(Math.PI / 2);
+    this.projGeoBlade = new THREE.BoxGeometry(4.4, 0.24, 1.35);
+    this.beamUnitGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+    this.beamUnitGeo.rotateX(Math.PI / 2);
+    this.debrisGeo = new THREE.BoxGeometry(1.15, 0.48, 0.85);
+
     this.projMatBlue = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
     this.projMatRed = new THREE.MeshBasicMaterial({ color: 0xff4965 });
-    this.projMatRail = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+    this.projMatLaser = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+    this.projMatGatling = new THREE.MeshBasicMaterial({ color: 0xffcb57 });
+    this.projMatBlade = new THREE.MeshBasicMaterial({
+      color: 0x5efce8,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.projMatEmp = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+    this.projMatPrism = new THREE.MeshBasicMaterial({ color: 0x9ff6ff });
+
+    // Expanding 3D skill shockwave dome (heal / jam / fortress / berserk)
+    this.skillWaveMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0,
+      wireframe: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.skillWaveMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 14), this.skillWaveMat);
+    this.skillWaveMesh.visible = false;
+    this.scene.add(this.skillWaveMesh);
+
+    // Solaris-Omega giant 240m Orbital Hyper-Beam
+    this.orbitalBeamGroup = new THREE.Group();
+    this.orbitalBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.orbitalBeamGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamCore = new THREE.Mesh(this.beamUnitGeo, this.orbitalBeamCoreMat);
+    beamCore.scale.set(1.6, 1.6, 240);
+    beamCore.position.z = 120;
+    const beamOuter = new THREE.Mesh(this.beamUnitGeo, this.orbitalBeamGlowMat);
+    beamOuter.scale.set(4.8, 4.8, 240);
+    beamOuter.position.z = 120;
+    this.orbitalBeamGroup.add(beamCore, beamOuter);
+    this.orbitalBeamGroup.visible = false;
+    this.scene.add(this.orbitalBeamGroup);
+
     this.fx = new FlightFx(this.scene);
     this.muzzleGlow = new THREE.Sprite(new THREE.SpriteMaterial({
       map: this.textures.flare, color: 0x7cdfff, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
-    this.muzzleGlow.scale.set(4.6, 3, 1);
+    this.muzzleGlow.scale.set(5.2, 3.4, 1);
     this.scene.add(this.muzzleLight, this.muzzleGlow);
 
-    // Initialize projectile pool (120 slots, zero runtime allocation!)
-    for (let i = 0; i < 120; i++) {
+    // Initialize expanded projectile pool (260 slots for high-RPM rapid fire, zero runtime allocation!)
+    for (let i = 0; i < 260; i++) {
       const mesh = new THREE.Mesh(this.projGeoBlue, this.projMatBlue);
       mesh.visible = false;
       this.scene.add(mesh);
@@ -315,6 +425,9 @@ export class StarlightEngine {
         vel: new THREE.Vector3(),
         damage: 20,
         life: 0,
+        kind: 'bolt',
+        pierce: false,
+        hitRadius: 0.8,
         mesh,
       });
     }
@@ -434,6 +547,7 @@ export class StarlightEngine {
         recoil: 0,
         hitRadius: kind === 'ace' ? 2.75 : 1.75,
         altFireToggle: false,
+        jamTimer: 0,
       };
       this.placeAtBase(entity, index);
       this.aiUnits.push(entity);
@@ -469,6 +583,7 @@ export class StarlightEngine {
     entity.pitch = 0;
     entity.hp = entity.maxHp;
     entity.shield = entity.maxShield;
+    entity.jamTimer = 0;
     entity.alive = true;
     entity.root.visible = true;
     entity.root.position.copy(entity.pos);
@@ -481,6 +596,7 @@ export class StarlightEngine {
     this.totalScore = 0;
     this.trooperKills = 0;
     this.aceKills = 0;
+    this.structuresDestroyed = 0;
     this.captures = 0;
     this.deaths = 0;
     this.ownedUnits = ['aegis-mk1'];
@@ -491,6 +607,16 @@ export class StarlightEngine {
     this.overheated = false;
     this.respawnTimer = 0;
     this.propulsionSpool = 0;
+    this.shotCounter = 0;
+    this.cameraRecoil = 0;
+    this.skillKills = 0;
+    this.skillActiveTimer = 0;
+    this.skillActiveKind = null;
+    this.skillEffectTick = 0;
+    this.skillWaveAge = 0;
+    this.skillWaveMaxAge = 0;
+    this.skillWaveMesh.visible = false;
+    this.orbitalBeamGroup.visible = false;
     this.hitFlash = 0;
     this.damageFlash = 0;
     this.killBanner = null;
@@ -510,6 +636,17 @@ export class StarlightEngine {
       pt.redCount = 0;
     }
 
+    for (const s of this.arena.destructibles) {
+      s.alive = true;
+      s.hp = s.maxHp;
+      s.hitFlash = 0;
+      s.fireCooldown = 1.4 + Math.random() * 1.4;
+      s.group.visible = true;
+      s.group.rotation.set(0, 0, 0);
+      s.position.y = s.baseY;
+      s.group.position.copy(s.position);
+    }
+
     this.aiUnits.forEach((u, idx) => {
       const ptIds: ControlPointId[] = ['A', 'B', 'C'];
       u.targetPointId = ptIds[idx % 3];
@@ -523,6 +660,8 @@ export class StarlightEngine {
 
     this.fx.reset();
     this.updateBursts(Infinity);
+    this.updateBeamStreaks(Infinity);
+    this.updateDebris(Infinity);
     this.hudEmitAccum = 1;
     this.emitHud();
   }
@@ -574,6 +713,98 @@ export class StarlightEngine {
     this.audio.unlock();
     this.form = this.form === 'mecha' ? 'ship' : 'mecha';
     this.audio.playTransform(this.form === 'ship');
+    this.emitHud();
+  }
+
+  public activateSkill(): void {
+    if (this.phase !== 'playing' || this.respawnTimer > 0 || this.shopOpen) return;
+    const spec = getUnitSpec(this.chassisId);
+    const skill = spec.skill;
+    if (this.skillActiveTimer > 0) return;
+    if (this.skillKills < skill.killsRequired) {
+      this.pushFeed(
+        `技能充能中（${this.skillKills}/${skill.killsRequired}），击败敌人或摧毁浮空设施充能`,
+        'cyan',
+      );
+      this.emitHud();
+      return;
+    }
+
+    this.audio.unlock();
+    this.skillKills = 0;
+    this.skillActiveTimer = skill.durationSec;
+    this.skillActiveKind = skill.kind;
+    this.skillEffectTick = 0;
+    this.audio.playSkillCast(skill.kind);
+    this.killBanner = `技能发动：${skill.name} [${skill.tag}]`;
+    this.killBannerTimer = 2.6;
+    this.pushFeed(`你释放了专属技能「${skill.name}」(${skill.tag})！`, 'gold');
+
+    const launchWave = (colorHex: number, maxRadius: number, maxAge: number) => {
+      this.skillWaveMat.color.setHex(colorHex);
+      this.skillWaveMat.opacity = 0.42;
+      this.skillWaveAge = 0;
+      this.skillWaveMaxAge = maxAge;
+      this.skillWaveMaxRadius = maxRadius;
+      this.skillWaveMesh.position.copy(this.playerPos);
+      this.skillWaveMesh.scale.setScalar(2);
+      this.skillWaveMesh.visible = true;
+    };
+
+    if (skill.kind === 'heal') {
+      // Instant team repair + 65m healing dome
+      this.hp = Math.min(this.maxHp, this.hp + 95);
+      this.shield = Math.min(this.maxShield, this.shield + 100);
+      let healedCount = 0;
+      for (const u of this.aiUnits) {
+        if (!u.alive || u.team !== 'blue') continue;
+        if (u.pos.distanceTo(this.playerPos) <= 68) {
+          u.hp = Math.min(u.maxHp, u.hp + 120);
+          u.shield = Math.min(u.maxShield, u.shield + 80);
+          healedCount += 1;
+        }
+      }
+      launchWave(skill.colorHex, 65, 1.25);
+      this.spawnBurst(this.playerPos, skill.colorHex, 10, 0.7);
+      if (healedCount > 0) {
+        this.pushFeed(`星穹修复脉冲已为 ${healedCount} 名友军恢复护盾与装甲！`, 'cyan');
+      }
+    } else if (skill.kind === 'berserk') {
+      this.weaponHeat = 0;
+      this.overheated = false;
+      this.energy = this.maxEnergy;
+      launchWave(skill.colorHex, 24, 0.7);
+      this.spawnBurst(this.playerPos, skill.colorHex, 8.5, 0.55);
+    } else if (skill.kind === 'jam') {
+      launchWave(skill.colorHex, 95, 1.15);
+      this.spawnBurst(this.playerPos, skill.colorHex, 11, 0.75);
+      let jammedCount = 0;
+      for (const u of this.aiUnits) {
+        if (!u.alive || u.team !== 'red') continue;
+        if (u.pos.distanceTo(this.playerPos) <= 95) {
+          u.shield *= 0.25;
+          u.jamTimer = 6.0;
+          jammedCount += 1;
+          this.damageAiUnit(u, 45, true, '你', false);
+        }
+      }
+      for (const s of this.arena.destructibles) {
+        if (!s.alive) continue;
+        if (s.position.distanceTo(this.playerPos) <= 95) {
+          s.fireCooldown = Math.max(s.fireCooldown, 6.5);
+          this.damageStructure(s, 65, true);
+        }
+      }
+      this.pushFeed(`量子电磁干扰波命中 ${jammedCount} 名敌军，敌方火力瘫痪 6 秒！`, 'cyan');
+    } else if (skill.kind === 'fortress') {
+      this.shield = Math.min(this.maxShield + 200, this.shield + 200);
+      launchWave(skill.colorHex, 30, 0.9);
+      this.spawnBurst(this.playerPos, skill.colorHex, 9.5, 0.65);
+    } else if (skill.kind === 'orbital') {
+      this.orbitalBeamGroup.visible = true;
+      this.spawnBurst(this.playerPos, skill.colorHex, 11, 0.6);
+    }
+
     this.emitHud();
   }
 
@@ -633,6 +864,10 @@ export class StarlightEngine {
     }
 
     this.chassisId = targetId;
+    this.skillActiveTimer = 0;
+    this.skillActiveKind = null;
+    this.orbitalBeamGroup.visible = false;
+    this.skillKills = Math.min(this.skillKills, spec.skill.killsRequired);
     this.buildPlayerRig(targetId);
     this.playerRig.root.visible = this.respawnTimer <= 0 && this.cameraMode === 'third';
     this.emitHud();
@@ -694,8 +929,10 @@ export class StarlightEngine {
     this.audio.unlock();
 
     if (e.repeat) return;
-    if (code === 'KeyF') {
+    if (code === 'KeyQ') {
       this.toggleForm();
+    } else if (code === 'KeyF') {
+      this.activateSkill();
     } else if (code === 'KeyV') {
       this.toggleCameraMode();
     } else if (code === 'KeyM') {
@@ -704,7 +941,7 @@ export class StarlightEngine {
       this.warpToBlueBase();
     } else if (code === 'KeyR') {
       // Manual heat vent
-      this.weaponHeat = Math.max(0, this.weaponHeat - 38);
+      this.weaponHeat = Math.max(0, this.weaponHeat - 42);
       if (this.weaponHeat < 25) this.overheated = false;
     }
   };
@@ -836,6 +1073,77 @@ export class StarlightEngine {
     this.bursts.push({ mesh, mat, age: 0, maxAge, maxScale });
   }
 
+  private gainSkillCharge(amount: number): void {
+    if (this.skillActiveTimer > 0) return;
+    const spec = getUnitSpec(this.chassisId);
+    const req = spec.skill.killsRequired;
+    const wasReady = this.skillKills >= req;
+    this.skillKills = Math.min(req, this.skillKills + amount);
+    if (!wasReady && this.skillKills >= req) {
+      this.audio.playPurchase();
+      this.killBanner = `技能已就绪！按 F 释放「${spec.skill.name}」`;
+      this.killBannerTimer = 2.8;
+      this.pushFeed(`技能充能完毕：按 F 释放「${spec.skill.name}」[${spec.skill.tag}]`, 'gold');
+    }
+  }
+
+  private spawnBeamStreak(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    colorHex: number,
+    radius = 0.22,
+    maxAge = 0.095,
+  ): void {
+    const dist = start.distanceTo(end);
+    if (dist < 0.2) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.beamUnitGeo, mat);
+    mesh.position.copy(start).lerp(end, 0.5);
+    mesh.scale.set(radius, radius, dist);
+    mesh.lookAt(end);
+    this.scene.add(mesh);
+    this.beamStreaks.push({ mesh, mat, age: 0, maxAge });
+  }
+
+  private spawnDebris(origin: THREE.Vector3, glowHex: number, count = 10): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 3 === 0 ? 0x334155 : 0x64748b,
+        emissive: glowHex,
+        emissiveIntensity: i % 2 === 0 ? 1.1 : 0.35,
+        metalness: 0.72,
+        roughness: 0.38,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(this.debrisGeo, mat);
+      const s = 0.65 + Math.random() * 1.45;
+      mesh.scale.set(s, s * (0.6 + Math.random() * 0.7), s);
+      mesh.position.copy(origin);
+      mesh.position.x += (Math.random() - 0.5) * 3.2;
+      mesh.position.y += (Math.random() - 0.5) * 3.2;
+      mesh.position.z += (Math.random() - 0.5) * 3.2;
+      this.scene.add(mesh);
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 36,
+        (Math.random() - 0.5) * 32,
+        (Math.random() - 0.5) * 36,
+      );
+      const rotVel = new THREE.Vector3(
+        (Math.random() - 0.5) * 7,
+        (Math.random() - 0.5) * 7,
+        (Math.random() - 0.5) * 7,
+      );
+      this.debrisChunks.push({ mesh, mat, vel, rotVel, age: 0, maxAge: 2.2 + Math.random() * 1.1 });
+    }
+  }
+
   private spawnProjectile(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
@@ -844,7 +1152,7 @@ export class StarlightEngine {
     team: TeamId,
     ownerIsPlayer: boolean,
     ownerName: string,
-    isRail = false,
+    kind: ProjectileVisualKind = 'bolt',
   ): void {
     const slot = this.projectiles.find((p) => !p.active);
     if (!slot) return;
@@ -855,14 +1163,38 @@ export class StarlightEngine {
     slot.pos.copy(origin);
     slot.vel.copy(dir).normalize().multiplyScalar(speed);
     slot.damage = damage;
-    slot.life = 1.65;
+    slot.kind = kind;
+    slot.pierce = kind === 'blade';
+    slot.hitRadius = kind === 'blade' ? 3.1 : ownerIsPlayer ? 1.25 : 0.45;
+    slot.life = kind === 'blade' ? 0.95 : 1.55;
 
-    slot.mesh.material = isRail
-      ? this.projMatRail
-      : team === 'blue'
-        ? this.projMatBlue
-        : this.projMatRed;
-    slot.mesh.scale.set(isRail ? 1.4 : 1, isRail ? 1.4 : 1, isRail ? 2.1 : 1);
+    if (kind === 'blade') {
+      slot.mesh.geometry = this.projGeoBlade;
+      slot.mesh.material = this.projMatBlade;
+      slot.mesh.scale.set(1.2, 1.0, 1.15);
+    } else {
+      slot.mesh.geometry = this.projGeoBlue;
+      if (team === 'red') {
+        slot.mesh.material = this.projMatRed;
+        slot.mesh.scale.set(1, 1, 1);
+      } else if (kind === 'gatling') {
+        slot.mesh.material = this.projMatGatling;
+        slot.mesh.scale.set(1.05, 1.05, 1.45);
+      } else if (kind === 'emp') {
+        slot.mesh.material = this.projMatEmp;
+        slot.mesh.scale.set(1.25, 1.25, 2.2);
+      } else if (kind === 'prism') {
+        slot.mesh.material = this.projMatPrism;
+        slot.mesh.scale.set(1.15, 1.15, 2.35);
+      } else if (kind === 'laser') {
+        slot.mesh.material = this.projMatLaser;
+        slot.mesh.scale.set(1.2, 1.2, 2.2);
+      } else {
+        slot.mesh.material = this.projMatBlue;
+        slot.mesh.scale.set(1.05, 1.05, 1.35);
+      }
+    }
+
     slot.mesh.position.copy(origin);
     _v2.copy(origin).add(slot.vel);
     slot.mesh.lookAt(_v2);
@@ -870,13 +1202,11 @@ export class StarlightEngine {
   }
 
   private resolveSphereColliders(pos: THREE.Vector3, vel: THREE.Vector3, unitRadius: number): void {
-    const cols = this.arena.colliders;
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      const dx = pos.x - c.x;
-      const dy = pos.y - c.y;
-      const dz = pos.z - c.z;
-      const minD = c.radius + unitRadius;
+    const pushFromSphere = (cx: number, cy: number, cz: number, cr: number) => {
+      const dx = pos.x - cx;
+      const dy = pos.y - cy;
+      const dz = pos.z - cz;
+      const minD = cr + unitRadius;
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq < minD * minD && distSq > 0.0001) {
         const dist = Math.sqrt(distSq);
@@ -894,7 +1224,20 @@ export class StarlightEngine {
           vel.z -= nz * vn * 1.2;
         }
       }
+    };
+
+    const cols = this.arena.colliders;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      pushFromSphere(c.x, c.y, c.z, c.radius);
     }
+    const structs = this.arena.destructibles;
+    for (let i = 0; i < structs.length; i++) {
+      const s = structs[i];
+      if (!s.alive) continue;
+      pushFromSphere(s.position.x, s.position.y, s.position.z, s.radius);
+    }
+
     // Soft orbital sector bounds
     pos.x = THREE.MathUtils.clamp(pos.x, -215, 215);
     pos.y = THREE.MathUtils.clamp(pos.y, -72, 84);
@@ -963,8 +1306,12 @@ export class StarlightEngine {
       this.propulsionSpool = Math.max(0, this.propulsionSpool - dt * 1.65);
     }
 
+    const berserkActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk';
+
     // Energy management for Shift afterburner
-    if (wantBoost) {
+    if (berserkActive) {
+      this.energy = this.maxEnergy;
+    } else if (wantBoost) {
       this.energy = Math.max(0, this.energy - dt * (this.form === 'ship' ? 24 : 30));
     } else {
       this.energy = Math.min(this.maxEnergy, this.energy + dt * (isThrusting ? 14 : 24));
@@ -989,12 +1336,14 @@ export class StarlightEngine {
       _v1.normalize();
     }
 
-    // Effective max speed & acceleration (Starfighter gets +62% speed boost!)
-    const cruiseMax = spec.baseSpeed * mod.speedMult;
-    const boostMax = spec.boostSpeed * mod.speedMult;
+    // Effective max speed & acceleration (Starfighter gets +62% speed boost, Berserk adds +38%)
+    const speedBonus = berserkActive ? 1.38 : 1.0;
+    const cruiseMax = spec.baseSpeed * mod.speedMult * speedBonus;
+    const boostMax = spec.boostSpeed * mod.speedMult * speedBonus;
     const targetMaxSpeed = wantBoost ? boostMax : cruiseMax;
     const spoolFactor = 0.35 + this.propulsionSpool * 0.65;
-    const accel = (wantBoost ? 96 : 58) * (this.form === 'ship' ? 1.25 : 1.0) * spoolFactor;
+    const accel =
+      (wantBoost ? 96 : 58) * (this.form === 'ship' ? 1.25 : 1.0) * spoolFactor * speedBonus;
 
     if (_v1.lengthSq() > 0.001) {
       this.playerVel.addScaledVector(_v1, accel * dt);
@@ -1012,7 +1361,7 @@ export class StarlightEngine {
       );
     }
 
-    // Apply displacement + orbital cover collision
+    // Apply displacement + orbital cover & floating structure collision
     this.playerPos.addScaledVector(this.playerVel, dt);
     this.resolveSphereColliders(this.playerPos, this.playerVel, 2.3);
 
@@ -1025,17 +1374,20 @@ export class StarlightEngine {
     _e1.set(this.playerPitch * (this.form === 'ship' ? 0.85 : 0.32), this.playerYaw, 0, 'YXZ');
     this.playerRig.root.quaternion.setFromEuler(_e1);
 
-    this.recoil = THREE.MathUtils.damp(this.recoil, 0, 14, dt);
+    this.recoil = THREE.MathUtils.damp(this.recoil, 0, 18, dt);
+    this.cameraRecoil = THREE.MathUtils.damp(this.cameraRecoil, 0, 22, dt);
+    const activeSkillAura = this.skillActiveTimer > 0 ? spec.skill.colorHex : 0;
     this.playerRig.applyMorph(
       this.morphT,
       this.elapsed,
       Math.min(1, curSpeed / Math.max(1, cruiseMax)),
-      wantBoost ? 1 : 0,
+      wantBoost || berserkActive ? 1 : 0,
       this.playerRoll,
       this.recoil,
       moveUp > 0.1,
       moveUp < -0.1,
       this.shield / Math.max(1, this.maxShield),
+      activeSkillAura,
     );
 
     // Shield regeneration + Base Hangar repair
@@ -1051,22 +1403,34 @@ export class StarlightEngine {
     }
 
     // Smooth camera choreography (3rd-person chase vs 1st-person visor cockpit)
-    const targetFov = wantBoost ? 82 : this.form === 'ship' ? 74 : 67;
+    const targetFov = berserkActive
+      ? 84
+      : wantBoost
+        ? 82
+        : this.form === 'ship'
+          ? 74
+          : 67;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
       this.camera.updateProjectionMatrix();
     }
 
+    const recoilKick = this.cameraRecoil * 0.0085;
     if (this.cameraMode === 'first') {
       this.playerRig.root.visible = false;
       _vCamTarget.copy(this.playerPos).addScaledVector(_vUp, 0.75).addScaledVector(_vForward, 0.8);
       this.camera.position.copy(_vCamTarget);
       _vLookAt.copy(_vCamTarget).addScaledVector(_vForward, 80);
       this.camera.lookAt(_vLookAt);
+      this.camera.rotateX(recoilKick);
     } else {
       this.playerRig.root.visible = true;
-      const fit = Math.max(1, .84 / this.camera.aspect);
-      const camBack = (THREE.MathUtils.lerp(11.5, 11.2, this.morphT) + (wantBoost ? 1.6 : 0)) * fit;
+      const fit = Math.max(1, 0.84 / this.camera.aspect);
+      const camBack =
+        (THREE.MathUtils.lerp(11.5, 11.2, this.morphT) +
+          (wantBoost ? 1.6 : 0) +
+          this.cameraRecoil * 0.42) *
+        fit;
       const camUp = THREE.MathUtils.lerp(3.04, 4.3, this.morphT) * Math.sqrt(fit);
       _vCamTarget
         .copy(this.playerPos)
@@ -1084,68 +1448,280 @@ export class StarlightEngine {
       this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _vLookAt.y, 16, dt);
       this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _vLookAt.z, 16, dt);
       this.camera.lookAt(this.camCurrentLook);
-      this.camera.rotateZ(this.playerRoll * .13);
+      this.camera.rotateX(recoilKick);
+      this.camera.rotateZ(this.playerRoll * 0.13);
     }
 
-    // Weapon heat cooling & firing
-    const coolingRate = this.overheated ? 26 : 32;
-    this.weaponHeat = Math.max(0, this.weaponHeat - dt * coolingRate);
-    if (this.overheated && this.weaponHeat <= 18) {
+    // Weapon heat cooling & high-RPM full-auto rapid firing
+    if (berserkActive) {
+      this.weaponHeat = 0;
       this.overheated = false;
+    } else {
+      const coolingRate = this.overheated ? 34 : 44;
+      this.weaponHeat = Math.max(0, this.weaponHeat - dt * coolingRate);
+      if (this.overheated && this.weaponHeat <= 18) {
+        this.overheated = false;
+      }
     }
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     const wantsFire =
       (this.firing || this.touchFire) && !this.shopOpen && this.phase === 'playing';
     if (wantsFire && !this.overheated && this.fireCooldown <= 0) {
-      const fireRate = spec.baseFireRate * mod.fireRateMult;
+      const fireRate = spec.baseFireRate * mod.fireRateMult * (berserkActive ? 1.55 : 1.0);
       this.fireCooldown = 1 / fireRate;
-      const dmg = spec.baseDamage * mod.damageMult;
+      const dmg = spec.baseDamage * mod.damageMult * (berserkActive ? 1.45 : 1.0);
       const spread = spec.spreadRad * mod.spreadMult;
+      this.shotCounter += 1;
 
-      // Compute world aim target point straight down camera center crosshair
-      _v1.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(_vLookAt), 260);
+      // Compute crosshair convergence point in world space (converges cleanly onto aimed enemies/structures!)
+      const camDir = this.camera.getWorldDirection(_vLookAt);
+      let aimDist = 240;
+      for (let uIdx = 0; uIdx < this.aiUnits.length; uIdx++) {
+        const u = this.aiUnits[uIdx];
+        if (!u.alive || u.team !== 'red') continue;
+        _v2.copy(u.pos).sub(this.camera.position);
+        const along = _v2.dot(camDir);
+        if (along > 8 && along < aimDist) {
+          const perpSq = _v2.lengthSq() - along * along;
+          const lockR = u.hitRadius + 2.4;
+          if (perpSq < lockR * lockR) {
+            aimDist = along;
+          }
+        }
+      }
+      for (let sIdx = 0; sIdx < this.arena.destructibles.length; sIdx++) {
+        const s = this.arena.destructibles[sIdx];
+        if (!s.alive) continue;
+        _v2.copy(s.position).sub(this.camera.position);
+        const along = _v2.dot(camDir);
+        if (along > 8 && along < aimDist) {
+          const perpSq = _v2.lengthSq() - along * along;
+          const lockR = s.radius + 1.5;
+          if (perpSq < lockR * lockR) {
+            aimDist = along;
+          }
+        }
+      }
+      _v1.copy(this.camera.position).addScaledVector(camDir, aimDist);
       this.playerRig.root.updateMatrixWorld(true);
-      const muzzleNode = this.altMuzzle ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight;
-      this.altMuzzle = !this.altMuzzle;
-      muzzleNode.getWorldPosition(_v2);
+
+      const fireFromNode = (
+        muzzleNode: THREE.Object3D,
+        kind: ProjectileVisualKind,
+        shotDmg: number,
+        shotSpeed: number,
+        drawBeamColor?: number,
+      ) => {
+        muzzleNode.getWorldPosition(_v2);
+        _v3.copy(_v1).sub(_v2).normalize();
+        _v3.x += (Math.random() - 0.5) * spread * 2;
+        _v3.y += (Math.random() - 0.5) * spread * 2;
+        _v3.z += (Math.random() - 0.5) * spread * 2;
+        _v3.normalize();
+        this.spawnProjectile(_v2, _v3, shotSpeed, shotDmg, 'blue', true, '你', kind);
+        if (drawBeamColor !== undefined) {
+          const beamEnd = _v2.clone().addScaledVector(_v3, Math.min(aimDist, 145));
+          this.spawnBeamStreak(_v2, beamEnd, drawBeamColor, kind === 'prism' ? 0.24 : 0.19, 0.085);
+        }
+      };
+
+      const style = spec.weaponStyle;
+      let isBladeWaveShot = false;
+      let flashColor = 0x7cdfff;
+
+      if (style === 'blade_smg') {
+        isBladeWaveShot = berserkActive || this.shotCounter % 3 === 0;
+        const node = this.altMuzzle ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight;
+        this.altMuzzle = !this.altMuzzle;
+        if (isBladeWaveShot) {
+          flashColor = berserkActive ? 0xfbbf24 : 0x5efce8;
+          fireFromNode(node, 'blade', dmg * 1.45, spec.projectileSpeed * 0.92);
+        } else {
+          flashColor = 0x38f8d4;
+          fireFromNode(node, 'bolt', dmg, spec.projectileSpeed);
+        }
+      } else if (style === 'laser_emp') {
+        flashColor = 0xc084fc;
+        const node =
+          this.form === 'ship'
+            ? this.altMuzzle
+              ? this.playerRig.muzzleLeft
+              : this.playerRig.muzzleRight
+            : this.playerRig.muzzleRight;
+        this.altMuzzle = !this.altMuzzle;
+        fireFromNode(node, 'emp', dmg, spec.projectileSpeed, 0xa855f7);
+      } else if (style === 'gatling_shield') {
+        flashColor = 0xffb84d;
+        const node =
+          this.form === 'ship'
+            ? this.altMuzzle
+              ? this.playerRig.muzzleLeft
+              : this.playerRig.muzzleRight
+            : this.playerRig.muzzleRight;
+        this.altMuzzle = !this.altMuzzle;
+        fireFromNode(node, 'gatling', dmg, spec.projectileSpeed);
+      } else if (style === 'prism_array') {
+        flashColor = 0x9ff6ff;
+        // Twin simultaneous prism laser salvo!
+        fireFromNode(
+          this.playerRig.muzzleLeft,
+          'prism',
+          dmg * 0.62,
+          spec.projectileSpeed,
+          0x67e8f9,
+        );
+        fireFromNode(
+          this.playerRig.muzzleRight,
+          'prism',
+          dmg * 0.62,
+          spec.projectileSpeed,
+          0x67e8f9,
+        );
+      } else {
+        // autocannon
+        flashColor = 0x5ee6ff;
+        if (this.form === 'ship' && this.shotCounter % 2 === 0) {
+          fireFromNode(this.playerRig.muzzleLeft, 'bolt', dmg * 0.56, spec.projectileSpeed);
+          fireFromNode(this.playerRig.muzzleRight, 'bolt', dmg * 0.56, spec.projectileSpeed);
+        } else {
+          const node =
+            this.form === 'ship'
+              ? this.altMuzzle
+                ? this.playerRig.muzzleLeft
+                : this.playerRig.muzzleRight
+              : this.playerRig.muzzleRight;
+          this.altMuzzle = !this.altMuzzle;
+          fireFromNode(node, 'bolt', dmg, spec.projectileSpeed);
+        }
+      }
+
+      // Punchy muzzle glow & tactile recoil feedback
+      this.muzzleLight.color.setHex(flashColor);
+      this.muzzleGlow.material.color.setHex(flashColor);
       this.muzzleGlow.position.copy(_v2);
       this.muzzleLight.position.copy(_v2);
-      this.muzzleLight.intensity = 38;
-
-      // Fire direction from muzzle toward crosshair focus + weapon accuracy spread
-      _v3.copy(_v1).sub(_v2).normalize();
-      _v3.x += (Math.random() - 0.5) * spread * 2;
-      _v3.y += (Math.random() - 0.5) * spread * 2;
-      _v3.z += (Math.random() - 0.5) * spread * 2;
-      _v3.normalize();
-
-      this.spawnProjectile(
-        _v2,
-        _v3,
-        spec.projectileSpeed,
-        dmg,
-        'blue',
-        true,
-        '你',
-        spec.weaponStyle === 'rail' || spec.weaponStyle === 'omega',
-      );
+      this.muzzleLight.intensity = 44;
       this.recoil = 1;
-      this.weaponHeat = Math.min(100, this.weaponHeat + (this.form === 'ship' ? 4.8 : 7.5));
-      if (this.weaponHeat >= 99.5) {
-        this.overheated = true;
+      this.cameraRecoil = Math.min(1, this.cameraRecoil + (style === 'gatling_shield' ? 0.52 : 0.36));
+
+      if (!berserkActive) {
+        const heatGain = spec.heatPerShot * (this.form === 'ship' ? 0.76 : 1.0);
+        this.weaponHeat = Math.min(100, this.weaponHeat + heatGain);
+        if (this.weaponHeat >= 99.5) {
+          this.overheated = true;
+        }
       }
-      this.audio.playWeaponFire(this.form, spec.weaponStyle);
+      this.audio.playWeaponFire(this.form, style, isBladeWaveShot);
     }
 
     // Update audio propulsion hum
     this.audio.updatePropulsion(
       Math.min(1, curSpeed / Math.max(1, cruiseMax)),
       this.propulsionSpool,
-      wantBoost,
+      wantBoost || berserkActive,
       this.form,
       true,
     );
+  }
+
+  private updateActiveSkill(dt: number): void {
+    // Expanding 3D skill shockwave dome animation
+    if (this.skillWaveMaxAge > 0 && this.skillWaveMesh.visible) {
+      this.skillWaveAge += dt;
+      if (this.skillWaveAge >= this.skillWaveMaxAge) {
+        this.skillWaveMesh.visible = false;
+      } else {
+        const p = this.skillWaveAge / this.skillWaveMaxAge;
+        const ease = 1 - Math.pow(1 - p, 3);
+        this.skillWaveMesh.position.copy(this.playerPos);
+        this.skillWaveMesh.scale.setScalar(2 + this.skillWaveMaxRadius * ease);
+        this.skillWaveMat.opacity = (1 - p) * 0.42;
+      }
+    }
+
+    if (this.skillActiveTimer <= 0 || !this.skillActiveKind) {
+      this.orbitalBeamGroup.visible = false;
+      return;
+    }
+
+    this.skillActiveTimer = Math.max(0, this.skillActiveTimer - dt);
+    this.skillEffectTick += dt;
+
+    if (this.skillActiveKind === 'heal') {
+      if (this.skillEffectTick >= 0.4) {
+        this.skillEffectTick = 0;
+        this.hp = Math.min(this.maxHp, this.hp + 16);
+        this.shield = Math.min(this.maxShield, this.shield + 20);
+        for (const u of this.aiUnits) {
+          if (!u.alive || u.team !== 'blue') continue;
+          if (u.pos.distanceTo(this.playerPos) <= 68) {
+            u.hp = Math.min(u.maxHp, u.hp + 20);
+            u.shield = Math.min(u.maxShield, u.shield + 18);
+          }
+        }
+      }
+    } else if (this.skillActiveKind === 'fortress') {
+      if (this.skillEffectTick >= 0.5) {
+        this.skillEffectTick = 0;
+        for (const u of this.aiUnits) {
+          if (!u.alive || u.team !== 'red') continue;
+          const dist = u.pos.distanceTo(this.playerPos);
+          if (dist <= 30) {
+            this.damageAiUnit(u, 24, true, '你', false);
+            _v1.copy(u.pos).sub(this.playerPos).normalize();
+            u.vel.addScaledVector(_v1, 22);
+          }
+        }
+      }
+    } else if (this.skillActiveKind === 'orbital') {
+      // Giant 240m piercing orbital hyper-beam aligned straight down camera aim!
+      const aimDir = this.camera.getWorldDirection(_v1);
+      _v2.copy(this.playerPos).addScaledVector(aimDir, 4.2);
+      this.orbitalBeamGroup.position.copy(_v2);
+      _v3.copy(_v2).addScaledVector(aimDir, 50);
+      this.orbitalBeamGroup.lookAt(_v3);
+      const pulse = 1 + Math.sin(this.elapsed * 42) * 0.16;
+      this.orbitalBeamGroup.scale.set(pulse, pulse, 1);
+      this.orbitalBeamGroup.visible = this.respawnTimer <= 0;
+
+      if (this.skillEffectTick >= 0.12 && this.respawnTimer <= 0) {
+        this.skillEffectTick = 0;
+        const beamLen = 240;
+        const beamRadius = 14.5;
+        for (const u of this.aiUnits) {
+          if (!u.alive || u.team !== 'red') continue;
+          _v3.copy(u.pos).sub(_v2);
+          const along = _v3.dot(aimDir);
+          if (along > 0 && along < beamLen) {
+            const perpSq = _v3.lengthSq() - along * along;
+            if (perpSq < beamRadius * beamRadius) {
+              this.damageAiUnit(u, 36, true, '你', false);
+              this.spawnBurst(u.pos, 0xf43f5e, 3.6, 0.25);
+            }
+          }
+        }
+        for (const s of this.arena.destructibles) {
+          if (!s.alive) continue;
+          _v3.copy(s.position).sub(_v2);
+          const along = _v3.dot(aimDir);
+          if (along > 0 && along < beamLen) {
+            const perpSq = _v3.lengthSq() - along * along;
+            const r = beamRadius + s.radius;
+            if (perpSq < r * r) {
+              this.damageStructure(s, 44, true);
+              this.spawnBurst(s.position, 0xfb7185, 4.2, 0.28);
+            }
+          }
+        }
+      }
+    }
+
+    if (this.skillActiveTimer <= 0) {
+      this.skillActiveKind = null;
+      this.orbitalBeamGroup.visible = false;
+      this.emitHud();
+    }
   }
 
   private pickStrategicPoint(team: TeamId): ControlPointId {
@@ -1251,7 +1827,11 @@ export class StarlightEngine {
       }
 
       const mod = FORM_MODIFIERS[u.form];
-      const maxSpeed = (u.kind === 'ace' ? spec.baseSpeed * 0.86 : 19.5) * mod.speedMult;
+      if (u.jamTimer > 0) {
+        u.jamTimer = Math.max(0, u.jamTimer - dt);
+      }
+      const jamSpeedMult = u.jamTimer > 0 ? 0.35 : 1.0;
+      const maxSpeed = (u.kind === 'ace' ? spec.baseSpeed * 0.86 : 19.5) * mod.speedMult * jamSpeedMult;
       const desiredSpeed = distToSlot < 10 ? maxSpeed * 0.45 : maxSpeed;
       u.vel.x = THREE.MathUtils.damp(u.vel.x, _v1.x * desiredSpeed, 2.8, dt);
       u.vel.y = THREE.MathUtils.damp(u.vel.y, _v1.y * desiredSpeed, 2.8, dt);
@@ -1282,7 +1862,7 @@ export class StarlightEngine {
 
       u.recoil = THREE.MathUtils.damp(u.recoil, 0, 12, dt);
       if (u.rigAce) {
-        u.rigAce.setDetail(u.pos.distanceToSquared(this.camera.position) < 72*72, u.morphT);
+        u.rigAce.setDetail(u.pos.distanceToSquared(this.camera.position) < 72 * 72, u.morphT);
         u.rigAce.applyMorph(
           u.morphT,
           this.elapsed + i,
@@ -1293,6 +1873,7 @@ export class StarlightEngine {
           u.vel.y > 4,
           u.vel.y < -4,
           u.shield / Math.max(1, u.maxShield),
+          u.jamTimer > 0 ? 0xa855f7 : 0,
         );
       } else if (u.rigTrooper) {
         const fl = 0.75 + Math.sin(this.elapsed * 28 + i) * 0.25;
@@ -1300,9 +1881,15 @@ export class StarlightEngine {
         u.rigTrooper.plumeR.scale.set(1, fl, 1);
       }
 
-      // AI Combat Firing
+      // AI Combat Firing (disabled while EMP-jammed)
       u.fireCooldown -= dt;
-      if (enemyPos && enemyDist < 105 && u.fireCooldown <= 0 && this.phase === 'playing') {
+      if (
+        enemyPos &&
+        enemyDist < 105 &&
+        u.fireCooldown <= 0 &&
+        u.jamTimer <= 0 &&
+        this.phase === 'playing'
+      ) {
         const isAce = u.kind === 'ace';
         u.fireCooldown = isAce
           ? (u.form === 'ship' ? 0.36 : 0.62) + Math.random() * 0.25
@@ -1317,7 +1904,7 @@ export class StarlightEngine {
         _v3.z += (Math.random() - 0.5) * aiSpread * 2;
         _v3.normalize();
 
-        const dmg = isAce ? spec.baseDamage * 0.48 : 9.5;
+        const dmg = isAce ? spec.baseDamage * 0.58 : 9.5;
         this.spawnProjectile(
           _v2,
           _v3,
@@ -1326,7 +1913,7 @@ export class StarlightEngine {
           u.team,
           false,
           u.callsign,
-          false,
+          'bolt',
         );
         u.recoil = 0.85;
       }
@@ -1341,12 +1928,15 @@ export class StarlightEngine {
     }
     const spec = getUnitSpec(this.chassisId);
     const mod = FORM_MODIFIERS[this.form];
-    // Mecha form defense bonus significantly reduces incoming damage!
-    const totalMitigation = Math.min(0.68, spec.defenseRating + mod.defenseBonus);
+    // Fortress skill boosts total damage mitigation to 85%!
+    const fortressActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'fortress';
+    const totalMitigation = fortressActive
+      ? 0.85
+      : Math.min(0.68, spec.defenseRating + mod.defenseBonus);
     let dmg = rawDmg * (1 - totalMitigation);
 
     this.shieldRegenDelay = 3.2;
-    this.damageFlash = 0.85;
+    this.damageFlash = fortressActive ? 0.28 : 0.85;
 
     if (this.shield > 0) {
       const absorbed = Math.min(this.shield, dmg);
@@ -1359,6 +1949,9 @@ export class StarlightEngine {
     if (this.hp <= 0) {
       this.deaths += 1;
       this.respawnTimer = 4.5;
+      this.skillActiveTimer = 0;
+      this.skillActiveKind = null;
+      this.orbitalBeamGroup.visible = false;
       this.playerRig.root.visible = false;
       this.spawnBurst(this.playerPos, 0x38bdf8, 8.5, 0.7);
       this.audio.playExplosion(1);
@@ -1366,7 +1959,14 @@ export class StarlightEngine {
     }
   }
 
-  private damageAiUnit(unit: AiUnitEntity, rawDmg: number, fromPlayer: boolean, attackerName: string): void {
+  private damageAiUnit(
+    unit: AiUnitEntity,
+    rawDmg: number,
+    fromPlayer: boolean,
+    attackerName: string,
+    grantSkillCharge = true,
+    isEmpShot = false,
+  ): void {
     if (!unit.alive) return;
     const spec = getUnitSpec(unit.chassisId);
     const mod = FORM_MODIFIERS[unit.form];
@@ -1376,16 +1976,17 @@ export class StarlightEngine {
 
     unit.shieldDelay = 3.4;
     if (unit.shield > 0) {
-      const absorbed = Math.min(unit.shield, dmg);
+      const shieldMult = isEmpShot ? 1.35 : 1.0;
+      const absorbed = Math.min(unit.shield, dmg * shieldMult);
       unit.shield -= absorbed;
-      dmg -= absorbed;
+      dmg = Math.max(0, dmg - absorbed / shieldMult);
     }
     if (dmg > 0) {
       unit.hp -= dmg;
     }
 
     if (fromPlayer) {
-      this.hitFlash = 0.8;
+      this.hitFlash = 0.85;
     }
 
     if (unit.hp <= 0) {
@@ -1417,11 +2018,99 @@ export class StarlightEngine {
         this.killBannerTimer = 2.4;
         this.audio.playHitMarker(true, isAce);
         this.pushFeed(`你 击毁了 ${unit.callsign} (+${reward} 积分)`, isAce ? 'gold' : 'blue');
+        if (grantSkillCharge) {
+          this.gainSkillCharge(isAce ? 2 : 1);
+        }
       } else if (unit.kind === 'ace') {
         this.pushFeed(`${attackerName} 击毁了 ${unit.callsign}`, unit.team === 'red' ? 'blue' : 'red');
       }
     } else if (fromPlayer) {
       this.audio.playHitMarker(false, false);
+    }
+  }
+
+  private damageStructure(s: DestructibleStructureNode, rawDmg: number, fromPlayer: boolean): void {
+    if (!s.alive) return;
+    s.hp -= rawDmg;
+    s.hitFlash = 1;
+    if (fromPlayer) {
+      this.hitFlash = 0.78;
+    }
+    if (s.hp <= 0) {
+      s.alive = false;
+      s.hp = 0;
+      s.group.visible = false;
+      this.structuresDestroyed += 1;
+      this.spawnBurst(s.position, 0xff8b3d, 9.5, 0.72);
+      this.spawnBurst(s.position, s.baseEmissiveHex, 6.2, 0.5);
+      this.spawnDebris(s.position, s.baseEmissiveHex, 10);
+      const dist = this.playerPos.distanceTo(s.position);
+      if (dist < 190) {
+        this.audio.playExplosion(Math.max(0.25, 1 - dist / 200));
+      }
+
+      if (fromPlayer) {
+        this.audio.playHitMarker(true, true);
+        this.addScoreAndCredits(75);
+        this.gainSkillCharge(1);
+        if (s.kind === 'supply_buoy') {
+          this.shield = Math.min(this.maxShield, this.shield + 65);
+          this.energy = Math.min(this.maxEnergy, this.energy + 55);
+          this.killBanner = `摧毁浮空补给浮标 +75 积分 · 护盾能量补满`;
+          this.pushFeed(`摧毁浮空设施「${s.name}」(+75 积分，护盾与推进能量补充！)`, 'gold');
+        } else {
+          this.shield = Math.min(this.maxShield, this.shield + 25);
+          this.killBanner = `摧毁浮空设施「${s.name}」 +75 积分`;
+          this.pushFeed(`你摧毁了浮空设施「${s.name}」(+75 积分)`, 'gold');
+        }
+        this.killBannerTimer = 2.4;
+      }
+    } else if (fromPlayer) {
+      this.audio.playHitMarker(false, false);
+    }
+  }
+
+  private updateStructuresCombat(dt: number): void {
+    if (this.phase !== 'playing') return;
+    for (let i = 0; i < this.arena.destructibles.length; i++) {
+      const s = this.arena.destructibles[i];
+      if (!s.alive || s.kind !== 'sentry_turret') continue;
+      s.fireCooldown -= dt;
+      if (s.fireCooldown > 0) continue;
+
+      let targetPos: THREE.Vector3 | null = null;
+      let bestDist = 96;
+      if (this.respawnTimer <= 0) {
+        const dp = s.position.distanceTo(this.playerPos);
+        if (dp < bestDist && this.playerPos.distanceTo(this.arena.blueBasePos) > this.arena.baseSafeRadius) {
+          bestDist = dp;
+          targetPos = this.playerPos;
+        }
+      }
+      if (!targetPos) {
+        for (let j = 0; j < this.aiUnits.length; j++) {
+          const u = this.aiUnits[j];
+          if (!u.alive || u.team !== 'blue') continue;
+          const d = s.position.distanceTo(u.pos);
+          if (d < bestDist) {
+            bestDist = d;
+            targetPos = u.pos;
+          }
+        }
+      }
+
+      if (targetPos) {
+        s.fireCooldown = 1.15 + Math.random() * 0.45;
+        _v2.copy(s.position);
+        _v3.copy(targetPos).sub(_v2).normalize();
+        _v3.x += (Math.random() - 0.5) * 0.08;
+        _v3.y += (Math.random() - 0.5) * 0.08;
+        _v3.z += (Math.random() - 0.5) * 0.08;
+        _v3.normalize();
+        this.spawnProjectile(_v2, _v3, 170, 11, 'red', false, s.name, 'bolt');
+      } else {
+        s.fireCooldown = 0.5;
+      }
     }
   }
 
@@ -1440,7 +2129,7 @@ export class StarlightEngine {
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
 
-      // Check collider obstacles
+      // Check solid arena collider obstacles
       let hitSomething = false;
       for (let cIdx = 0; cIdx < this.arena.colliders.length; cIdx++) {
         const c = this.arena.colliders[cIdx];
@@ -1454,6 +2143,31 @@ export class StarlightEngine {
         }
       }
       if (hitSomething) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+
+      // Check hit on destructible floating structures!
+      let hitStruct = false;
+      for (let sIdx = 0; sIdx < this.arena.destructibles.length; sIdx++) {
+        const s = this.arena.destructibles[sIdx];
+        if (!s.alive) continue;
+        const r = s.radius + p.hitRadius;
+        if (p.pos.distanceToSquared(s.position) < r * r) {
+          this.damageStructure(s, p.damage, p.ownerIsPlayer);
+          this.spawnBurst(p.pos, p.kind === 'gatling' ? 0xffb84d : 0x38e8ff, 2.5, 0.24);
+          if (p.pierce) {
+            _v1.copy(p.vel).normalize();
+            p.pos.addScaledVector(_v1, r * 1.9);
+            p.mesh.position.copy(p.pos);
+          } else {
+            hitStruct = true;
+          }
+          break;
+        }
+      }
+      if (hitStruct) {
         p.active = false;
         p.mesh.visible = false;
         continue;
@@ -1475,15 +2189,68 @@ export class StarlightEngine {
       for (let uIdx = 0; uIdx < this.aiUnits.length; uIdx++) {
         const u = this.aiUnits[uIdx];
         if (!u.alive || u.team === p.team) continue;
-        const r = u.hitRadius + (p.ownerIsPlayer ? 1.15 : 0.45);
+        const r = u.hitRadius + p.hitRadius;
         if (p.pos.distanceToSquared(u.pos) < r * r) {
-          this.damageAiUnit(u, p.damage, p.ownerIsPlayer, p.ownerName);
-          this.spawnBurst(p.pos, p.team === 'blue' ? 0x38e8ff : 0xff5a36, 2.1, 0.24);
-          p.active = false;
-          p.mesh.visible = false;
+          this.damageAiUnit(u, p.damage, p.ownerIsPlayer, p.ownerName, true, p.kind === 'emp');
+          const hitColor =
+            p.team === 'red'
+              ? 0xff5a36
+              : p.kind === 'gatling'
+                ? 0xffcb57
+                : p.kind === 'emp'
+                  ? 0xc084fc
+                  : p.kind === 'blade'
+                    ? 0x5efce8
+                    : 0x38e8ff;
+          this.spawnBurst(p.pos, hitColor, p.kind === 'blade' ? 3.0 : 2.1, 0.24);
+          if (p.pierce) {
+            // Crescent blade wave slices through target and continues forward!
+            _v1.copy(p.vel).normalize();
+            p.pos.addScaledVector(_v1, u.hitRadius * 2.1);
+            p.mesh.position.copy(p.pos);
+          } else {
+            p.active = false;
+            p.mesh.visible = false;
+          }
           break;
         }
       }
+    }
+  }
+
+  private updateBeamStreaks(dt: number): void {
+    for (let i = this.beamStreaks.length - 1; i >= 0; i--) {
+      const b = this.beamStreaks[i];
+      b.age += dt;
+      if (b.age >= b.maxAge) {
+        this.scene.remove(b.mesh);
+        b.mat.dispose();
+        this.beamStreaks.splice(i, 1);
+        continue;
+      }
+      const p = b.age / b.maxAge;
+      b.mat.opacity = (1 - p) * 0.92;
+    }
+  }
+
+  private updateDebris(dt: number): void {
+    for (let i = this.debrisChunks.length - 1; i >= 0; i--) {
+      const d = this.debrisChunks[i];
+      d.age += dt;
+      if (d.age >= d.maxAge) {
+        this.scene.remove(d.mesh);
+        d.mat.dispose();
+        this.debrisChunks.splice(i, 1);
+        continue;
+      }
+      d.mesh.position.addScaledVector(d.vel, dt);
+      d.vel.multiplyScalar(Math.exp(-0.55 * dt));
+      d.mesh.rotation.x += d.rotVel.x * dt;
+      d.mesh.rotation.y += d.rotVel.y * dt;
+      d.mesh.rotation.z += d.rotVel.z * dt;
+      const fade = 1 - d.age / d.maxAge;
+      d.mat.opacity = Math.min(1, fade * 1.4);
+      d.mat.emissiveIntensity = fade * 1.2;
     }
   }
 
@@ -1660,6 +2427,27 @@ export class StarlightEngine {
         distance: Math.round(dist),
         kind: u.kind === 'ace' ? 'enemy_ace' : 'enemy_trooper',
         hpRatio: Math.max(0, (u.hp + u.shield) / Math.max(1, u.maxHp + u.maxShield)),
+        jammed: u.jamTimer > 0,
+      });
+    }
+
+    // Nearby or damaged Destructible Floating Structures
+    for (const s of this.arena.destructibles) {
+      if (!s.alive) continue;
+      const dist = this.playerPos.distanceTo(s.position);
+      if (dist > 125 && s.hp >= s.maxHp) continue;
+      _v1.copy(s.position);
+      _v1.y += s.radius + 1.8;
+      const sp = projectWorld(_v1);
+      if (!sp.visible || sp.x < 0.05 || sp.x > 0.95 || sp.y < 0.08 || sp.y > 0.92) continue;
+      markers.push({
+        id: s.id,
+        label: s.name,
+        x: sp.x,
+        y: sp.y,
+        distance: Math.round(dist),
+        kind: 'structure',
+        hpRatio: Math.max(0, s.hp / Math.max(1, s.maxHp)),
       });
     }
 
@@ -1690,6 +2478,12 @@ export class StarlightEngine {
     blips.push({ ...bb, kind: 'base_blue', label: '蓝' });
     const rb = toLocal(this.arena.redBasePos.x, this.arena.redBasePos.y, this.arena.redBasePos.z);
     blips.push({ ...rb, kind: 'base_red', label: '红' });
+
+    for (const s of this.arena.destructibles) {
+      if (!s.alive) continue;
+      const rel = toLocal(s.position.x, s.position.y, s.position.z);
+      blips.push({ ...rel, kind: 'structure' });
+    }
 
     for (const u of this.aiUnits) {
       if (!u.alive) continue;
@@ -1747,6 +2541,9 @@ export class StarlightEngine {
       }
     }
 
+    const spec = getUnitSpec(this.chassisId);
+    const skill = spec.skill;
+
     this.onHudUpdate({
       phase: this.phase,
       elapsedSec: this.elapsed,
@@ -1769,10 +2566,21 @@ export class StarlightEngine {
       propulsionState,
       isAscending: this.keys.has('Space') || this.touchAscend,
       isDescending: this.keys.has('KeyC') || this.touchDescend,
+      skillName: skill.name,
+      skillTag: skill.tag,
+      skillKind: skill.kind,
+      skillAccentCss: skill.accentCss,
+      skillKills: this.skillKills,
+      skillKillsRequired: skill.killsRequired,
+      skillReady: this.skillKills >= skill.killsRequired && this.skillActiveTimer <= 0,
+      skillActiveTimer: Number(this.skillActiveTimer.toFixed(1)),
+      skillDuration: skill.durationSec,
       credits: this.credits,
       totalScore: this.totalScore,
       trooperKills: this.trooperKills,
       aceKills: this.aceKills,
+      structuresDestroyed: this.structuresDestroyed,
+      structuresTotal: this.arena.destructibles.length,
       captures: this.captures,
       deaths: this.deaths,
       inBlueBase: this.respawnTimer > 0 || distToBase <= this.arena.baseSafeRadius,
@@ -1833,13 +2641,17 @@ export class StarlightEngine {
       if (this.killBannerTimer <= 0) this.killBanner = null;
     }
 
-    this.muzzleLight.intensity *= Math.exp(-28*dt);
+    this.muzzleLight.intensity *= Math.exp(-32 * dt);
     this.updatePlayer(dt);
-    this.muzzleGlow.visible = this.muzzleLight.intensity>1 && this.cameraMode==='third';
-    this.muzzleGlow.material.opacity = Math.min(1,this.muzzleLight.intensity*.033);
-    this.fx.update(dt,this.playerPos,this.playerVel);
+    this.updateActiveSkill(dt);
+    this.muzzleGlow.visible = this.muzzleLight.intensity > 1 && this.cameraMode === 'third';
+    this.muzzleGlow.material.opacity = Math.min(1, this.muzzleLight.intensity * 0.032);
+    this.fx.update(dt, this.playerPos, this.playerVel);
     this.updateAiUnits(dt);
+    this.updateStructuresCombat(dt);
     this.updateProjectiles(dt);
+    this.updateBeamStreaks(dt);
+    this.updateDebris(dt);
     this.updateBursts(dt);
     this.updateControlPoints(dt);
 
@@ -1900,9 +2712,19 @@ export class StarlightEngine {
     this.audio.dispose();
     this.textures.dispose();
     this.projGeoBlue.dispose();
+    this.projGeoBlade.dispose();
+    this.beamUnitGeo.dispose();
+    this.debrisGeo.dispose();
     this.projMatBlue.dispose();
     this.projMatRed.dispose();
-    this.projMatRail.dispose();
+    this.projMatLaser.dispose();
+    this.projMatGatling.dispose();
+    this.projMatBlade.dispose();
+    this.projMatEmp.dispose();
+    this.projMatPrism.dispose();
+    this.skillWaveMat.dispose();
+    this.orbitalBeamCoreMat.dispose();
+    this.orbitalBeamGlowMat.dispose();
     this.environment.dispose();
     this.sunLight.shadow.dispose();
 

@@ -23,12 +23,32 @@ export interface ControlPointSceneNode {
   gyroGroup: THREE.Group;
 }
 
+export interface DestructibleStructureNode {
+  id: string;
+  name: string;
+  kind: 'relay_pod' | 'sentry_turret' | 'supply_buoy';
+  group: THREE.Group;
+  position: THREE.Vector3;
+  baseY: number;
+  bobPhase: number;
+  radius: number;
+  maxHp: number;
+  hp: number;
+  alive: boolean;
+  hitFlash: number;
+  fireCooldown: number;
+  coreMat: THREE.MeshStandardMaterial;
+  baseEmissiveHex: number;
+  spinPart: THREE.Object3D;
+}
+
 export interface StarlightArenaResult {
   group: THREE.Group;
   blueBasePos: THREE.Vector3;
   redBasePos: THREE.Vector3;
   baseSafeRadius: number;
   controlPoints: ControlPointSceneNode[];
+  destructibles: DestructibleStructureNode[];
   colliders: ArenaSphereCollider[];
   skyDome: THREE.Mesh;
   starPoints: THREE.Points;
@@ -413,6 +433,134 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   placeRocks(asteroidTransforms.slice(0, coverCount), false);
   placeRocks(asteroidTransforms.slice(coverCount), true);
 
+  // 7. Destructible Small Floating Orbital Structures (16 pods/turrets/buoys across lanes)
+  const destructibles: DestructibleStructureNode[] = [];
+  const structSpecs: Array<{
+    kind: DestructibleStructureNode['kind'];
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+  }> = [
+    // Mid-lane & B approaches
+    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: -24, y: 12, z: -42 },
+    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 26, y: -8, z: -44 },
+    { kind: 'supply_buoy', name: '浮空能源补给坞', x: -22, y: -6, z: 46 },
+    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 24, y: 14, z: 48 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -48, y: 16, z: -8 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 48, y: -12, z: 10 },
+    // Around Point A (West High)
+    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: -94, y: 32, z: -38 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -136, y: 18, z: 34 },
+    { kind: 'supply_buoy', name: '浮空能源补给坞', x: -78, y: 18, z: 54 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: -84, y: 34, z: -76 },
+    // Around Point C (East Low)
+    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 96, y: -10, z: -40 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 138, y: -24, z: 32 },
+    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 76, y: -14, z: 58 },
+    { kind: 'relay_pod', name: '浮空轨道中继舱', x: 86, y: -22, z: -78 },
+    // Forward orbital outposts
+    { kind: 'sentry_turret', name: '红方浮空哨戒塔', x: 0, y: 26, z: -78 },
+    { kind: 'supply_buoy', name: '浮空能源补给坞', x: 0, y: -20, z: 82 },
+  ];
+
+  const structBodyGeo = new THREE.CylinderGeometry(2.6, 3.1, 6.2, 8);
+  const structCapGeo = new THREE.ConeGeometry(2.8, 2.2, 8);
+  const structWingGeo = new THREE.BoxGeometry(8.8, 0.35, 2.2);
+  const structRingGeo = new THREE.TorusGeometry(4.2, 0.34, 8, 20);
+  const structPodGeo = new THREE.BoxGeometry(1.7, 3.6, 1.7);
+  const structBarrelGeo = new THREE.CylinderGeometry(0.24, 0.28, 3.6, 8);
+  structBarrelGeo.rotateX(Math.PI / 2);
+
+  structSpecs.forEach((cfg, idx) => {
+    const sg = new THREE.Group();
+    sg.position.set(cfg.x, cfg.y, cfg.z);
+
+    const emissiveHex =
+      cfg.kind === 'sentry_turret' ? 0xf43f5e : cfg.kind === 'supply_buoy' ? 0x38bdf8 : 0xf59e0b;
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      emissive: emissiveHex,
+      emissiveIntensity: 0.9,
+      metalness: 0.45,
+      roughness: 0.25,
+    });
+
+    const coreBody = new THREE.Mesh(structBodyGeo, steelMat);
+    coreBody.castShadow = true;
+    coreBody.receiveShadow = true;
+    sg.add(coreBody);
+
+    const capTop = new THREE.Mesh(structCapGeo, darkTrussMat);
+    capTop.position.y = 4.2;
+    sg.add(capTop);
+
+    const capBot = new THREE.Mesh(structCapGeo, darkTrussMat);
+    capBot.rotation.x = Math.PI;
+    capBot.position.y = -4.2;
+    sg.add(capBot);
+
+    const spinPart = new THREE.Group();
+    sg.add(spinPart);
+
+    if (cfg.kind === 'sentry_turret') {
+      const ring = new THREE.Mesh(structRingGeo, darkTrussMat);
+      ring.rotation.x = Math.PI / 2;
+      spinPart.add(ring);
+      const eye = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), coreMat);
+      eye.position.y = 1.4;
+      spinPart.add(eye);
+      const bL = new THREE.Mesh(structBarrelGeo, darkTrussMat);
+      bL.position.set(-1.3, 0.4, 2.2);
+      spinPart.add(bL);
+      const bR = new THREE.Mesh(structBarrelGeo, darkTrussMat);
+      bR.position.set(1.3, 0.4, 2.2);
+      spinPart.add(bR);
+    } else if (cfg.kind === 'supply_buoy') {
+      const cell = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 4.4, 8), coreMat);
+      sg.add(cell);
+      for (let p = 0; p < 3; p++) {
+        const a = (p * Math.PI * 2) / 3;
+        const pod = new THREE.Mesh(structPodGeo, steelMat);
+        pod.position.set(Math.cos(a) * 3.4, 0, Math.sin(a) * 3.4);
+        pod.rotation.y = -a;
+        spinPart.add(pod);
+      }
+    } else {
+      // relay_pod with wide orbital solar wings
+      const wing1 = new THREE.Mesh(structWingGeo, darkTrussMat);
+      wing1.position.y = 0.8;
+      spinPart.add(wing1);
+      const wing2 = new THREE.Mesh(structWingGeo, steelMat);
+      wing2.position.y = -0.8;
+      wing2.rotation.y = Math.PI / 2;
+      spinPart.add(wing2);
+      const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.4, 0), coreMat);
+      beacon.position.y = 5.4;
+      sg.add(beacon);
+    }
+
+    group.add(sg);
+    destructibles.push({
+      id: `struct-${idx}`,
+      name: cfg.name,
+      kind: cfg.kind,
+      group: sg,
+      position: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
+      baseY: cfg.y,
+      bobPhase: idx * 0.9,
+      radius: 4.8,
+      maxHp: cfg.kind === 'sentry_turret' ? 210 : 165,
+      hp: cfg.kind === 'sentry_turret' ? 210 : 165,
+      alive: true,
+      hitFlash: 0,
+      fireCooldown: 1.5 + (idx % 4) * 0.6,
+      coreMat,
+      baseEmissiveHex: emissiveHex,
+      spinPart,
+    });
+  });
+
   const updateVisuals = (
     dt: number,
     elapsed: number,
@@ -441,6 +589,24 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       pt.coreMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
       pt.beaconMat.opacity = contested ? 0.24 + Math.sin(elapsed * 8) * 0.08 : owner === 'neutral' ? 0.14 : 0.22;
     }
+
+    for (const s of destructibles) {
+      if (!s.alive) continue;
+      s.position.y = s.baseY + Math.sin(elapsed * 1.25 + s.bobPhase) * 1.15;
+      s.group.position.copy(s.position);
+      s.spinPart.rotation.y += dt * (s.kind === 'sentry_turret' ? 0.95 : 0.45);
+      // Tilt slightly when damaged below 50%
+      const dmgRatio = 1 - s.hp / Math.max(1, s.maxHp);
+      s.group.rotation.z = dmgRatio * 0.26 * Math.sin(s.bobPhase);
+      if (s.hitFlash > 0) {
+        s.hitFlash = Math.max(0, s.hitFlash - dt * 5);
+        s.coreMat.emissive.setHex(s.hitFlash > 0.25 ? 0xffffff : s.baseEmissiveHex);
+        s.coreMat.emissiveIntensity = 0.9 + s.hitFlash * 2.4;
+      } else {
+        s.coreMat.emissive.setHex(s.baseEmissiveHex);
+        s.coreMat.emissiveIntensity = 0.9;
+      }
+    }
   };
 
   return {
@@ -449,6 +615,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     redBasePos,
     baseSafeRadius,
     controlPoints,
+    destructibles,
     colliders,
     skyDome,
     starPoints,

@@ -328,6 +328,7 @@ export interface TransformableUnitRig {
     ascend: boolean,
     descend: boolean,
     shieldRatio: number,
+    skillAuraColor?: number | null,
   ) => void;
 }
 
@@ -595,8 +596,33 @@ export function buildTransformableUnit(
   rightArm.position.set(1.05, 0.48, 0);
   chassisPivot.add(rightArm);
 
-  const barrelLen = spec.weaponStyle === 'rail' ? 2.55 : spec.weaponStyle === 'heavy' ? 1.95 : 1.7;
+  const barrelLen =
+    spec.weaponStyle === 'laser_emp'
+      ? 2.45
+      : spec.weaponStyle === 'gatling_shield'
+        ? 2.05
+        : spec.weaponStyle === 'prism_array'
+          ? 2.15
+          : 1.75;
   const pauldronScale = spec.wingStyle === 'fortress' ? 1.28 : spec.wingStyle === 'swept' ? 0.82 : 1;
+
+  const holoShieldMat = new THREE.MeshBasicMaterial({
+    color: glowTint,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const bladeEdgeMat = new THREE.MeshBasicMaterial({
+    color: glowTint,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const rotaryGroups: THREE.Group[] = [];
+  const empRings: THREE.Mesh[] = [];
 
   const buildArm = (armGroup: THREE.Group, side: -1 | 1): THREE.Object3D => {
     put(armGroup, sph(0.22, 12, 8), darkMat, 0, 0.02, 0);
@@ -643,27 +669,138 @@ export function buildTransformableUnit(
     const bx = side * 0.14;
     const by = -0.76;
     const style = spec.weaponStyle;
-    if (style === 'heavy') {
-      put(armGroup, cyl(0.18, 0.26, barrelLen * 0.92, 12), darkMat, bx, by, -1.05 - barrelLen * 0.22, Math.PI / 2, 0, 0, true);
-      put(armGroup, cone(0.32, 0.28, 10), accentMat, bx, by, -0.95 - barrelLen * 0.72, Math.PI / 2);
-      put(armGroup, tor(0.22, 0.04, 6, 14), frameMat, bx, by + 0.02, -0.7, 0, Math.PI / 2);
-    } else if (style === 'rail') {
-      put(armGroup, cyl(0.045, 0.055, barrelLen, 8), darkMat, bx, by, -0.95 - barrelLen * 0.28, Math.PI / 2);
-      put(armGroup, cyl(0.03, 0.03, barrelLen * 0.9, 6), accentMat, bx, by + 0.14, -0.95 - barrelLen * 0.28, Math.PI / 2);
-      put(armGroup, cyl(0.03, 0.03, barrelLen * 0.9, 6), accentMat, bx, by - 0.14, -0.95 - barrelLen * 0.28, Math.PI / 2);
-      put(armGroup, sph(0.12, 8, 6), glowMat, bx, by + 0.16, -0.82);
-    } else if (style === 'pulse') {
-      put(armGroup, cyl(0.045, 0.05, barrelLen * 0.88, 8), darkMat, bx, by + 0.1, -0.95 - barrelLen * 0.24, Math.PI / 2);
-      put(armGroup, cyl(0.045, 0.05, barrelLen * 0.88, 8), darkMat, bx, by - 0.1, -0.95 - barrelLen * 0.24, Math.PI / 2);
-      for (let i = 0; i < 3; i++) put(armGroup, tor(0.16, 0.018, 5, 12), accentMat, bx, by, -1.05 - i * 0.26, 0, Math.PI / 2);
-    } else if (style === 'omega') {
-      put(armGroup, cyl(0.07, 0.08, barrelLen, 10), darkMat, bx, by + 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
-      put(armGroup, cyl(0.07, 0.08, barrelLen, 10), darkMat, bx, by - 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
-      put(armGroup, tor(0.26, 0.035, 8, 18), glowMat, bx, by, -0.95 - barrelLen * 0.55, 0, Math.PI / 2);
-      put(armGroup, tor(0.18, 0.025, 6, 14), accentMat, bx, by, -0.95 - barrelLen * 0.78, 0, Math.PI / 2);
+
+    if (style === 'gatling_shield') {
+      if (side === 1) {
+        // Right arm: 6-Barrel Rotary Gatling Autocannon + Drum Magazine
+        const rotary = new THREE.Group();
+        rotary.position.set(bx, by, -1.08);
+        armGroup.add(rotary);
+        rotaryGroups.push(rotary);
+        for (let b = 0; b < 6; b++) {
+          const ang = (b * Math.PI * 2) / 6;
+          put(rotary, cyl(0.036, 0.038, barrelLen * 0.92, 6), darkMat, Math.cos(ang) * 0.14, Math.sin(ang) * 0.14, -barrelLen * 0.28, Math.PI / 2);
+        }
+        put(rotary, tor(0.18, 0.03, 6, 14), accentMat, 0, 0, -barrelLen * 0.52);
+        put(rotary, tor(0.18, 0.028, 6, 14), glowMat, 0, 0, -barrelLen * 0.12);
+        put(armGroup, cyl(0.28, 0.28, 0.55, 12), frameMat, bx + 0.24, by - 0.18, -0.82, 0, 0, Math.PI / 2);
+      } else {
+        // Left arm: Heavy Curved Holographic Tower Shield + Secondary Autocannon
+        const shieldFrame = put(
+          armGroup,
+          plate('tower-shield', (s) => {
+            s.moveTo(-0.58, 1.05);
+            s.lineTo(0.58, 1.05);
+            s.lineTo(0.72, 0.2);
+            s.lineTo(0.45, -1.05);
+            s.lineTo(0, -1.28);
+            s.lineTo(-0.45, -1.05);
+            s.lineTo(-0.72, 0.2);
+          }, 0.12),
+          accentMat,
+          bx - 0.36,
+          by + 0.08,
+          -0.68,
+          0,
+          Math.PI / 2.2,
+          0,
+          true,
+        );
+        shieldFrame.scale.set(0.95, 0.92, 1);
+        const shieldField = put(
+          armGroup,
+          plate('tower-field', (s) => {
+            s.moveTo(-0.5, 0.96);
+            s.lineTo(0.5, 0.96);
+            s.lineTo(0.62, 0.18);
+            s.lineTo(0.38, -0.94);
+            s.lineTo(0, -1.14);
+            s.lineTo(-0.38, -0.94);
+            s.lineTo(-0.62, 0.18);
+          }, 0.03),
+          holoShieldMat,
+          bx - 0.44,
+          by + 0.08,
+          -0.7,
+          0,
+          Math.PI / 2.2,
+          0,
+        );
+        shieldField.scale.set(0.95, 0.92, 1);
+        put(armGroup, cyl(0.08, 0.1, barrelLen * 0.72, 8), darkMat, bx, by, -1.0 - barrelLen * 0.2, Math.PI / 2);
+      }
+    } else if (style === 'blade_smg') {
+      // Twin High-Frequency Plasma Energy Blades + Rapid Sub-Cannons
+      const bladeGeo = plate('plasma-blade', (s) => {
+        s.moveTo(0, 0.08);
+        s.lineTo(0.24, 0.12);
+        s.lineTo(2.35, 0.04);
+        s.lineTo(2.75, -0.14);
+        s.lineTo(0.22, -0.18);
+        s.lineTo(0, -0.08);
+      }, 0.045);
+      const blade = put(armGroup, bladeGeo, bladeEdgeMat, bx + side * 0.16, by + 0.14, -0.68, 0, Math.PI / 2, 0);
+      blade.scale.set(1, 0.85, 1);
+      put(armGroup, cyl(0.09, 0.11, 0.42, 8), accentMat, bx + side * 0.16, by + 0.14, -0.68, Math.PI / 2);
+      // Compact rapid-fire twin rotary dart barrels under the blade
+      put(armGroup, cyl(0.045, 0.052, barrelLen * 0.78, 8), darkMat, bx, by - 0.08, -0.9 - barrelLen * 0.22, Math.PI / 2);
+      put(armGroup, cyl(0.045, 0.052, barrelLen * 0.78, 8), darkMat, bx, by - 0.2, -0.9 - barrelLen * 0.22, Math.PI / 2);
+      put(armGroup, tor(0.13, 0.02, 5, 12), glowMat, bx, by - 0.14, -1.22);
+    } else if (style === 'laser_emp') {
+      if (side === 1) {
+        // Right arm: Phased Continuous Laser Lance with Focusing Coils
+        put(armGroup, cyl(0.055, 0.075, barrelLen, 10), darkMat, bx, by, -0.98 - barrelLen * 0.3, Math.PI / 2);
+        put(armGroup, cyl(0.032, 0.032, barrelLen * 0.94, 6), accentMat, bx, by + 0.14, -0.98 - barrelLen * 0.3, Math.PI / 2);
+        put(armGroup, cyl(0.032, 0.032, barrelLen * 0.94, 6), accentMat, bx, by - 0.14, -0.98 - barrelLen * 0.3, Math.PI / 2);
+        for (let r = 0; r < 4; r++) {
+          put(armGroup, tor(0.15 - r * 0.015, 0.022, 6, 16), glowMat, bx, by, -1.05 - r * 0.46);
+        }
+      } else {
+        // Left arm: Quantum EMP Disruptor Wave Emitter Dish + Secondary Laser
+        put(armGroup, cyl(0.05, 0.06, barrelLen * 0.72, 8), darkMat, bx, by, -0.95 - barrelLen * 0.2, Math.PI / 2);
+        const dish = put(armGroup, cone(0.42, 0.32, 12, true), accentMat, bx - 0.12, by + 0.06, -1.18, -Math.PI / 2);
+        dish.scale.set(1, 1, 1);
+        const empR1 = put(armGroup, tor(0.32, 0.025, 6, 18), glowMat, bx - 0.12, by + 0.06, -1.36);
+        const empR2 = put(armGroup, tor(0.2, 0.02, 6, 16), holoShieldMat, bx - 0.12, by + 0.06, -1.54);
+        empRings.push(empR1, empR2);
+      }
+    } else if (style === 'prism_array') {
+      // Twin Solaris Prism Laser Cannons + Wing/Arm Floating Blade Fins
+      put(armGroup, cyl(0.065, 0.08, barrelLen, 10), darkMat, bx, by + 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
+      put(armGroup, cyl(0.065, 0.08, barrelLen, 10), darkMat, bx, by - 0.1, -0.95 - barrelLen * 0.26, Math.PI / 2);
+      put(armGroup, tor(0.26, 0.035, 8, 18), glowMat, bx, by, -0.95 - barrelLen * 0.52);
+      put(armGroup, tor(0.19, 0.025, 6, 14), accentMat, bx, by, -0.95 - barrelLen * 0.78);
+      const finBlade = put(
+        armGroup,
+        plate('fin-blade', (s) => {
+          s.moveTo(0, 0.06);
+          s.lineTo(1.5, 0.12);
+          s.lineTo(1.8, -0.06);
+          s.lineTo(0.1, -0.1);
+        }, 0.035),
+        bladeEdgeMat,
+        bx + side * 0.28,
+        by + 0.18,
+        -0.72,
+        0,
+        Math.PI / 2,
+        0,
+      );
+      finBlade.scale.set(1, 0.9, 1);
     } else {
-      put(armGroup, cyl(0.08, 0.11, barrelLen, 10), darkMat, bx, by, -0.95 - barrelLen * 0.28, Math.PI / 2, 0, 0, true);
-      for (let i = 0; i < 4; i++) put(armGroup, tor(0.15, 0.022, 6, 14), glowMat, bx, by, -1.15 - i * 0.28, 0, Math.PI / 2);
+      // autocannon (MK-I): Right Twin Pulse Autocannon + Left Hex Nano-Buckler Shield & Pulse Emitter
+      if (side === 1) {
+        put(armGroup, cyl(0.06, 0.075, barrelLen * 0.96, 8), darkMat, bx - 0.08, by, -0.95 - barrelLen * 0.26, Math.PI / 2, 0, 0, true);
+        put(armGroup, cyl(0.06, 0.075, barrelLen * 0.96, 8), darkMat, bx + 0.08, by, -0.95 - barrelLen * 0.26, Math.PI / 2, 0, 0, true);
+        for (let i = 0; i < 3; i++) {
+          put(armGroup, tor(0.16, 0.02, 6, 14), glowMat, bx, by, -1.1 - i * 0.34);
+        }
+      } else {
+        put(armGroup, cyl(0.065, 0.08, barrelLen * 0.82, 8), darkMat, bx, by, -0.95 - barrelLen * 0.22, Math.PI / 2);
+        // Hexagonal Nano-Shield on left forearm
+        put(armGroup, tor(0.56, 0.045, 6, 6), accentMat, bx - 0.28, by + 0.06, -0.68, 0, Math.PI / 2.2);
+        put(armGroup, cyl(0.52, 0.52, 0.04, 6), holoShieldMat, bx - 0.32, by + 0.06, -0.68, 0, 0, Math.PI / 2);
+      }
     }
 
     const muzzle = new THREE.Object3D();
@@ -896,6 +1033,7 @@ export function buildTransformableUnit(
     ascend: boolean,
     descend: boolean,
     shieldRatio: number,
+    skillAuraColor: number | null = null,
   ) => {
     const t = THREE.MathUtils.clamp(morphT, 0, 1);
     const invT = 1 - t;
@@ -910,10 +1048,19 @@ export function buildTransformableUnit(
     noseGroup.scale.set(0.35 + t * 0.65, 0.35 + t * 0.65, 0.35 + t * 0.65);
     noseGroup.position.set(0, 0.22 + t * 0.92, 0.62 - t * 0.64);
 
-    leftArm.position.set(-1.05 + t * 0.16, 0.48 - t * 0.22, recoil * 0.25);
-    rightArm.position.set(1.05 - t * 0.16, 0.48 - t * 0.22, recoil * 0.25);
-    leftArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.12;
-    rightArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.12;
+    leftArm.position.set(-1.05 + t * 0.16, 0.48 - t * 0.22, recoil * 0.22);
+    rightArm.position.set(1.05 - t * 0.16, 0.48 - t * 0.22, recoil * 0.22);
+    leftArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.1;
+    rightArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.1;
+
+    // Spin rotary gatling barrels when firing & pulse EMP rings
+    for (const rg of rotaryGroups) {
+      rg.rotation.z += (0.04 + recoil * 0.55);
+    }
+    for (let r = 0; r < empRings.length; r++) {
+      const s = 0.9 + Math.sin(elapsed * 7 + r * 1.4) * 0.14;
+      empRings[r].scale.setScalar(s);
+    }
 
     leftLeg.position.x = -0.42 - t * 0.22;
     rightLeg.position.x = 0.42 + t * 0.22;
@@ -953,9 +1100,19 @@ export function buildTransformableUnit(
     if (hitTime > elapsed) hitTime = -10;
     if (shieldRatio < lastShield) hitTime = elapsed;
     lastShield = shieldRatio;
-    const pulse = Math.exp(-Math.max(0, elapsed-hitTime)*10);
-    shieldShell.visible = pulse > .045;
-    shieldShellMat.opacity = pulse * .32;
+    const pulse = Math.exp(-Math.max(0, elapsed - hitTime) * 10);
+    if (skillAuraColor !== null) {
+      shieldShell.visible = true;
+      shieldShellMat.color.setHex(skillAuraColor);
+      shieldShellMat.opacity = 0.28 + Math.sin(elapsed * 10) * 0.08;
+      shieldShell.rotation.y = elapsed * 1.5;
+      shieldShell.scale.setScalar(1.18);
+    } else {
+      shieldShellMat.color.setHex(glowTint);
+      shieldShell.scale.setScalar(1.0);
+      shieldShell.visible = pulse > 0.045;
+      shieldShellMat.opacity = pulse * 0.32;
+    }
   };
 
   // At distance, replace the dozens of sub-pixel armour parts with a single

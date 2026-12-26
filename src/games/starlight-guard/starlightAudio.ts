@@ -1,4 +1,4 @@
-import type { UnitForm } from './starlightTypes';
+import type { UnitForm, UnitSkillKind, WeaponArchetype } from './starlightTypes';
 
 export class StarlightAudio {
   private ctx: AudioContext | null = null;
@@ -8,6 +8,7 @@ export class StarlightAudio {
   private thrusterFilter: BiquadFilterNode | null = null;
   private thrusterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private lastShotAudioAt = 0;
   public muted = false;
 
   public unlock(): void {
@@ -19,7 +20,7 @@ export class StarlightAudio {
       if (!AC) return;
       this.ctx = new AC();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.42;
+      this.masterGain.gain.value = this.muted ? 0 : 0.44;
       this.masterGain.connect(this.ctx.destination);
       this.noiseBuf = this.buildNoiseBuffer(this.ctx);
       this.initThrusterBed();
@@ -32,7 +33,7 @@ export class StarlightAudio {
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.42, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.44, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -108,7 +109,6 @@ export class StarlightAudio {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // Servo hydraulic sweep
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(toShip ? 190 : 460, now);
@@ -124,7 +124,6 @@ export class StarlightAudio {
     osc.start(now);
     osc.stop(now + 0.36);
 
-    // Mechanical lock click
     const lock = this.ctx.createOscillator();
     lock.type = 'square';
     lock.frequency.setValueAtTime(toShip ? 680 : 320, now + 0.24);
@@ -139,76 +138,185 @@ export class StarlightAudio {
     lock.stop(now + 0.36);
   }
 
-  public playWeaponFire(
-    form: UnitForm,
-    style: 'plasma' | 'pulse' | 'rail' | 'heavy' | 'omega',
-  ): void {
+  public playWeaponFire(form: UnitForm, style: WeaponArchetype, isBladeWave = false): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
+    // Prevent audio clipping at 20+ shots/sec while keeping rapid staccato punch
+    if (now - this.lastShotAudioAt < 0.036) return;
+    this.lastShotAudioAt = now;
+
+    const jitter = 0.94 + Math.random() * 0.12;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
 
-    if (style === 'rail') {
+    if (isBladeWave) {
+      // Slicing plasma blade wave whoosh
       osc.type = 'sawtooth';
-      const base = form === 'mecha' ? 920 : 1120;
-      osc.frequency.setValueAtTime(base, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.22);
-      g.gain.setValueAtTime(0.26, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    } else if (style === 'heavy') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(form === 'mecha' ? 280 : 360, now);
-      osc.frequency.exponentialRampToValueAtTime(52, now + 0.24);
-      g.gain.setValueAtTime(0.28, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    } else if (style === 'pulse') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(form === 'ship' ? 980 : 720, now);
-      osc.frequency.exponentialRampToValueAtTime(220, now + 0.09);
-      g.gain.setValueAtTime(0.16, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    } else if (style === 'omega') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(form === 'mecha' ? 760 : 940, now);
-      osc.frequency.exponentialRampToValueAtTime(140, now + 0.16);
+      osc.frequency.setValueAtTime(1180 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.13);
       g.gain.setValueAtTime(0.22, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    } else {
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    } else if (style === 'laser_emp') {
+      // Sharp phased laser zap
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(form === 'mecha' ? 540 : 780, now);
-      osc.frequency.exponentialRampToValueAtTime(135, now + 0.14);
+      const base = (form === 'mecha' ? 1480 : 1720) * jitter;
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.exponentialRampToValueAtTime(290, now + 0.11);
+      g.gain.setValueAtTime(0.19, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    } else if (style === 'gatling_shield') {
+      // Punchy heavy rotary autocannon thump + snap
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime((form === 'mecha' ? 320 : 390) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(62, now + 0.085);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    } else if (style === 'blade_smg') {
+      // Ultra-crisp rapid sub-cannon dart
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((form === 'ship' ? 1020 : 840) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.055);
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+    } else if (style === 'prism_array') {
+      // Twin prism laser hum-crack
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime((form === 'mecha' ? 1150 : 1380) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(210, now + 0.095);
       g.gain.setValueAtTime(0.2, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
+    } else {
+      // Rapid pulse autocannon
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime((form === 'mecha' ? 620 : 810) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.075);
+      g.gain.setValueAtTime(0.19, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     }
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = style === 'heavy' ? 420 : 1200;
-    filter.Q.value = 1.2;
+    filter.frequency.value = style === 'gatling_shield' ? 540 : 1450;
+    filter.Q.value = 1.1;
 
     osc.connect(filter);
     filter.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.28);
+    osc.stop(now + 0.15);
+
+    // Add brief transient noise punch on kinetic/gatling/autocannon shots for tactile recoil feel
+    if (this.noiseBuf && (style === 'gatling_shield' || style === 'autocannon' || style === 'blade_smg')) {
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuf;
+      const nFilt = this.ctx.createBiquadFilter();
+      nFilt.type = 'highpass';
+      nFilt.frequency.value = style === 'gatling_shield' ? 650 : 1200;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(style === 'gatling_shield' ? 0.16 : 0.09, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      nSrc.connect(nFilt);
+      nFilt.connect(nGain);
+      nGain.connect(this.masterGain);
+      nSrc.start(now);
+      nSrc.stop(now + 0.05);
+    }
+  }
+
+  public playSkillCast(kind: UnitSkillKind): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (kind === 'heal') {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        const t = now + idx * 0.055;
+        osc.frequency.setValueAtTime(f, t);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.18, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.45);
+      });
+    } else if (kind === 'berserk') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.42);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    } else if (kind === 'jam') {
+      // Descending EMP wave distortion
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1250, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.52);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    } else if (kind === 'fortress') {
+      // Deep resonant barrier lock
+      [180, 270, 360].forEach((f) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 1.45, now + 0.35);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.16, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.52);
+      });
+    } else {
+      // Orbital hyper-beam discharge
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(90, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.25);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.9);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.98);
+    }
   }
 
   public playHitMarker(isKill: boolean, isAce: boolean): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(isKill ? (isAce ? 1320 : 1080) : 840, now);
+    osc.type = isKill ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isKill ? (isAce ? 1360 : 1120) : 920, now);
     if (isKill) {
-      osc.frequency.setValueAtTime(isAce ? 1760 : 1380, now + 0.055);
+      osc.frequency.setValueAtTime(isAce ? 1820 : 1440, now + 0.05);
     }
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(isKill ? 0.22 : 0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (isKill ? 0.18 : 0.065));
+    g.gain.setValueAtTime(isKill ? 0.25 : 0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isKill ? 0.19 : 0.05));
     osc.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.2);
+    osc.stop(now + 0.21);
   }
 
   public playExplosion(distanceScale = 1): void {
@@ -220,18 +328,18 @@ export class StarlightAudio {
     src.buffer = this.noiseBuf;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(520, now);
-    filter.frequency.exponentialRampToValueAtTime(65, now + 0.48);
+    filter.frequency.setValueAtTime(580, now);
+    filter.frequency.exponentialRampToValueAtTime(60, now + 0.52);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.32 * vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    g.gain.setValueAtTime(0.34 * vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
 
     src.connect(filter);
     filter.connect(g);
     g.connect(this.masterGain);
     src.start(now);
-    src.stop(now + 0.54);
+    src.stop(now + 0.58);
   }
 
   public playPointCaptured(isBlue: boolean): void {

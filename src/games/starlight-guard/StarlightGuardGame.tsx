@@ -158,6 +158,28 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                 </div>
               );
             }
+            if (m.kind === 'structure') {
+              return (
+                <div
+                  key={m.id}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  style={{ left, top }}
+                >
+                  <span className="text-[10px] font-semibold text-amber-300 whitespace-nowrap mb-0.5 drop-shadow">
+                    {m.label} · {m.distance}m
+                  </span>
+                  <div className="w-3.5 h-3.5 rotate-45 border border-amber-400/90 bg-amber-500/15" />
+                  {m.hpRatio !== undefined && (
+                    <div className="mt-1 w-10 h-1 bg-slate-900/90 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.round(m.hpRatio * 100)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            }
             // Enemy target bracket
             const isAce = m.kind === 'enemy_ace';
             return (
@@ -166,20 +188,25 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                 className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
                 style={{ left, top }}
               >
-                {isAce && (
-                  <span className="text-[10px] font-semibold text-rose-300 whitespace-nowrap mb-0.5">
-                    {m.label} · {m.distance}m
+                {(isAce || m.jammed) && (
+                  <span
+                    className={`text-[10px] font-semibold whitespace-nowrap mb-0.5 ${
+                      m.jammed ? 'text-purple-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {m.jammed ? 'EMP干扰 ' : ''}
+                    {isAce ? `${m.label} · ${m.distance}m` : ''}
                   </span>
                 )}
                 <div
                   className={`${
-                    isAce ? 'w-5 h-5 border border-rose-400' : 'w-2 h-2 border border-rose-400/85'
-                  } rotate-45`}
+                    isAce ? 'w-5 h-5 border' : 'w-2 h-2 border'
+                  } ${m.jammed ? 'border-purple-400' : 'border-rose-400/90'} rotate-45`}
                 />
                 {m.hpRatio !== undefined && (isAce || m.hpRatio < 1) && (
                   <div className="mt-1 w-9 h-1 bg-slate-900/90 overflow-hidden">
                     <div
-                      className="h-full bg-rose-500"
+                      className={`h-full ${m.jammed ? 'bg-purple-400' : 'bg-rose-500'}`}
                       style={{ width: `${Math.round(m.hpRatio * 100)}%` }}
                     />
                   </div>
@@ -332,6 +359,24 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           <div className="pointer-events-auto grid grid-cols-2 gap-1.5">
             <button
               type="button"
+              onTouchStart={() => engineRef.current?.activateSkill()}
+              className={`px-3 h-10 border text-xs font-bold ${
+                hud.skillReady
+                  ? 'bg-emerald-500/35 border-emerald-300 text-emerald-100'
+                  : 'bg-[#07142b]/85 border-slate-600 text-slate-300'
+              }`}
+            >
+              技能 {hud.skillKills}/{hud.skillKillsRequired}
+            </button>
+            <button
+              type="button"
+              onTouchStart={() => engineRef.current?.toggleForm()}
+              className="px-3 h-10 bg-cyan-500/20 border border-cyan-400 text-xs font-bold text-cyan-200"
+            >
+              {hud.form === 'mecha' ? '变战舰' : '变战甲'}
+            </button>
+            <button
+              type="button"
               onTouchStart={() => engineRef.current?.setTouchInput({ ascend: true })}
               onTouchEnd={() => engineRef.current?.setTouchInput({ ascend: false })}
               className="px-3 h-10 bg-[#07142b]/85 border border-sky-500/70 text-xs font-bold text-sky-200"
@@ -360,7 +405,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               onTouchEnd={() => engineRef.current?.setTouchInput({ fire: false })}
               className="px-3 h-10 bg-rose-500/30 border border-rose-400 text-xs font-bold text-rose-100"
             >
-              开火
+              连射
             </button>
           </div>
         </div>
@@ -375,7 +420,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                 <div className="text-[10px] text-cyan-300 font-mono tracking-[.26em]">FLIGHT DECK　/　01</div>
                 <h2 className="mt-1 text-xl font-bold text-white tracking-widest">母舰机库</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  击杀敌方太空兵 +50 积分 · 击毁敌方王牌战甲 +180 积分 · 占领资源点 +120 积分 · 仅限在蓝方出生点机库购置与换装
+                  击杀太空兵 +50 · 击毁王牌 +180 · 摧毁浮空建筑 +75 · 占领资源点 +120 · Q/右键变形 · F 释放击杀充能技能
                 </p>
               </div>
               <div className="flex items-center gap-4">
@@ -462,9 +507,23 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       <div className="text-xs text-sky-300 mt-0.5">
                         {unit.role} · 装甲 {unit.maxHp} / 护盾 {unit.maxShield}
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed mt-2">
-                        {unit.description}
-                      </p>
+                      <div className="mt-2 px-2.5 py-1.5 bg-[#061022] border-l-2 border-cyan-400 text-[11px] text-cyan-200">
+                        武装：{unit.loadoutLabel}
+                      </div>
+                      <div
+                        className="mt-1.5 px-2.5 py-1.5 bg-[#061022] border-l-2 text-[11px]"
+                        style={{ borderColor: unit.skill.accentCss }}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span style={{ color: unit.skill.accentCss }}>
+                            [F] {unit.skill.name} · {unit.skill.tag}
+                          </span>
+                          <span className="text-slate-400 font-mono whitespace-nowrap">
+                            需 {unit.skill.killsRequired} 击杀
+                          </span>
+                        </div>
+                        <p className="text-slate-300 leading-relaxed mt-0.5">{unit.skill.description}</p>
+                      </div>
 
                       {/* 5 Core Comparative Stat Bars */}
                       <div className="mt-3 space-y-1.5 text-[11px] font-mono tabular-nums">
@@ -559,7 +618,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
             </div>
 
             <div className="text-xs text-slate-400">
-              本局用时 {formatClock(hud.elapsedSec)} · 占点 {hud.captures} 次 · 阵亡 {hud.deaths} 次
+              本局用时 {formatClock(hud.elapsedSec)} · 占点 {hud.captures} 次 · 摧毁浮空建筑{' '}
+              {hud.structuresDestroyed}/{hud.structuresTotal} · 阵亡 {hud.deaths} 次
             </div>
 
             <div className="flex items-center justify-center gap-3">
