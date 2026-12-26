@@ -1,3 +1,4 @@
+import { installationFactory, resourceCore } from './resourceWorks';
 import { buildWorks } from './orbitalWorks';
 import * as THREE from 'three';
 import { orbitalSky } from './orbitalSky';
@@ -21,6 +22,7 @@ export interface ControlPointSceneNode {
   ringMat: THREE.MeshBasicMaterial;
   coreMat: THREE.MeshStandardMaterial;
   gyroGroup: THREE.Group;
+  animate: (time: number, contested: boolean) => void;
 }
 
 export interface DestructibleStructureNode {
@@ -250,7 +252,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       side: THREE.DoubleSide,
     });
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
+      color: 0x243447,
       emissive: COLOR_NEUTRAL.clone(),
       emissiveIntensity: 0.85,
       metalness: 0.4,
@@ -264,32 +266,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     ptGroup.add(spire);
     colliders.push({ x: cfg.pos.x, y: cfg.pos.y, z: cfg.pos.z, radius: 5.5 });
 
-    // Energy Core Sphere in center
-    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(2.8, 2), coreMat);
-    const halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: textures.flare,
-        blending: THREE.AdditiveBlending,
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    halo.material.color = coreMat.emissive;
-    halo.position.y = 11.5;
-    halo.scale.set(27, 27, 1);
-    ptGroup.add(halo);
-    coreMesh.position.y = 11.5;
-    ptGroup.add(coreMesh);
-
-    // Spinning Gyro Ring Assembly around Spire
-    const gyroGroup = new THREE.Group();
-    gyroGroup.position.y = 11.5;
-    const gyroOuter = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.55, 8, 32), darkTrussMat);
-    gyroGroup.add(gyroOuter);
-    const gyroInner = new THREE.Mesh(new THREE.TorusGeometry(6.4, 0.28, 8, 28), ringMat);
-    gyroInner.rotation.x = Math.PI / 2;
-    gyroGroup.add(gyroInner);
-    ptGroup.add(gyroGroup);
+    const { gyroGroup, animate } = resourceCore(ptGroup, cfg.id, cfg.radius, ringMat, coreMat, textures.flare);
 
     // Capture Radius Boundary Ring
     const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(cfg.radius, 0.16, 8, 64), ringMat);
@@ -335,6 +312,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       ringMat,
       coreMat,
       gyroGroup,
+      animate,
     });
   }
 
@@ -464,13 +442,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     { kind: 'supply_buoy', name: '浮空能源补给坞', x: 0, y: -20, z: 82 },
   ];
 
-  const structBodyGeo = new THREE.CylinderGeometry(2.6, 3.1, 6.2, 8);
-  const structCapGeo = new THREE.ConeGeometry(2.8, 2.2, 8);
-  const structWingGeo = new THREE.BoxGeometry(8.8, 0.35, 2.2);
-  const structRingGeo = new THREE.TorusGeometry(4.2, 0.34, 8, 20);
-  const structPodGeo = new THREE.BoxGeometry(1.7, 3.6, 1.7);
-  const structBarrelGeo = new THREE.CylinderGeometry(0.24, 0.28, 3.6, 8);
-  structBarrelGeo.rotateX(Math.PI / 2);
+  const install = installationFactory(textures.flare);
 
   structSpecs.forEach((cfg, idx) => {
     const sg = new THREE.Group();
@@ -479,66 +451,14 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     const emissiveHex =
       cfg.kind === 'sentry_turret' ? 0xf43f5e : cfg.kind === 'supply_buoy' ? 0x38bdf8 : 0xf59e0b;
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
+      color: 0x243447,
       emissive: emissiveHex,
       emissiveIntensity: 0.9,
       metalness: 0.45,
       roughness: 0.25,
     });
 
-    const coreBody = new THREE.Mesh(structBodyGeo, steelMat);
-    coreBody.castShadow = true;
-    coreBody.receiveShadow = true;
-    sg.add(coreBody);
-
-    const capTop = new THREE.Mesh(structCapGeo, darkTrussMat);
-    capTop.position.y = 4.2;
-    sg.add(capTop);
-
-    const capBot = new THREE.Mesh(structCapGeo, darkTrussMat);
-    capBot.rotation.x = Math.PI;
-    capBot.position.y = -4.2;
-    sg.add(capBot);
-
-    const spinPart = new THREE.Group();
-    sg.add(spinPart);
-
-    if (cfg.kind === 'sentry_turret') {
-      const ring = new THREE.Mesh(structRingGeo, darkTrussMat);
-      ring.rotation.x = Math.PI / 2;
-      spinPart.add(ring);
-      const eye = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), coreMat);
-      eye.position.y = 1.4;
-      spinPart.add(eye);
-      const bL = new THREE.Mesh(structBarrelGeo, darkTrussMat);
-      bL.position.set(-1.3, 0.4, 2.2);
-      spinPart.add(bL);
-      const bR = new THREE.Mesh(structBarrelGeo, darkTrussMat);
-      bR.position.set(1.3, 0.4, 2.2);
-      spinPart.add(bR);
-    } else if (cfg.kind === 'supply_buoy') {
-      const cell = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 4.4, 8), coreMat);
-      sg.add(cell);
-      for (let p = 0; p < 3; p++) {
-        const a = (p * Math.PI * 2) / 3;
-        const pod = new THREE.Mesh(structPodGeo, steelMat);
-        pod.position.set(Math.cos(a) * 3.4, 0, Math.sin(a) * 3.4);
-        pod.rotation.y = -a;
-        spinPart.add(pod);
-      }
-    } else {
-      // relay_pod with wide orbital solar wings
-      const wing1 = new THREE.Mesh(structWingGeo, darkTrussMat);
-      wing1.position.y = 0.8;
-      spinPart.add(wing1);
-      const wing2 = new THREE.Mesh(structWingGeo, steelMat);
-      wing2.position.y = -0.8;
-      wing2.rotation.y = Math.PI / 2;
-      spinPart.add(wing2);
-      const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.4, 0), coreMat);
-      beacon.position.y = 5.4;
-      sg.add(beacon);
-    }
+    const spinPart = install(cfg.kind, sg, coreMat);
 
     group.add(sg);
     destructibles.push({
@@ -576,6 +496,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
       const owner = pointOwners[pt.id];
       const contested = pointContested[pt.id];
+      pt.animate(elapsed, contested);
       const targetColor = contested
         ? COLOR_CONTEST
         : owner === 'blue'
@@ -594,7 +515,15 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       if (!s.alive) continue;
       s.position.y = s.baseY + Math.sin(elapsed * 1.25 + s.bobPhase) * 1.15;
       s.group.position.copy(s.position);
-      s.spinPart.rotation.y += dt * (s.kind === 'sentry_turret' ? 0.95 : 0.45);
+      if (s.kind === 'sentry_turret') {
+        // Hold the firing direction through recoil, then resume scanning.
+        if (s.fireCooldown < 0.9) {
+          s.spinPart.rotation.y += dt * 0.95;
+          s.spinPart.rotation.x *= Math.exp(-dt * 4);
+        }
+      } else {
+        s.spinPart.rotation.y += dt * 0.45;
+      }
       // Tilt slightly when damaged below 50%
       const dmgRatio = 1 - s.hp / Math.max(1, s.maxHp);
       s.group.rotation.z = dmgRatio * 0.26 * Math.sin(s.bobPhase);
@@ -604,7 +533,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
         s.coreMat.emissiveIntensity = 0.9 + s.hitFlash * 2.4;
       } else {
         s.coreMat.emissive.setHex(s.baseEmissiveHex);
-        s.coreMat.emissiveIntensity = 0.9;
+        s.coreMat.emissiveIntensity = 1.18 + 0.27 * Math.sin(elapsed * (2.8 + dmgRatio * 6) + s.bobPhase);
       }
     }
   };
