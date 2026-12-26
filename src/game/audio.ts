@@ -1016,6 +1016,29 @@ class TacticalAudioEngine {
       osc.stop(t + delay + dur + 0.02);
     }
   }
+
+  public playBreathHold(inhale: boolean) {
+    if (this.muted || !this.ctx || !this.noiseBuffer) return;
+    const dur = inhale ? 0.24 : 0.3;
+    if (!this.acquireVoice(dur + 0.04, false)) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(inhale ? 2.4 : 1.9, t);
+    bp.frequency.setValueAtTime(inhale ? 420 : 820, t);
+    bp.frequency.exponentialRampToValueAtTime(inhale ? 940 : 320, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.002, t);
+    g.gain.linearRampToValueAtTime(inhale ? 0.065 : 0.055, t + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.002, t + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(t, Math.random() * 0.5, dur + 0.02);
+  }
 }
 
 export const audioEngine = new TacticalAudioEngine();

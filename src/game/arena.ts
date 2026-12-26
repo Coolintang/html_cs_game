@@ -1,9 +1,24 @@
 // SKYPORT08
 import {field,drawField,batchDetails} from './SkyportMaps.mjs';
 import * as THREE from 'three';
-import { createAnimeSkyTexture, type ArenaMaterials } from './materials';
+import { type ArenaMaterials } from './materials';
 import type { MapId, RadarBox, TeamId } from './types';
 import { createSkyport, disposeSkyport, type SkyportItemId } from './Skyport.mjs';
+import {
+  BERTH4_PALETTE,
+  BERTH4_SUN_DIR,
+  createBerth4ContainerTexture,
+  createBerth4RainSystem,
+  createBerth4Sea,
+  createBerth4Sky,
+  createChainlinkFenceTexture,
+  createHarborSignTexture,
+} from './berth4Atmosphere';
+import {
+  MAP_SKY_PRESETS,
+  createRealisticAtmosphericSky,
+  enhanceRealisticPbr,
+} from './realisticPbr';
 
 export interface AabbCollider {
   minX: number;
@@ -95,6 +110,10 @@ export interface ArenaBuildResult {
   sunIntensity: number;
   hemiSky: number;
   hemiGround: number;
+  hemiIntensity?: number;
+  sunDir?: THREE.Vector3;
+  useStormPmrem?: boolean;
+  skyPresetKey?: keyof typeof MAP_SKY_PRESETS;
   dispose: () => void;
 }
 
@@ -186,51 +205,131 @@ export function buildArenaMap(
     return box;
   };
 
-  // Saltline sky dome
-  if (typeof document !== 'undefined') {
-    const skyTex = createAnimeSkyTexture(mapId);
-    extraTextures.push(skyTex);
-    const skyMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    });
-    extraMaterials.push(skyMat);
-    const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(255, 20, 14)), skyMat);
-    skyDome.renderOrder = -10;
-    arenaRoot.add(skyDome);
+  // Live procedural atmospheric GLSL sky dome for every map (storm-dawn for berth4; realistic Rayleigh/Mie skies for dust2/warehouse/mirage)
+  if (mapId === 'berth4') {
+    const berthSky = createBerth4Sky();
+    trackGeo(berthSky.geometry);
+    extraMaterials.push(berthSky.material);
+    extraTextures.push(berthSky.noiseTex);
+    animatedProps.push(berthSky.mesh);
+    arenaRoot.add(berthSky.mesh);
+  } else {
+    const atmosSky = createRealisticAtmosphericSky(mapId);
+    trackGeo(atmosSky.geometry);
+    extraMaterials.push(atmosSky.material);
+    extraTextures.push(atmosSky.noiseTex);
+    animatedProps.push(atmosSky.mesh);
+    arenaRoot.add(atmosSky.mesh);
   }
 
   const wallMat =
-    mapId === 'warehouse'
-      ? mats.warehouseWall
-      : mapId === 'mirage'
-        ? mats.mirageWall
-        : mats.sandstoneWall;
-  const trimMat = mapId === 'warehouse' ? mats.crateTrim : mats.sandstoneTrim;
+    mapId === 'berth4'
+      ? mats.berth4Wall
+      : mapId === 'warehouse'
+        ? mats.warehouseWall
+        : mapId === 'mirage'
+          ? mats.mirageWall
+          : mats.sandstoneWall;
+  const trimMat =
+    mapId === 'berth4'
+      ? mats.gunDarkSteel
+      : mapId === 'warehouse'
+        ? mats.crateTrim
+        : mats.sandstoneTrim;
+
+  // Dedicated weathered corrugated shipping container materials for Berth 04 (matching Jimao palette)
+  const berth4ContainerMats: Record<'red' | 'blue' | 'green' | 'teal' | 'yellow' | 'white', THREE.MeshStandardMaterial> | null =
+    mapId === 'berth4'
+      ? (() => {
+          const specs: Array<['red' | 'blue' | 'green' | 'teal' | 'yellow' | 'white', string, string, number]> = [
+            ['red', '#7d2219', 'SLTU 482915 7', 101],
+            ['blue', '#1f3e66', 'HBMU 307144 2', 202],
+            ['green', '#2c5944', 'NRDU 665201 9', 303],
+            ['teal', '#1f5d63', 'OKTU 119873 4', 404],
+            ['yellow', '#b98a1c', 'VSLU 850362 1', 505],
+            ['white', '#a4aaae', 'TQLU 274590 6', 606],
+          ];
+          const mapOut = {} as Record<'red' | 'blue' | 'green' | 'teal' | 'yellow' | 'white', THREE.MeshStandardMaterial>;
+          for (const [k, hex, code, seed] of specs) {
+            const tex = createBerth4ContainerTexture(hex, code, seed, 4);
+            if (tex) extraTextures.push(tex);
+            const m = enhanceRealisticPbr(
+              new THREE.MeshStandardMaterial({
+                map: tex || undefined,
+                color: tex ? 0xffffff : hex,
+                roughness: 0.42,
+                metalness: 0.30,
+                envMapIntensity: 1.4,
+              }),
+              'corrugated_metal'
+            );
+            extraMaterials.push(m);
+            mapOut[k] = m;
+          }
+          return mapOut;
+        })()
+      : null;
+
+  const berth4ConcreteMat =
+    mapId === 'berth4'
+      ? (() => {
+          const m = enhanceRealisticPbr(
+            new THREE.MeshStandardMaterial({
+              color: BERTH4_PALETTE.concrete,
+              roughness: 0.62,
+              metalness: 0.06,
+              envMapIntensity: 1.15,
+            }),
+            'concrete_weathered'
+          );
+          extraMaterials.push(m);
+          return m;
+        })()
+      : mats.concreteBarrier;
+
+  const berth4SteelDeckMat =
+    mapId === 'berth4'
+      ? (() => {
+          const m = new THREE.MeshStandardMaterial({
+            color: BERTH4_PALETTE.steelDark,
+            roughness: 0.36,
+            metalness: 0.62,
+            envMapIntensity: 1.45,
+          });
+          extraMaterials.push(m);
+          return m;
+        })()
+      : mats.steelBridge;
 
   // Shared tactical materials for shatterable transparent glass & CT/T high-ground banners
   const breakableGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x9ce8f7,
-    emissive: 0x164452,
-    emissiveIntensity: 0.28,
-    roughness: 0.1,
-    metalness: 0.24,
+    color: mapId === 'berth4' ? 0x7ea6b8 : 0x9ce8f7,
+    emissive: mapId === 'berth4' ? 0x10222c : 0x164452,
+    emissiveIntensity: mapId === 'berth4' ? 0.16 : 0.28,
+    roughness: 0.08,
+    metalness: 0.32,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.34,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
   const glassSheenMat = new THREE.MeshBasicMaterial({
-    color: 0xe6fbff,
+    color: mapId === 'berth4' ? 0xd9e8f0 : 0xe6fbff,
     transparent: true,
-    opacity: 0.54,
+    opacity: mapId === 'berth4' ? 0.32 : 0.54,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const ctBannerMat = new THREE.MeshStandardMaterial({ color: 0x1f6fb2, roughness: 0.72, metalness: 0.08 });
-  const tBannerMat = new THREE.MeshStandardMaterial({ color: 0xc23b2b, roughness: 0.72, metalness: 0.08 });
+  const ctBannerMat = new THREE.MeshStandardMaterial({
+    color: mapId === 'berth4' ? 0x264e78 : 0x1f6fb2,
+    roughness: 0.52,
+    metalness: mapId === 'berth4' ? 0.28 : 0.08,
+  });
+  const tBannerMat = new THREE.MeshStandardMaterial({
+    color: mapId === 'berth4' ? 0x8a3222 : 0xc23b2b,
+    roughness: 0.52,
+    metalness: mapId === 'berth4' ? 0.28 : 0.08,
+  });
   extraMaterials.push(breakableGlassMat, glassSheenMat, ctBannerMat, tBannerMat);
 
   // Layered canopy tree
@@ -329,8 +428,8 @@ export function buildArenaMap(
       ownedObjects.push(cap);
     }
 
-    // Windpost timber corner pilasters & shuttered upper-story village windows (strictly >= 2.6m height, zero collision!)
-    if (y === 0 && h >= 4.2 && Math.max(w, d) >= 6.0) {
+    // Windpost timber corner pilasters & shuttered upper-story village windows (strictly non-Berth04 pastoral maps)
+    if (mapId !== 'berth4' && y === 0 && h >= 4.2 && Math.max(w, d) >= 6.0) {
       const isLongX = w >= d;
       const span = isLongX ? w : d;
       const winY = Math.min(h - 1.15, Math.max(2.95, h * 0.62));
@@ -524,11 +623,11 @@ export function buildArenaMap(
     const bannerMat = team === 'CT' ? ctBannerMat : tBannerMat;
 
     // Main elevated deck (walkable top, open walkthrough underside)
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, deckH, d)), mats.steelBridge);
+    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, deckH, d)), berth4SteelDeckMat);
     deck.position.set(x, y - deckH / 2, z);
     deck.castShadow = true;
     deck.receiveShadow = true;
-    deck.userData.surface = 'stone';
+    deck.userData.surface = mapId === 'berth4' ? 'metal' : 'stone';
     arenaRoot.add(deck);
     wallMeshes.push(deck);
     registerBox(x, y - deckH, z, w, deckH, d, false);
@@ -540,11 +639,11 @@ export function buildArenaMap(
       for (const sz of [-1, 1]) {
         const cx = x + sx * (w / 2 - 0.28);
         const cz = z + sz * (d / 2 - 0.28);
-        const col = new THREE.Mesh(colGeo, mats.crateTrim);
+        const col = new THREE.Mesh(colGeo, mapId === 'berth4' ? mats.gunDarkSteel : mats.crateTrim);
         col.position.set(cx, colH / 2, cz);
         col.castShadow = true;
         col.receiveShadow = true;
-        col.userData.surface = 'wood';
+        col.userData.surface = mapId === 'berth4' ? 'metal' : 'wood';
         arenaRoot.add(col);
         wallMeshes.push(col);
         registerBox(cx, 0, cz, 0.44, colH, 0.44, false);
@@ -587,15 +686,15 @@ export function buildArenaMap(
       const cz = isNS ? z + dir * (d / 2 - pThick / 2) : z;
 
       if (side === faceDir) {
-        // Front head-glitch stone parapet + team banner + 2 breakable sniper glass windows above
-        addDeckParapet(cx, cz, isNS ? w : pThick, frontH, isNS ? pThick : d, mats.concreteBarrier);
+        // Front head-glitch parapet + team strip + 2 breakable sniper glass panes above
+        addDeckParapet(cx, cz, isNS ? w : pThick, frontH, isNS ? pThick : d, berth4ConcreteMat);
 
-        // Team-colored exterior banner strip (clearly marks CT blue vs T crimson high ground)
+        // Team-colored exterior stripe (industrial weathered stripe on Berth 04)
         const banner = new THREE.Mesh(
           trackGeo(
             new THREE.BoxGeometry(
               isNS ? w * 0.78 : 0.08,
-              0.56,
+              mapId === 'berth4' ? 0.28 : 0.56,
               isNS ? 0.08 : d * 0.78
             )
           ),
@@ -681,12 +780,24 @@ export function buildArenaMap(
   ) => {
     const destId = `obs-${destructibleSeq++}`;
     const ownedObjects: THREE.Object3D[] = [];
-    const mat =
-      variant === 'blue'
-        ? mats.containerBlue
-        : variant === 'olive'
-          ? mats.containerOlive
-          : mats.containerRust;
+    let mat: THREE.MeshStandardMaterial;
+    if (berth4ContainerMats) {
+      const hash = Math.abs(Math.round(x * 7 + z * 13));
+      if (variant === 'blue') {
+        mat = hash % 3 === 0 ? berth4ContainerMats.teal : hash % 5 === 0 ? berth4ContainerMats.white : berth4ContainerMats.blue;
+      } else if (variant === 'olive') {
+        mat = hash % 2 === 0 ? berth4ContainerMats.green : berth4ContainerMats.yellow;
+      } else {
+        mat = hash % 3 === 0 ? berth4ContainerMats.yellow : berth4ContainerMats.red;
+      }
+    } else {
+      mat =
+        variant === 'blue'
+          ? mats.containerBlue
+          : variant === 'olive'
+            ? mats.containerOlive
+            : mats.containerRust;
+    }
     const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
     body.position.set(x, y + h / 2, z);
     body.castShadow = true;
@@ -699,13 +810,14 @@ export function buildArenaMap(
     ownedObjects.push(body);
 
     const postGeo = trackGeo(new THREE.BoxGeometry(0.22, h + 0.04, 0.22));
+    const postMat = mapId === 'berth4' ? mats.gunDarkSteel : mats.crateTrim;
     for (const [ox, oz] of [
       [-w / 2 + 0.04, -d / 2 + 0.04],
       [w / 2 - 0.04, -d / 2 + 0.04],
       [-w / 2 + 0.04, d / 2 - 0.04],
       [w / 2 - 0.04, d / 2 - 0.04],
     ]) {
-      const post = new THREE.Mesh(postGeo, mats.crateTrim);
+      const post = new THREE.Mesh(postGeo, postMat);
       post.position.set(x + ox, y + h / 2, z + oz);
       post.userData.destructibleId = destId;
       arenaRoot.add(post);
@@ -767,18 +879,25 @@ export function buildArenaMap(
       wallMeshes.push(mesh);
       owned.push(mesh);
     };
-    place(0, h * 0.32, 0, w * 0.98, h * 0.64, d * 0.98, mats.plasterWarm);
-    place(0, h * 0.72, 0, w * 0.72, h * 0.5, d * 0.72, mats.plasterCream);
-    const strapAlongX = w >= d;
-    place(
-      0,
-      h * 0.5,
-      0,
-      strapAlongX ? w * 0.16 : w * 1.02,
-      h * 0.22,
-      strapAlongX ? d * 1.02 : d * 0.16,
-      mats.pipeMetal
-    );
+    if (mapId === 'berth4') {
+      // Weathered concrete Jersey road barrier (matching Jimao port cover)
+      place(0, h * 0.22, 0, w * 0.98, h * 0.44, d * 0.98, berth4ConcreteMat);
+      place(0, h * 0.68, 0, w >= d ? w * 0.96 : w * 0.56, h * 0.56, w >= d ? d * 0.56 : d * 0.96, berth4ConcreteMat);
+      place(0, h * 0.98, 0, w >= d ? w * 0.72 : w * 0.36, 0.07, w >= d ? d * 0.36 : d * 0.72, mats.gunDarkSteel);
+    } else {
+      place(0, h * 0.32, 0, w * 0.98, h * 0.64, d * 0.98, mats.plasterWarm);
+      place(0, h * 0.72, 0, w * 0.72, h * 0.5, d * 0.72, mats.plasterCream);
+      const strapAlongX = w >= d;
+      place(
+        0,
+        h * 0.5,
+        0,
+        strapAlongX ? w * 0.16 : w * 1.02,
+        h * 0.22,
+        strapAlongX ? d * 1.02 : d * 0.16,
+        mats.pipeMetal
+      );
+    }
     const box = registerBox(x, y, z, w, h, d, true, destId);
     destructibleMap.set(destId, { id: destId, objects: owned, box });
   };
@@ -787,11 +906,14 @@ export function buildArenaMap(
   const addPeekPost = (x: number, y: number, z: number, w: number, h: number, d: number) => {
     const destId = `obs-${destructibleSeq++}`;
     const owned: THREE.Object3D[] = [];
-    const shaft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mats.concreteBarrier);
+    const shaft = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(w, h, d)),
+      mapId === 'berth4' ? berth4SteelDeckMat : mats.concreteBarrier
+    );
     shaft.position.set(x, y + h / 2, z);
     shaft.castShadow = true;
     shaft.receiveShadow = true;
-    shaft.userData.surface = 'stone';
+    shaft.userData.surface = mapId === 'berth4' ? 'metal' : 'stone';
     shaft.userData.destructibleId = destId;
     addInkEdges(shaft);
     const cap = new THREE.Mesh(
@@ -801,16 +923,20 @@ export function buildArenaMap(
     cap.position.set(x, y + h + 0.02, z);
     cap.userData.surface = 'metal';
     cap.userData.destructibleId = destId;
-    const flag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.42, 0.7)), mats.pipeMetal);
-    flag.position.set(0.38, 0, 0);
-    const vane = new THREE.Group();
-    vane.position.set(x, y + h + 0.28, z);
-    vane.userData = { anim: 'sway', phase: x * 0.2 + z * 0.15 };
-    vane.add(flag);
-    arenaRoot.add(shaft, cap, vane);
+    arenaRoot.add(shaft, cap);
     wallMeshes.push(shaft, cap);
-    owned.push(shaft, cap, vane);
-    animatedProps.push(vane);
+    owned.push(shaft, cap);
+    if (mapId !== 'berth4') {
+      const flag = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.42, 0.7)), mats.pipeMetal);
+      flag.position.set(0.38, 0, 0);
+      const vane = new THREE.Group();
+      vane.position.set(x, y + h + 0.28, z);
+      vane.userData = { anim: 'sway', phase: x * 0.2 + z * 0.15 };
+      vane.add(flag);
+      arenaRoot.add(vane);
+      owned.push(vane);
+      animatedProps.push(vane);
+    }
     const box = registerBox(x, y, z, w + 0.16, h + 0.14, d + 0.16, true, destId);
     destructibleMap.set(destId, { id: destId, objects: owned, box });
   };
@@ -1205,33 +1331,111 @@ export function buildArenaMap(
     );
   };
 
-  // Outer meadow ground + playable courtyard floor
-  const outerGroundMat = mats.desertOuter;
+  // Outer meadow ground (or rainy port tarmac + dark harbor ocean for berth4) + playable floor
+  const outerGroundMat =
+    mapId === 'berth4'
+      ? (() => {
+          const m = new THREE.MeshStandardMaterial({ color: 0x192028, roughness: 0.45, metalness: 0.1 });
+          extraMaterials.push(m);
+          return m;
+        })()
+      : mats.desertOuter;
   const innerGroundMat =
-    mapId === 'warehouse'
-      ? mats.asphaltGround
-      : mapId === 'mirage'
-        ? mats.mirageGround
-        : mats.sandGround;
+    mapId === 'berth4'
+      ? mats.berth4Ground
+      : mapId === 'warehouse'
+        ? mats.asphaltGround
+        : mapId === 'mirage'
+          ? mats.mirageGround
+          : mats.sandGround;
 
-  const outerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(440, 440)), outerGroundMat);
-  outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.y = -0.05;
-  outerGround.receiveShadow = true;
-  arenaRoot.add(outerGround);
+  // See-through galvanized chain-link security fence helper for Berth 04 open harbor perimeter
+  const chainlinkTex = mapId === 'berth4' ? createChainlinkFenceTexture(4) : null;
+  if (chainlinkTex) extraTextures.push(chainlinkTex);
+  const addChainlinkFence = (x: number, z: number, len: number, axis: 'x' | 'z', height = 3.2) => {
+    const tex = chainlinkTex ? chainlinkTex.clone() : null;
+    if (tex) {
+      tex.needsUpdate = true;
+      tex.repeat.set(Math.max(2, len / 1.4), Math.max(1, height / 1.4));
+      extraTextures.push(tex);
+    }
+    const fenceMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa6b0,
+      map: tex || undefined,
+      alphaMap: tex || undefined,
+      transparent: true,
+      alphaTest: 0.22,
+      roughness: 0.42,
+      metalness: 0.65,
+      side: THREE.DoubleSide,
+    });
+    extraMaterials.push(fenceMat);
+    const mesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(len, height)), fenceMat);
+    mesh.position.set(x, 0.68 + height / 2, z);
+    if (axis === 'z') mesh.rotation.y = Math.PI / 2;
+    arenaRoot.add(mesh);
+
+    // Concrete jersey plinth base along fence line
+    const plinth = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(axis === 'x' ? len : 0.62, 0.72, axis === 'z' ? len : 0.62)),
+      berth4ConcreteMat
+    );
+    plinth.position.set(x, 0.36, z);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    plinth.userData.surface = 'stone';
+    arenaRoot.add(plinth);
+    wallMeshes.push(plinth);
+  };
+
+  if (mapId === 'berth4') {
+    const berthHalfX = field(mapId).halfX;
+    // West/North/South dark wet industrial tarmac apron extending outside the security fence
+    const landApron = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(260, 480)), outerGroundMat);
+    landApron.rotation.x = -Math.PI / 2;
+    landApron.position.set(berthHalfX - 128, -0.05, 0);
+    landApron.receiveShadow = true;
+    arenaRoot.add(landApron);
+
+    // East animated choppy harbor ocean with Gerstner swells, hull/quay foam & sunrise glitter
+    const sea = createBerth4Sea(berthHalfX + 2.4, berthHalfX + 19.5, 4);
+    trackGeo(sea.geometry);
+    extraMaterials.push(sea.material);
+    animatedProps.push(sea.mesh);
+    arenaRoot.add(sea.mesh);
+
+    // Dark weathered concrete quay drop wall & heavy black rubber fenders along waterfront
+    const quayMat = new THREE.MeshStandardMaterial({ color: 0x262d34, roughness: 0.78, metalness: 0.12 });
+    extraMaterials.push(quayMat);
+    const quayWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 3.6, 300)), quayMat);
+    quayWall.position.set(berthHalfX + 1.1, -1.78, 0);
+    quayWall.receiveShadow = true;
+    arenaRoot.add(quayWall);
+  } else {
+    const outerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(440, 440)), outerGroundMat);
+    outerGround.rotation.x = -Math.PI / 2;
+    outerGround.position.y = -0.05;
+    outerGround.receiveShadow = true;
+    arenaRoot.add(outerGround);
+  }
 
   const innerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2*field(mapId).halfX, 2*field(mapId).halfZ)), innerGroundMat);
   innerGround.rotation.x = -Math.PI / 2;
   innerGround.position.y = 0;
   innerGround.receiveShadow = true;
-  innerGround.userData.surface = mapId === 'warehouse' ? 'stone' : 'grass';
+  innerGround.userData.surface = mapId === 'warehouse' || mapId === 'berth4' ? 'stone' : 'grass';
   arenaRoot.add(innerGround);
   wallMeshes.push(innerGround);
 
 
   const layout = field(mapId)
   const X = layout.halfX, Z = layout.halfZ
-  drawField(mapId,{T:THREE,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp})
+  drawField(mapId,{
+    T:THREE,arenaRoot,mats,trackGeo,extraMaterials,extraTextures,
+    addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,
+    addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp,
+    registerBox,addChainlinkFence,createHarborSignTexture
+  })
   const spawnPoints = layout.spawns.map((s: any)=>({pos:new THREE.Vector3(s.x,0,s.z), yaw:s.yaw,team:s.team as TeamId}))
 
   const addWindpostCottage = (
@@ -1457,176 +1661,217 @@ export function buildArenaMap(
   };
 
 
-  addWindmill(mapId==='warehouse'?-10:8,-Z-17,.18)
-  for(const a of [1,-1]){
-    addWindpostCottage(a*(X+15),a*18,-a*Math.PI/2,10,6.2,7.6,a===1)
-    addWindpostCottage(a*26,a*(Z+16),a===1?Math.PI-.1:.12,10,6,7.5,a===-1)
-    if(mapId==='dust2')addBuntingString(-X,9,a*39,X,9,a*39,24)
-    addFenceRun(-28,a*(Z+9),28,a*(Z+9))
+  if (mapId === 'berth4') {
+    // Authentic Jimao GPU instanced slanted rain streaks (Mie forward-scattered golden glow) + ground puddle splashes
+    const rainSys = createBerth4RainSystem(X + 2.4);
+    rainSys.geometries.forEach((g) => trackGeo(g));
+    rainSys.materials.forEach((m) => extraMaterials.push(m));
+    animatedProps.push(rainSys.group);
+    arenaRoot.add(rainSys.group);
+
+    // 4 real warm sodium-amber floodlight pools across the rainy container terminal
+    const lampSpots: Array<[number, number, number]> = [
+      [-32, 13.5, -26],
+      [26, 13.5, -22],
+      [-26, 13.5, 24],
+      [28, 13.5, 24],
+    ];
+    for (const [lx, ly, lz] of lampSpots) {
+      const pl = new THREE.PointLight(0xffb454, 42, 46, 1.55);
+      pl.position.set(lx, ly, lz);
+      arenaRoot.add(pl);
+    }
+
+    // Distant dark harbor breakwater, cranes & industrial skyline silhouettes across the mist
+    const silMat = new THREE.MeshStandardMaterial({ color: 0x151d26, roughness: 0.92, metalness: 0.14 });
+    extraMaterials.push(silMat);
+    const silGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    for (const [bx, by, bz, bw, bh, bd] of [
+      [-132, 9, -52, 24, 18, 56],
+      [-136, 14, 34, 20, 28, 38],
+      [-55, 10, -124, 62, 20, 18],
+      [42, 13, -122, 48, 26, 16],
+      [-40, 8, 122, 64, 16, 18],
+      [46, 11, 128, 32, 22, 20],
+    ]) {
+      const m = new THREE.Mesh(silGeo, silMat);
+      m.position.set(bx, by, bz);
+      m.scale.set(bw, bh, bd);
+      arenaRoot.add(m);
+    }
+  } else {
+    addWindmill(mapId==='warehouse'?-10:8,-Z-17,.18)
+    for(const a of [1,-1]){
+      addWindpostCottage(a*(X+15),a*18,-a*Math.PI/2,10,6.2,7.6,a===1)
+      addWindpostCottage(a*26,a*(Z+16),a===1?Math.PI-.1:.12,10,6,7.5,a===-1)
+      if(mapId==='dust2')addBuntingString(-X,9,a*39,X,9,a*39,24)
+      addFenceRun(-28,a*(Z+9),28,a*(Z+9))
+    }
+
+    // 5. Single-draw-call InstancedMesh Grass Blades & Windpost Wildflowers in outer meadow & courtyard corners
+    const grassGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.72, 4));
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x6fb347, roughness: 0.9, metalness: 0 });
+    extraMaterials.push(grassMat);
+    const grassCount = 160;
+    const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+    const flowerGeo = trackGeo(new THREE.IcosahedronGeometry(0.17, 0));
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
+    extraMaterials.push(flowerMat);
+    const flowerCount = 96;
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+
+    const dummy = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+    const flowerHexes = [0xfffbd4, 0xffcf6b, 0xff6846];
+    const grassHexes = [0x6fb347, 0x8cc248, 0x4b9448];
+
+    const placeMeadowPoint = (idx: number, minR: number, maxR: number) => {
+      const angle = idx * 2.399963229728653; // golden-angle distribution
+      const r = minR + ((idx * 37) % 100) / 100 * (maxR - minR);
+      return { x: Math.cos(angle) * r*X/44, z: Math.sin(angle) * r*Z/44 };
+    };
+
+    for (let i = 0; i < grassCount; i++) {
+      const pt = placeMeadowPoint(i, 48, 86);
+      const sc = 0.8 + ((i * 19) % 10) * 0.07;
+      dummy.position.set(pt.x, 0.32 * sc, pt.z);
+      dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      grassInst.setMatrixAt(i, dummy.matrix);
+      grassInst.setColorAt(i, tmpColor.setHex(grassHexes[i % grassHexes.length]));
+    }
+    grassInst.instanceMatrix.needsUpdate = true;
+    if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+    grassInst.computeBoundingSphere();
+    arenaRoot.add(grassInst);
+
+    for (let i = 0; i < flowerCount; i++) {
+      const pt = placeMeadowPoint(i + 200, 48, 82);
+      const sc = 0.85 + ((i * 13) % 8) * 0.07;
+      dummy.position.set(pt.x, 0.22 * sc, pt.z);
+      dummy.rotation.set(0, i * 0.7, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      flowerInst.setMatrixAt(i, dummy.matrix);
+      flowerInst.setColorAt(i, tmpColor.setHex(flowerHexes[i % flowerHexes.length]));
+    }
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    flowerInst.computeBoundingSphere();
+    arenaRoot.add(flowerInst);
+
+    // Low mesas framing the compound horizon
+    const hillGeo = trackGeo(new THREE.SphereGeometry(26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
+    for (const [hx, hz, sx, sy] of [
+      [-92, -88, 1.8, 0.9],
+      [102, -82, 2.0, 1.15],
+      [-108, 38, 1.7, 0.85],
+      [112, 68, 2.1, 1.0],
+      [12, -112, 2.4, 0.95],
+      [-22, 114, 2.2, 1.05],
+    ]) {
+      const hill = new THREE.Mesh(hillGeo, mats.mesaRock);
+      hill.position.set(hx*1.4, -2.5, hz*1.4);
+      hill.scale.set(sx, sy, sx * 0.85);
+      arenaRoot.add(hill);
+    }
+
+    // Perimeter Windpost oak tree groves peeking gracefully above compound walls
+    for (const [tx, tz, sc] of [
+      [-53, -34, 1.9],
+      [-55, 8, 2.1],
+      [-52, 34, 1.8],
+      [53, -32, 2.0],
+      [55, -2, 1.85],
+      [52, 34, 2.1],
+      [-38, -53, 2.0],
+      [26, -54, 1.9],
+      [-14, 54, 2.1],
+      [42, 53, 1.85],
+    ]) {
+      addCanopyTree(tx*X/44, tz*Z/44, sc, false);
+    }
+
+    // Subtle atmospheric sunlit dust motes (grounded, non-cartoon)
+    const moteCount = 42;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 76;
+      motePos[i * 3 + 1] = 1.2 + Math.abs(Math.sin(i * 78.233)) * 8.5;
+      motePos[i * 3 + 2] = (Math.cos(i * 39.425) * 23421.631 % 1) * 76;
+    }
+    const moteGeo = trackGeo(new THREE.BufferGeometry());
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: mapId === 'mirage' ? 0xf2cfa0 : 0xe8e4d8,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    extraMaterials.push(moteMat);
+    const motes = new THREE.Points(moteGeo, moteMat);
+    motes.userData = { anim: 'drift' };
+    animatedProps.push(motes);
+    arenaRoot.add(motes);
   }
-
-  // 5. Single-draw-call InstancedMesh Grass Blades & Windpost Wildflowers in outer meadow & courtyard corners
-  const grassGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.72, 4));
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0x6fb347, roughness: 0.9, metalness: 0 });
-  extraMaterials.push(grassMat);
-  const grassCount = 160;
-  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
-  const flowerGeo = trackGeo(new THREE.IcosahedronGeometry(0.17, 0));
-  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
-  extraMaterials.push(flowerMat);
-  const flowerCount = 96;
-  const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
-
-  const dummy = new THREE.Object3D();
-  const tmpColor = new THREE.Color();
-  const flowerHexes = [0xfffbd4, 0xffcf6b, 0xff6846];
-  const grassHexes = [0x6fb347, 0x8cc248, 0x4b9448];
-
-  const placeMeadowPoint = (idx: number, minR: number, maxR: number) => {
-    const angle = idx * 2.399963229728653; // golden-angle distribution
-    const r = minR + ((idx * 37) % 100) / 100 * (maxR - minR);
-    return { x: Math.cos(angle) * r*X/44, z: Math.sin(angle) * r*Z/44 };
-  };
-
-  for (let i = 0; i < grassCount; i++) {
-    const pt = placeMeadowPoint(i, 48, 86);
-    const sc = 0.8 + ((i * 19) % 10) * 0.07;
-    dummy.position.set(pt.x, 0.32 * sc, pt.z);
-    dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    grassInst.setMatrixAt(i, dummy.matrix);
-    grassInst.setColorAt(i, tmpColor.setHex(grassHexes[i % grassHexes.length]));
-  }
-  grassInst.instanceMatrix.needsUpdate = true;
-  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
-  grassInst.computeBoundingSphere();
-  arenaRoot.add(grassInst);
-
-  for (let i = 0; i < flowerCount; i++) {
-    const pt = placeMeadowPoint(i + 200, 48, 82);
-    const sc = 0.85 + ((i * 13) % 8) * 0.07;
-    dummy.position.set(pt.x, 0.22 * sc, pt.z);
-    dummy.rotation.set(0, i * 0.7, 0);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    flowerInst.setMatrixAt(i, dummy.matrix);
-    flowerInst.setColorAt(i, tmpColor.setHex(flowerHexes[i % flowerHexes.length]));
-  }
-  flowerInst.instanceMatrix.needsUpdate = true;
-  if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
-  flowerInst.computeBoundingSphere();
-  arenaRoot.add(flowerInst);
-
-  // Low mesas framing the compound horizon
-  const hillGeo = trackGeo(new THREE.SphereGeometry(26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
-  for (const [hx, hz, sx, sy] of [
-    [-92, -88, 1.8, 0.9],
-    [102, -82, 2.0, 1.15],
-    [-108, 38, 1.7, 0.85],
-    [112, 68, 2.1, 1.0],
-    [12, -112, 2.4, 0.95],
-    [-22, 114, 2.2, 1.05],
-  ]) {
-    const hill = new THREE.Mesh(hillGeo, mats.mesaRock);
-    hill.position.set(hx*1.4, -2.5, hz*1.4);
-    hill.scale.set(sx, sy, sx * 0.85);
-    arenaRoot.add(hill);
-  }
-
-  // Perimeter Windpost oak tree groves peeking gracefully above compound walls
-  for (const [tx, tz, sc] of [
-    [-53, -34, 1.9],
-    [-55, 8, 2.1],
-    [-52, 34, 1.8],
-    [53, -32, 2.0],
-    [55, -2, 1.85],
-    [52, 34, 2.1],
-    [-38, -53, 2.0],
-    [26, -54, 1.9],
-    [-14, 54, 2.1],
-    [42, 53, 1.85],
-  ]) {
-    addCanopyTree(tx*X/44, tz*Z/44, sc, false);
-  }
-
-  // Distant Laputa-inspired floating sky-islands high on the horizon
-  const skyIslandGeo = trackGeo(new THREE.ConeGeometry(8, 11, 7));
-  const skyCapGeo = trackGeo(new THREE.CylinderGeometry(8.4, 7.6, 2.4, 7));
-  for (const [ix, iy, iz, isc] of [
-    [-75, 42, -98, 1.1],
-    [88, 48, -92, 0.85],
-  ]) {
-    const island = new THREE.Group();
-    island.position.set(ix, iy, iz);
-    island.scale.setScalar(isc);
-    const rock = new THREE.Mesh(skyIslandGeo, mats.concreteBarrier);
-    rock.rotation.x = Math.PI;
-    rock.position.y = -5.2;
-    const cap = new THREE.Mesh(skyCapGeo, mats.foliageMid);
-    cap.position.y = 0.6;
-    island.add(rock, cap);
-    island.userData = { anim: 'bob', baseY: iy, phase: ix };
-    animatedProps.push(island);
-    arenaRoot.add(island);
-  }
-
-  // Drifting pollen motes
-  const moteCount = 56;
-  const motePos = new Float32Array(moteCount * 3);
-  for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 76;
-    motePos[i * 3 + 1] = 1.2 + Math.abs(Math.sin(i * 78.233)) * 10.5;
-    motePos[i * 3 + 2] = (Math.cos(i * 39.425) * 23421.631 % 1) * 76;
-  }
-  const moteGeo = trackGeo(new THREE.BufferGeometry());
-  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-  const moteMat = new THREE.PointsMaterial({
-    color: mapId === 'mirage' ? 0xffe6a8 : 0xfffce0,
-    size: 0.24,
-    transparent: true,
-    opacity: 0.76,
-    depthWrite: false,
-  });
-  extraMaterials.push(moteMat);
-  const motes = new THREE.Points(moteGeo, moteMat);
-  motes.userData = { anim: 'drift' };
-  animatedProps.push(motes);
-  arenaRoot.add(motes);
 
   batchDetails(THREE,arenaRoot,wallMeshes,animatedProps);
 
-  // Saltline sunlit lighting and horizon mist
+  // Calibrated cinematic atmosphere, directional sun vector & sky-matched PMREM for every map
   const atmosphere =
-    mapId === 'warehouse'
+    mapId === 'berth4'
       ? {
-          skyColor: 0x1e6478,
-          fogColor: 0x8eaeB4,
-          fogDensity: 0.0042,
-          sunColor: 0xfff0dc,
-          sunIntensity: 1.55,
-          hemiSky: 0xb7e4ea,
-          hemiGround: 0x5e6e68,
+          skyColor: 0x0f1721,
+          fogColor: 0x3b4754,
+          fogDensity: 0.0058,
+          sunColor: 0xffb86b,
+          sunIntensity: 2.95,
+          hemiSky: 0x4b637c,
+          hemiGround: 0x161d25,
+          hemiIntensity: 0.62,
+          sunDir: BERTH4_SUN_DIR.clone(),
+          useStormPmrem: true,
         }
-      : mapId === 'mirage'
+      : mapId === 'warehouse'
         ? {
-            skyColor: 0xc45b38,
-            fogColor: 0xc98968,
-            fogDensity: 0.0044,
-            sunColor: 0xffd0a0,
-            sunIntensity: 1.5,
-            hemiSky: 0xf0c2a4,
-            hemiGround: 0x6d5344,
+            skyColor: 0x2d4356,
+            fogColor: 0x768590,
+            fogDensity: 0.0046,
+            sunColor: 0xfbe8d0,
+            sunIntensity: 2.25,
+            hemiSky: 0x8ea4b8,
+            hemiGround: 0x3b4248,
+            hemiIntensity: 0.72,
+            sunDir: MAP_SKY_PRESETS.warehouse.sunDir.clone(),
+            skyPresetKey: 'warehouse' as const,
           }
-        : {
-            skyColor: 0x17607a,
-            fogColor: 0x8fb4b8,
-            fogDensity: 0.004,
-            sunColor: 0xfff3e4,
-            sunIntensity: 1.55,
-            hemiSky: 0xb7e4ea,
-            hemiGround: 0x66756c,
-          };
+        : mapId === 'mirage'
+          ? {
+              skyColor: 0x26283d,
+              fogColor: 0x9b745c,
+              fogDensity: 0.0050,
+              sunColor: 0xffba78,
+              sunIntensity: 2.55,
+              hemiSky: 0x9c8698,
+              hemiGround: 0x4a382c,
+              hemiIntensity: 0.68,
+              sunDir: MAP_SKY_PRESETS.mirage.sunDir.clone(),
+              skyPresetKey: 'mirage' as const,
+            }
+          : {
+              skyColor: 0x2b507c,
+              fogColor: 0x9ea8ac,
+              fogDensity: 0.0042,
+              sunColor: 0xffeed6,
+              sunIntensity: 2.35,
+              hemiSky: 0x9ab8d4,
+              hemiGround: 0x5c5446,
+              hemiIntensity: 0.76,
+              sunDir: MAP_SKY_PRESETS.dust2.sunDir.clone(),
+              skyPresetKey: 'dust2' as const,
+            };
 
   return {
     arenaRoot,

@@ -72,18 +72,34 @@ function TacticalRadar({
     const g = c.getContext('2d');
     if (!g) return null;
 
-    // 1. Rich Windpost emerald-teal meadow base
-    g.fillStyle = hud.mapId === 'mirage' ? '#31373d' : hud.mapId === 'warehouse' ? '#1c3743' : '#1b4445';
+    // 1. Rich Windpost emerald-teal meadow base (or dark rainy port tarmac for berth4)
+    g.fillStyle =
+      hud.mapId === 'berth4'
+        ? '#141c24'
+        : hud.mapId === 'mirage'
+          ? '#31373d'
+          : hud.mapId === 'warehouse'
+            ? '#1c3743'
+            : '#1b4445';
     g.fillRect(0, 0, chartSize, chartSize);
 
     // Outer lush meadow ring outside playable walls
     const rx08=layout08.halfX*worldToPx,rz08=layout08.halfZ*worldToPx;
-    g.fillStyle = hud.mapId === 'mirage' ? '#3d4042' : '#244f4c';
+    g.fillStyle =
+      hud.mapId === 'berth4' ? '#1f2933' : hud.mapId === 'mirage' ? '#3d4042' : '#244f4c';
     g.fillRect(chartHalf-rx08,chartHalf-rz08,2*rx08,2*rz08);
 
     // 2. Painted village roads, cross-streets & site courtyards
-    const roadCol = hud.mapId === 'mirage' ? '#5e5548' : hud.mapId === 'warehouse' ? '#365661' : '#39675d';
-    const roadEdgeCol = hud.mapId === 'mirage' ? '#7a6c56' : '#4b7e70';
+    const roadCol =
+      hud.mapId === 'berth4'
+        ? '#313d48'
+        : hud.mapId === 'mirage'
+          ? '#5e5548'
+          : hud.mapId === 'warehouse'
+            ? '#365661'
+            : '#39675d';
+    const roadEdgeCol =
+      hud.mapId === 'berth4' ? '#d49a24' : hud.mapId === 'mirage' ? '#7a6c56' : '#4b7e70';
     const drawRoad = (wx: number, wz: number, w: number, d: number) => {
       const rx = chartHalf + (wx - w / 2) * worldToPx;
       const ry = chartHalf + (wz - d / 2) * worldToPx;
@@ -686,24 +702,73 @@ export function GameHud({
                 <span className="text-[#ffcf6b]">OPTIC {hud.scopeLevel === 2 ? '5.0×' : '2.5×'}</span>
                 <span
                   className={
-                    scopeStable
-                      ? 'text-[#83ebc1]'
-                      : scopeUnsteady
-                        ? 'text-[#ff6846]'
-                        : 'text-[#ffcf6b]'
+                    hud.breathHolding
+                      ? 'text-[#7ef7c8]'
+                      : scopeStable
+                        ? 'text-[#83ebc1]'
+                        : scopeUnsteady
+                          ? 'text-[#ff6846]'
+                          : 'text-[#ffcf6b]'
                   }
                 >
-                  {scopeStable ? '稳定 · 精准' : scopeUnsteady ? '移动失准 · 请急停' : '收镜稳准中'}
+                  {hud.breathHolding
+                    ? '屏息锁定 · 极稳'
+                    : scopeStable
+                      ? '稳定 · 精准'
+                      : scopeUnsteady
+                        ? '移动失准 · 请急停'
+                        : '收镜稳准中'}
                 </span>
               </div>
               <div className="h-1 w-28 overflow-hidden rounded-full bg-[#06161e]/80">
                 <div
                   className="h-full rounded-full transition-[width] duration-75"
                   style={{
-                    width: `${stabilityPct}%`,
-                    backgroundColor: scopeStable ? '#83ebc1' : scopeUnsteady ? '#ff6846' : '#ffcf6b',
+                    width: `${hud.breathHolding ? Math.max(stabilityPct, 96) : stabilityPct}%`,
+                    backgroundColor: hud.breathHolding
+                      ? '#7ef7c8'
+                      : scopeStable
+                        ? '#83ebc1'
+                        : scopeUnsteady
+                          ? '#ff6846'
+                          : '#ffcf6b',
                   }}
                 />
+              </div>
+              {/* Hold-Breath (Shift, max 3s) Gauge */}
+              <div className="mt-1 flex flex-col items-center gap-0.5">
+                <div className="flex items-center gap-1.5 font-mono-num text-[11px] font-semibold">
+                  <span
+                    className={
+                      hud.breathHolding
+                        ? 'text-[#7ef7c8]'
+                        : hud.breathExhausted
+                          ? 'text-[#ff7d61]'
+                          : 'text-[#e8f0e8]/90'
+                    }
+                  >
+                    {hud.breathHolding
+                      ? `屏息中 · ${hud.breathRemaining.toFixed(1)}s`
+                      : hud.breathExhausted
+                        ? `换气恢复中 · ${hud.breathRemaining.toFixed(1)}s`
+                        : '按住 SHIFT 屏息稳准 (3s)'}
+                  </span>
+                </div>
+                <div className="h-1.5 w-36 overflow-hidden rounded-full border border-[#fff6d7]/25 bg-[#06161e]/85">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-75"
+                    style={{
+                      width: `${Math.round(
+                        Math.max(0, Math.min(100, (hud.breathRemaining / Math.max(0.1, hud.breathMax)) * 100))
+                      )}%`,
+                      backgroundColor: hud.breathHolding
+                        ? '#7ef7c8'
+                        : hud.breathExhausted
+                          ? '#ff6846'
+                          : '#ffcf6b',
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </div>

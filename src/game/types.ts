@@ -7,7 +7,7 @@ export type CrouchBinding = 'c-toggle' | 'c-hold' | 'ctrl-hold';
 
 export type TouchControlMode = 'auto' | 'on' | 'off';
 
-export type MapId = 'dust2' | 'warehouse' | 'mirage';
+export type MapId = 'dust2' | 'warehouse' | 'mirage' | 'berth4';
 
 export type GameMode = 'tdm' | 'ffa' | 'extraction';
 
@@ -102,6 +102,13 @@ export const MAPS: Record<MapId, MapMeta> = {
     englishName: 'EMBER COURT',
     tagline: field('mirage').tag,
     accentHex: '#e76f51',
+  },
+  berth4: {
+    id: 'berth4',
+    name: '暗雨四号泊位',
+    englishName: 'BERTH 04 · RAINPORT',
+    tagline: field('berth4').tag,
+    accentHex: '#ffb347',
   },
 };
 
@@ -1014,6 +1021,10 @@ export interface HudSnapshot {
   sniperInstability: number;
   scopeSwayX: number;
   scopeSwayY: number;
+  breathHolding: boolean;
+  breathRemaining: number;
+  breathMax: number;
+  breathExhausted: boolean;
   globalBroadcast: { text: string; tone: 'nuke' | 'claimed' | 'extract' } | null;
   nukeDropStatus: { zoneName: string; claimedBy: string | null } | null;
   // Extraction ("搜/打/撤") state

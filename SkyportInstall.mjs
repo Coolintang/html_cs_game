@@ -748,7 +748,7 @@ async function verify(){
  const {createSkyport,animateSkyport}=await load('Skyport.mjs')
  const {default:assert}=await import('node:assert/strict')
 const mat=new Proxy({},{get:(o,k)=>o[k]??(o[k]=new T.MeshStandardMaterial())})
-for(const id of ['dust2','warehouse','mirage']){
+for(const id of ['dust2','warehouse','mirage','berth4']){
  let m=field(id),scene=new T.Scene(),a=buildArenaMap(scene,mat,id)
  scene.updateMatrixWorld(true)
  let count=0;scene.traverseVisible(t=>{if(t.isMesh)count++})

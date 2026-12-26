@@ -14,7 +14,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 const MAX_WS_BUFFERED_BYTES = 65536;
 
-type MapId = 'dust2' | 'warehouse' | 'mirage';
+type MapId = 'dust2' | 'warehouse' | 'mirage' | 'berth4';
 type GameMode = 'tdm' | 'ffa' | 'extraction';
 type TeamId = 'CT' | 'T';
 type SquadId = 1 | 2 | 3 | 4;
@@ -112,7 +112,7 @@ interface RoomState {
   players: Map<string, ServerPlayer>;
 }
 
-const VALID_MAPS = new Set<MapId>(['dust2', 'warehouse', 'mirage']);
+const VALID_MAPS = new Set<MapId>(['dust2', 'warehouse', 'mirage', 'berth4']);
 const TDM_WIN_TARGET = 30;
 const EXTRACTION_RAID_SEC = 240;
 const EXTRACTION_STORM_DELAY_SEC = 45;

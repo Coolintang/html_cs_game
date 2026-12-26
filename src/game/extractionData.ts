@@ -19,7 +19,10 @@ export const EXTRACTION_CONFIG = {
 } as const;
 
 export const MAP_EXTRACTION_BLUEPRINTS: Record<MapId, MapExtractionBlueprint> = {
-  dust2:field('dust2').extraction, warehouse:field('warehouse').extraction, mirage:field('mirage').extraction
+  dust2: field('dust2').extraction,
+  warehouse: field('warehouse').extraction,
+  mirage: field('mirage').extraction,
+  berth4: field('berth4').extraction,
 };
 
 export function createInitialLootStates(mapId: MapId): LootCrateState[] {

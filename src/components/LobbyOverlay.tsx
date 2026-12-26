@@ -54,18 +54,20 @@ interface LobbyOverlayProps {
   onClearBots: () => void;
   onOpenKeybinds: () => void;
   onOpenAnnouncement: () => void;
+  onExitToPlatform?: () => void;
   isIOS: boolean;
   isStandalone: boolean;
   onRequestFullscreen: () => void;
   onOpenMobileLayoutEditor: () => void;
 }
 
-const MAP_LIST: MapId[] = ['dust2', 'warehouse', 'mirage'];
+const MAP_LIST: MapId[] = ['dust2', 'warehouse', 'mirage', 'berth4'];
 
 const MAP_WEATHER: Record<MapId, string> = {
   dust2: '晴朗 · 谷地微风',
   warehouse: '碧空 · 港湾海风',
   mirage: '晚霞 · 庭院暖风',
+  berth4: '暴雨 · 晨光港口',
 };
 
 const LOBBY_MOTES = [
@@ -105,6 +107,7 @@ export function LobbyOverlay({
   onClearBots,
   onOpenKeybinds,
   onOpenAnnouncement,
+  onExitToPlatform,
   isIOS,
   isStandalone,
   onRequestFullscreen,
@@ -168,6 +171,18 @@ export function LobbyOverlay({
           right: 'max(0.75rem, env(safe-area-inset-right))',
         }}
       >
+        {onExitToPlatform && (
+          <button
+            type="button"
+            onClick={onExitToPlatform}
+            aria-label="返回游戏平台"
+            title="返回游戏平台"
+            className="inline-flex h-11 sm:h-10 items-center gap-1.5 rounded-full border border-[#83ebc1]/60 bg-[#0d333d]/92 px-3.5 text-xs font-bold text-[#c6fae4] hover:border-[#83ebc1] hover:bg-[#144754] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span aria-hidden="true">←</span>
+            <span>返回平台</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenAnnouncement}
@@ -500,13 +515,13 @@ export function LobbyOverlay({
             )}
           </div>
 
-          {/* 3-Map Selector (switches live 3D valley immediately) */}
+          {/* 4-Map Selector (switches live 3D arena immediately) */}
           <div>
             <span className="flex items-center gap-1.5 text-xs font-medium text-[#d8e6dc] mb-1">
               <MapIcon className="h-3.5 w-3.5 text-[#ffcf6b]" />
               哨站地图（实时 3D 预览）
             </span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-[8px] border border-[#ffdfa9]/30 bg-[#071e2a]/85 p-1">
               {MAP_LIST.map((id) => {
                 const m = MAPS[id];
                 const active = mapId === id;
@@ -738,7 +753,7 @@ export function LobbyOverlay({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[#b9d4cb]">
                     <div>{formatKeyCode(kb.buyMenu)} — 军备商店 (1-9/0 速购)</div>
                     <div>{formatKeyCode(kb.interact)} — 开箱 / 抢核能激光炮</div>
-                    <div>右键 — AWP 双倍开镜(需急停)</div>
+                    <div>右键 — 开镜 · 按住 Shift 屏息稳准 (3s)</div>
                     <div>
                       {formatKeyCode(kb.grenadeSmoke)}/{formatKeyCode(kb.grenadeFlash)}/
                       {formatKeyCode(kb.grenadeMolotov)}/{formatKeyCode(kb.grenadeFrag)} — 烟/闪/火/雷

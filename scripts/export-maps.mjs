@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const outPath = path.resolve(__dirname, '../rust-server/src/maps_data.json');
 
-const mapIds = ['dust2', 'warehouse', 'mirage'];
+const mapIds = ['dust2', 'warehouse', 'mirage', 'berth4'];
 const exported = {};
 
 for (const id of mapIds) {

@@ -20,6 +20,8 @@ import {
 import { audioEngine } from './audio';
 import { createCombatEntity, type CombatEntity } from './entities';
 import { createArenaMaterials, type ArenaMaterials } from './materials';
+import { buildBerth4PmremEnv } from './berth4Atmosphere';
+import { buildAtmosphericPmremEnv } from './realisticPbr';
 import {
   EXTRACTION_CONFIG,
   MAP_EXTRACTION_BLUEPRINTS,
@@ -278,6 +280,7 @@ export class CSGameEngine {
   private rimLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private envTexture: THREE.Texture | null = null;
+  private mapEnvTextures = new Map<string, THREE.Texture>();
   private isSoftwareGl = false;
 
   private mats: ArenaMaterials | null = null;
@@ -375,6 +378,11 @@ export class CSGameEngine {
   private scopeSwayY = 0;
   private aimTurnRate = 0;
   private scopeSwayPhase = 0;
+  private readonly breathMax = 3.0;
+  private breathRemaining = 3.0;
+  private breathHolding = false;
+  private breathExhausted = false;
+  private breathBlend = 0;
 
   // Mobile & touchscreen adaptation state
   private isIOS =
@@ -909,9 +917,53 @@ export class CSGameEngine {
     this.sunLight.intensity = arena.sunIntensity;
     this.hemiLight.color.setHex(arena.hemiSky);
     this.hemiLight.groundColor.setHex(arena.hemiGround);
+    this.hemiLight.intensity = arena.hemiIntensity ?? 0.95;
+
+    if (arena.useStormPmrem && this.renderer) {
+      let tex = this.mapEnvTextures.get('berth4');
+      if (!tex) {
+        tex = buildBerth4PmremEnv(this.renderer);
+        this.mapEnvTextures.set('berth4', tex);
+      }
+      this.scene.environment = tex;
+      this.viewmodelScene.environment = tex;
+      this.renderer.toneMappingExposure = 1.06;
+    } else if (arena.skyPresetKey && this.renderer) {
+      let tex = this.mapEnvTextures.get(arena.skyPresetKey);
+      if (!tex) {
+        tex = buildAtmosphericPmremEnv(this.renderer, arena.skyPresetKey);
+        this.mapEnvTextures.set(arena.skyPresetKey, tex);
+      }
+      this.scene.environment = tex;
+      this.viewmodelScene.environment = tex;
+      this.renderer.toneMappingExposure = arena.skyPresetKey === 'mirage' ? 1.04 : 1.0;
+    } else {
+      this.scene.environment = this.envTexture;
+      this.viewmodelScene.environment = this.envTexture;
+      if (this.renderer) this.renderer.toneMappingExposure = 0.96;
+    }
+
+    if (arena.sunDir) {
+      this.sunLight.position.copy(arena.sunDir).multiplyScalar(118);
+      this.sunLight.shadow.camera.near = 10;
+      this.sunLight.shadow.camera.far = 260;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+      this.rimLight.color.setHex(arena.useStormPmrem ? 0x4b6a8a : 0x8da6c2);
+      this.rimLight.intensity = arena.useStormPmrem ? 0.28 : 0.34;
+    } else {
+      this.sunLight.position.set(48, 72, 34);
+      this.sunLight.shadow.camera.near = 12;
+      this.sunLight.shadow.camera.far = 170;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+      this.rimLight.color.setHex(0xe08a4a);
+      this.rimLight.intensity = 0.42;
+    }
+
     this.vmSunLight?.color.setHex(arena.sunColor);
     this.vmHemiLight?.color.setHex(arena.hemiSky);
     this.vmHemiLight?.groundColor.setHex(arena.hemiGround);
+    if (this.vmHemiLight) this.vmHemiLight.intensity = arena.useStormPmrem ? 0.92 : 1.05;
+    if (this.vmSunLight) this.vmSunLight.intensity = arena.useStormPmrem ? 2.15 : 1.95;
 
     const pSpawn = this.pickSpawnForTeam(this.player.team);
     this.player.pos.copy(this.findSafePosition(pSpawn.pos.x, pSpawn.pos.y, pSpawn.pos.z));
@@ -3600,8 +3652,12 @@ export class CSGameEngine {
   }
 
   private updatePhysics(dt: number) {
-    // Animate portals, jump pads, and pollen motes
-    const animT = performance.now() * 0.003;
+    // Animate portals, jump pads, pollen motes, and Berth 04 storm-dawn shaders
+    const elapsedSec = performance.now() * 0.001;
+    const animT = elapsedSec * 3;
+    if (this.mapId === 'berth4' && this.mats?.berth4Ground?.userData?.wetUniforms) {
+      this.mats.berth4Ground.userData.wetUniforms.uTime.value = elapsedSec;
+    }
     for (let i = 0; i < this.animatedProps.length; i++) {
       const prop = this.animatedProps[i];
       if (prop.userData.anim === 'spin') {
@@ -3620,6 +3676,63 @@ export class CSGameEngine {
         prop.position.x = Math.sin(animT * 0.25) * 1.8;
         prop.position.y = Math.sin(animT * 0.4) * 0.5;
         prop.rotation.y += dt * 0.015;
+      } else if (prop.userData.anim === 'atmosSky') {
+        const mat = (prop as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+        if (mat?.uniforms?.uTime) {
+          mat.uniforms.uTime.value = elapsedSec;
+        }
+      } else if (prop.userData.anim === 'berth4Sky') {
+        const mat = (prop as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+        if (mat?.uniforms) {
+          mat.uniforms.uTime.value = elapsedSec;
+          const nextFlash = Number(prop.userData.nextFlash) || 16;
+          if (elapsedSec >= nextFlash) {
+            mat.uniforms.uFlash.value = 1.05;
+            const ang = Math.PI * 0.65 + Math.random() * Math.PI * 0.9;
+            (mat.uniforms.uFlashDir.value as THREE.Vector3)
+              .set(Math.cos(ang) * 0.85, 0.36 + Math.random() * 0.28, Math.sin(ang) * 0.85)
+              .normalize();
+            prop.userData.nextFlash = elapsedSec + 16 + Math.random() * 18;
+          } else if (mat.uniforms.uFlash.value > 0.002) {
+            mat.uniforms.uFlash.value *= Math.exp(-dt * 4.8);
+          } else {
+            mat.uniforms.uFlash.value = 0;
+          }
+        }
+      } else if (prop.userData.anim === 'berth4Sea') {
+        const mat = (prop as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+        if (mat?.uniforms?.uTime) {
+          mat.uniforms.uTime.value = elapsedSec;
+        }
+      } else if (prop.userData.anim === 'berth4Rain') {
+        const ru = prop.userData.rainUniforms as Record<string, THREE.IUniform> | undefined;
+        const su = prop.userData.splashUniforms as Record<string, THREE.IUniform> | undefined;
+        if (ru?.uTime) ru.uTime.value = elapsedSec;
+        if (su?.uTime) su.uTime.value = elapsedSec;
+      } else if (prop.userData.anim === 'rain') {
+        const anchorX = this.playMode === 'playing' ? this.player.pos.x : this.camera.position.x;
+        const anchorZ = this.playMode === 'playing' ? this.player.pos.z : this.camera.position.z;
+        prop.position.set(anchorX, 0, anchorZ);
+        const geo = (prop as THREE.LineSegments).geometry;
+        const attr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+        if (attr) {
+          const arr = attr.array as Float32Array;
+          const fall = dt * 23;
+          const windX = dt * 2.2;
+          for (let j = 0; j < arr.length; j += 6) {
+            let y1 = arr[j + 1] - fall;
+            let x1 = arr[j] - windX;
+            if (y1 < 0.2) {
+              y1 += 20;
+              x1 = ((x1 + 17) % 34 + 34) % 34 - 17;
+            }
+            arr[j] = x1;
+            arr[j + 1] = y1;
+            arr[j + 3] = x1 - 0.14;
+            arr[j + 4] = y1 - 0.85;
+          }
+          attr.needsUpdate = true;
+        }
       }
     }
 
@@ -4095,10 +4208,51 @@ export class CSGameEngine {
       0,
       1.35
     );
-    const settleRate = targetInstab > this.sniperInstability ? 18 : wantCrouch ? 8.2 : 4.8;
+    // Hold-breath scoped stabilization (hold Shift while scoped, max 3.0s per breath)
+    const isScopedNow = active && this.player.alive && this.loadout.scopeLevel > 0;
+    const shiftHeld = Boolean(this.keys.ShiftLeft || this.keys.ShiftRight || this.keys[kb.walk]);
+    const wasHoldingBreath = this.breathHolding;
+    if (isScopedNow && shiftHeld && !this.breathExhausted && this.breathRemaining > 0.02) {
+      this.breathHolding = true;
+      this.breathRemaining = Math.max(0, this.breathRemaining - dt);
+      if (this.breathRemaining <= 0.001) {
+        this.breathRemaining = 0;
+        this.breathHolding = false;
+        this.breathExhausted = true;
+      }
+    } else {
+      this.breathHolding = false;
+      const rechargeRate = this.breathExhausted ? 0.65 : 0.85;
+      this.breathRemaining = Math.min(this.breathMax, this.breathRemaining + dt * rechargeRate);
+      if (this.breathExhausted && this.breathRemaining >= 0.85) {
+        this.breathExhausted = false;
+      }
+    }
+    if (this.breathHolding && !wasHoldingBreath) {
+      audioEngine.playBreathHold(true);
+    } else if (!this.breathHolding && wasHoldingBreath) {
+      audioEngine.playBreathHold(false);
+    }
+    this.breathBlend = THREE.MathUtils.damp(
+      this.breathBlend,
+      this.breathHolding ? 1 : 0,
+      this.breathHolding ? 14 : 9,
+      dt
+    );
+
+    const settleRate =
+      targetInstab > this.sniperInstability
+        ? 18
+        : this.breathHolding
+          ? 12.5
+          : wantCrouch
+            ? 8.2
+            : 4.8;
     this.sniperInstability = THREE.MathUtils.damp(this.sniperInstability, targetInstab, settleRate, dt);
-    this.scopeSwayPhase += dt * (1.85 + this.sniperInstability * 3.1);
-    const swayRadAmp = (wantCrouch ? 0.00055 : 0.0014) + this.sniperInstability * 0.0065;
+    this.scopeSwayPhase += dt * (1.85 + this.sniperInstability * 3.1) * (1 - this.breathBlend * 0.72);
+    const exhaustedMult = this.breathExhausted ? 1.38 : 1.0;
+    const baseSwayAmp = (wantCrouch ? 0.00085 : 0.0021) + this.sniperInstability * 0.0068;
+    const swayRadAmp = baseSwayAmp * exhaustedMult * (1 - this.breathBlend * 0.94);
     this.scopeSwayX = Math.sin(this.scopeSwayPhase) * swayRadAmp;
     this.scopeSwayY = Math.sin(this.scopeSwayPhase * 1.62 + 0.7) * swayRadAmp * 0.82;
 
@@ -4138,7 +4292,7 @@ export class CSGameEngine {
       this.player.pos.z
     );
     const scopePunchScale = this.loadout.scopeLevel > 0 ? 0.18 : 1;
-    const sniperScopedSway = activeSpec?.kind === 'sniper' && this.loadout.scopeLevel > 0 ? 1 : 0;
+    const sniperScopedSway = this.loadout.scopeLevel > 0 ? (activeSpec?.kind === 'sniper' ? 1 : 0.65) : 0;
     this.camera.rotation.y =
       this.player.yaw +
       this.recoilYaw * 0.45 +
@@ -5053,10 +5207,11 @@ export class CSGameEngine {
       if (this.loadout.scopeLevel === 0) {
         return 0.095 + instab * 0.095 + air;
       }
+      const breathTighten = 1 - this.breathBlend * 0.55;
       if (instab < 0.08 && this.player.onGround) {
-        return 0.00035;
+        return 0.00035 * breathTighten;
       }
-      return 0.0006 + Math.pow(Math.max(0, instab - 0.06), 1.25) * 0.072 + air;
+      return (0.0006 + Math.pow(Math.max(0, instab - 0.06), 1.25) * 0.072) * breathTighten + air;
     }
 
     const isNegevLaser = weaponKey === 'negev' && sprayIdx >= 10;
@@ -5324,8 +5479,8 @@ export class CSGameEngine {
       [patternPitchRad, patternYawRad] = ndcOffsetToRadians(upNdc, sideNdc);
     }
 
-    // Use ALREADY-ACCUMULATED recoil (plus sniper optical sway when scoped) for this shot
-    const sniperSwayScale = spec.kind === 'sniper' && this.loadout.scopeLevel > 0 ? 1 : 0;
+    // Use ALREADY-ACCUMULATED recoil (plus optical sway when scoped) for this shot
+    const sniperSwayScale = this.loadout.scopeLevel > 0 ? (spec.kind === 'sniper' ? 1 : 0.65) : 0;
     const baseYaw = this.player.yaw + this.recoilYaw * 0.45 + patternYawRad + this.scopeSwayX * sniperSwayScale;
     const basePitch = THREE.MathUtils.clamp(
       this.player.pitch + this.recoilPitch * 0.48 + patternPitchRad + this.scopeSwayY * sniperSwayScale,
@@ -6243,7 +6398,7 @@ export class CSGameEngine {
       // Find nearest hostile target (respecting TDM teams and Extraction 4-player squads!)
       let targetPos: THREE.Vector3 | null = null;
       let targetEntity: CombatEntity | 'player' | null = null;
-      let bestDist = this.mapId==='dust2'?54:this.mapId==='warehouse'?29:40;
+      let bestDist = this.mapId==='dust2'?54:this.mapId==='warehouse'?29:this.mapId==='berth4'?42:40;
 
       const playerIsHostile = !this.isFriendlyEntity(ent);
       if (this.playMode === 'playing' && this.player.alive && playerIsHostile) {
@@ -7322,6 +7477,10 @@ export class CSGameEngine {
       sniperInstability: this.sniperInstability,
       scopeSwayX: this.scopeSwayX,
       scopeSwayY: this.scopeSwayY,
+      breathHolding: this.breathHolding,
+      breathRemaining: this.breathRemaining,
+      breathMax: this.breathMax,
+      breathExhausted: this.breathExhausted,
       globalBroadcast: this.globalBroadcast,
       nukeDropStatus: this.activeNukeDrop
         ? { zoneName: this.activeNukeDrop.zoneName, claimedBy: this.activeNukeDrop.claimedBy }
@@ -7842,6 +8001,8 @@ export class CSGameEngine {
     this.arenaDispose?.();
     this.mats?.dispose();
     this.envTexture?.dispose();
+    this.mapEnvTextures.forEach((t) => t.dispose());
+    this.mapEnvTextures.clear();
 
     if (this.renderer) {
       const canvas = this.renderer.domElement;

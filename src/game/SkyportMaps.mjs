@@ -112,6 +112,47 @@ const definitions = {
     exits:[[-40,-57],[40,57]],
     loot:[[0,4.2,0,3],[0,0,0,3],[0,4.2,17,2],[0,4.2,-17,2],[-18,0,-39,2],[18,0,39,2],[-38,0,14,1],[38,0,-14,1],[38,0,38,1],[-38,0,-38,1],[0,0,46,1],[0,0,-46,1]],
     goals:[[0,0],[0,12],[-18,-39],[18,39],[34,-16],[-34,16]]
+  },
+  berth4:{
+    halfX:68,halfZ:56,title:'暗雨四号泊位',tag:'136 × 112 m · 暴雨晨光港区 / 龙门吊泊位 / 撤离货轮 / 穿透木箱',
+    zones:['西门检查站','集装箱堆场','东侧龙门泊位','四号维修车间','南侧冷链货场'],
+    start:[[-38,47],[-32,49],[-26,47],[-6,49],[6,49],[26,47],[32,49],[38,47]],
+    sites:[[-44,-14],[44,14]],
+    roads:[[0,0,10,104],[-46,0,8,104],[46,0,8,104],[0,-28,124,7],[0,28,124,7],[0,0,122,6]],
+    pair:[
+      [0,38,18,3.4,3.6,'blue'],[34,37,16,3.6,4.6,'rust'],[-36,35,14,3.6,4.4,'olive'],
+      [54,34,8,4.2,4.8,'blue'],[-55,38,8,5,4.2,'rust'],
+      [-22,22,14,3.6,3.6,'blue'],[20,22,14,3.6,3.6,'rust'],
+      [-34,12,3.6,13,3.6,'olive'],[34,14,3.6,14,3.6,'blue'],
+      [-10,14,3.6,12,3.6,'rust'],[11,10,3.6,12,3.6,'olive'],
+      [56,14,4,12,3.8,'rust'],[-56,10,4,12,3.8,'blue'],
+      // 堆场战术木箱与中路两级架枪木箱（可穿射）
+      [-3.2,12,2.2,2.2,2.1,'crate'],[-3.2,9.8,1.8,1.5,1.12,'crate'],
+      [24,4,3.2,3.2,1.25,'crate'],[-46,22,3.4,3.4,1.24,'crate'],
+      [48,24,3.2,3.6,2.2,'crate'],[-24,6,3.4,2.8,2.2,'crate'],
+      [0,24,4.2,2.8,1.24,'crate']
+    ],
+    single:[
+      [0,0,5.4,5.4,4.2,'blue'],
+      [-40,-10,3.2,0.85,1.12,'bag'],[40,10,3.2,0.85,1.12,'bag'],
+      [-48,-18,0.85,3.0,1.12,'bag'],[48,18,0.85,3.0,1.12,'bag'],
+      [7,15,0.56,0.56,2.05,'post'],[-7,-15,0.56,0.56,2.05,'post'],
+      [-24,0,2.6,0.78,1.12,'bag'],[24,0,2.6,0.78,1.12,'bag']
+    ],
+    vents:[[-61,0,18,'z'],[61,0,18,'z']],
+    vantages:[
+      {x:-16,z:39,y:3.1,w:6.6,d:4.8,team:'CT',faceDir:'N',rampSide:'W',rampLen:7.4,rampW:3.0},
+      {x:16,z:-39,y:3.1,w:6.6,d:4.8,team:'T',faceDir:'S',rampSide:'E',rampLen:7.4,rampW:3.0}
+    ],
+    glassWindows:[
+      [-4.4,0,0,0.22,2.4,3.0],[4.4,0,0,0.22,2.4,3.0],
+      [1.8,0,11.5,2.5,2.4,0.22],[-1.8,0,-11.5,2.5,2.4,0.22],
+      [-44.5,0,12,2.6,2.4,0.22],[44.5,0,-12,2.6,2.4,0.22]
+    ],
+    bridges:[],pads:[],
+    exits:[[-56,-46],[56,46]],
+    loot:[[0,0,7,3],[0,0,-7,3],[-44,0,-14,2],[44,0,14,2],[-26,0,30,1],[26,0,-30,1],[28,0,12,2],[-28,0,-12,2],[-50,0,26,1],[50,0,-26,1],[0,0,32,1],[0,0,-32,1]],
+    goals:[[0,7],[0,-7],[-44,-14],[44,14],[28,10],[-28,-10]]
   }
 }
 for(const [id,m] of Object.entries(definitions)){
@@ -138,6 +179,7 @@ export function callout(id,x,z){
   if(Math.hypot(x-m.sites[i][0],z-m.sites[i][1])<9){
    if(id==='dust2')return i?'B区·东市风塔':'A区·西门红拱'
    if(id==='warehouse')return i?'B区·青钢船坞':'A区·琥珀泊位'
+   if(id==='berth4')return i?'B区·东龙门泊位':'A区·北维修坪'
    return i?'B区·南东庭':'A区·北西庭'
   }
  }
@@ -146,14 +188,15 @@ export function callout(id,x,z){
   const nw=x<0&&z<0,ne=x>=0&&z<0,sw=x<0&&z>=0
   if(id==='dust2')return nw?'西北风帆磨坊':ne?'东北绿洲水塔':sw?'西南蓝穹市集':'东南赤岩烽火台'
   if(id==='warehouse')return nw?'西北红白灯塔':ne?'东北双子油罐':sw?'西南黄塔吊坞':'东南蒸汽烟囱'
+  if(id==='berth4')return nw?'西北维修车间':ne?'东北龙门吊台':sw?'西南检查岗亭':'东南撤离船坞'
   return nw?'西北青瓦茶亭':ne?'东北星象仪台':sw?'西南翠枫石塔':'东南晚霞金钟楼'
  }
  return m.zones[Math.abs(z)>m.halfZ*.52?(z<0?3:4):Math.abs(x)>m.halfX*.32?(x<0?0:2):1]
 }
 // 在原 arena.ts 的入口注册碰撞、射线、坡道和雷达。装饰件用顶点实例色批量绘制。
 export function drawField(id,c){
- const {T,arenaRoot,mats,trackGeo,extraMaterials,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp}=c
- const m=field(id),X=m.halfX,Z=m.halfZ,port=id==='warehouse',garden=id==='mirage'
+ const {T,arenaRoot,mats,trackGeo,extraMaterials,extraTextures,addWall,addCrate,addContainer,addSandbag,addPeekPost,addGlassWindow,addVantageTower,addSkybridge,addRamp,addVentTunnel,addJumpPad,addSkyportProp,registerBox,addChainlinkFence,createHarborSignTexture}=c
+ const m=field(id),X=m.halfX,Z=m.halfZ,port=id==='warehouse',berth=id==='berth4',garden=id==='mirage'
  const brass=0xe3a24b,iron=0x284653,ivory=0xffe1a4,rust=0xc35b39,teal=0x287d83
  const bins=[[],[],[]],obj=new T.Object3D(),paint=new T.Color()
  const box=(x,y,z,w,h,d,col,angle=0,shape=0)=>bins[shape].push([x,y,z,w,h,d,col,angle])
@@ -165,11 +208,37 @@ export function drawField(id,c){
   box(x,y+s*4.25,z,s*1.1,s*1.2,s*1.1,teal,0,2)
  }
  const gold=0xf4c451,cobalt=0x1e5c8b,crimson=0xb8352a,emerald=0x388e6c,slate=0x6f7f8c,sand=0xe7c68c
- for(const sign of [-1,1]){
-  addWall(0,0,sign*(Z+1),X*2+4,8,2,false,false)
-  addWall(sign*(X+1),0,0,2,8,Z*2,false,false)
-  for(let j=-X+3;j<X;j+=9)box(j,4,sign*Z,.44,8.5,.38,iron)
-  for(let j=-Z+3;j<Z;j+=9)box(sign*X,4,j,.38,8.5,.44,iron)
+ if(berth){
+  // 暗雨四号泊位：彻底敞开东侧海岸线与西/南工业围网视野（保留外围安全碰撞边界，绝不遮挡海面、货轮与破晓天际）
+  if(registerBox){
+   registerBox(X+1,0,0,2,8,Z*2,false)       // 东岸隐形海边安全界
+   registerBox(-X-1,0,0,2,8,Z*2,false)      // 西侧围网安全界
+   registerBox(0,0,Z+1,X*2+4,8,2,false)     // 南侧围网安全界
+   registerBox(0,0,-Z-1,X*2+4,8,2,false)    // 北侧四号维修车间外墙界
+  }
+  if(addChainlinkFence){
+   addChainlinkFence(-X-0.3,0,Z*2,'z',3.1)
+   addChainlinkFence(0,Z+0.3,X*2,'x',3.1)
+  }
+  // 西/南镀锌围网立柱与顶部铁丝网斜臂
+  const galvPost=0x76828d
+  for(let j=-Z+4;j<=Z-4;j+=6){
+   post(-X-0.3,2.0,j,.075,4.0,galvPost)
+   box(-X-0.5,4.15,j,.45,.07,.07,galvPost)
+  }
+  for(let j=-X+4;j<=X-4;j+=6){
+   post(j,2.0,Z+0.3,.075,4.0,galvPost)
+   box(j,4.15,Z+0.5,.07,.07,.45,galvPost)
+  }
+  // 北侧低矮工业挡墙底座（与四号维修车间无缝衔接）
+  for(let j=-X+6;j<X;j+=12)box(j,3.6,-Z-0.6,.48,7.2,.48,0x232a32)
+ }else{
+  for(const sign of [-1,1]){
+   addWall(0,0,sign*(Z+1),X*2+4,8,2,false,false)
+   addWall(sign*(X+1),0,0,2,8,Z*2,false,false)
+   for(let j=-X+3;j<X;j+=9)box(j,4,sign*Z,.44,8.5,.38,iron)
+   for(let j=-Z+3;j<Z;j+=9)box(sign*X,4,j,.38,8.5,.44,iron)
+  }
  }
  // ==================== 每张地图四角 + 关键点位专属地标（均置于外围墙外或高空，不占通道碰撞） ====================
  if(id==='dust2'){
@@ -254,6 +323,147 @@ export function drawField(id,c){
   // A/B 泊位外墙双色巨型航标柱
   box(-X-1.1,11.5,-8,1.8,7,5.2,gold);box(-X-1.1,15.4,-8,2.2,.8,5.8,crimson)
   box(X+1.1,11.5,8,1.8,7,5.2,teal);box(X+1.1,15.4,8,2.2,.8,5.8,ivory)
+ }else if(id==='berth4'){
+  // 暗雨四号泊位（写实工业暗雨美学）：敞开东岸海景 + 双巨型岸桥龙门吊 + 靠泊货轮 + 四号维修车间 + 体积雾高杆投光灯塔
+  const hullDark=0x161d24,hullRed=0x621e17,craneSteel=0x2d3845,hazardYellow=0xb98a1c,galv=0x7c8791,shedDark=0x222931,darkSteel=0x1d232b,bridgeWhite=0xaeb4b8
+  const glowAmberMat=new T.MeshBasicMaterial({color:0xffcc78,fog:false})
+  const glowRedMat=new T.MeshBasicMaterial({color:0xff3c28,fog:false})
+  const glowWindowMat=new T.MeshBasicMaterial({color:0xffb85c})
+  const lightConeMat=new T.MeshBasicMaterial({
+   color:0xffb85c,transparent:true,opacity:0.085,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending
+  })
+  extraMaterials.push(glowAmberMat,glowRedMat,glowWindowMat,lightConeMat)
+  const addEmissive=(x,y,z,w,h,d,mat)=>{
+   const msh=new T.Mesh(trackGeo(new T.BoxGeometry(w,h,d)),mat)
+   msh.position.set(x,y,z);arenaRoot.add(msh)
+  }
+  const addSignPlate=(text,sub,x,y,z,w,h,rotY=0)=>{
+   if(!createHarborSignTexture)return
+   const tex=createHarborSignTexture(text,sub)
+   if(!tex)return
+   if(extraTextures)extraTextures.push(tex)
+   const sm=new T.MeshStandardMaterial({map:tex,roughness:0.48,metalness:0.15})
+   extraMaterials.push(sm)
+   const plate=new T.Mesh(trackGeo(new T.PlaneGeometry(w,h)),sm)
+   plate.position.set(x,y,z);plate.rotation.y=rotY
+   arenaRoot.add(plate)
+  }
+
+  // 1. 东岸双座巨型岸桥龙门吊「盐线04号」（跨立于东岸轨道上，长悬臂横跨货轮与海面）
+  for(const cz of [-20,22]){
+   const cx=X+2.4
+   for(const dz of [-5.2,5.2]){
+    for(const dx of [-3.6,3.6]){
+     box(cx+dx,12.2,cz+dz,1.15,24.4,1.15,craneSteel)
+     box(cx+dx,1.1,cz+dz,1.9,2.2,2.1,hazardYellow) // 底部轮箱防撞黄涂装
+    }
+    box(cx,13.5,cz+dz,8.2,.95,.95,craneSteel)
+    box(cx,23.2,cz+dz,8.8,1.35,1.25,craneSteel)
+    // 斜撑钢桁架
+    box(cx,18.2,cz+dz,9.8,.52,.52,darkSteel,.72)
+    box(cx,18.2,cz+dz,9.8,.52,.52,darkSteel,-.72)
+   }
+   // 门腿纵向联结梁
+   for(const dx of [-3.6,3.6])box(cx+dx,13.5,cz,.85,.95,10.8,craneSteel)
+   // 顶部巨型悬挑钢臂（向海面延伸 28 米） + 机房 + 红色航空障碍灯
+   box(cx+8.5,24.8,cz,42,1.65,2.4,craneSteel)
+   box(cx+8.5,25.9,cz,42,.38,2.65,hazardYellow)
+   box(cx-4.2,27.4,cz,7.2,3.6,6.8,0x49535e) // 顶部机械室
+   box(cx-3.6,31.4,cz,1.1,6.2,10.8,craneSteel) // A字拉索顶塔
+   // 前后斜拉钢索
+   box(cx+9.5,29.6,cz,28,.16,.16,darkSteel,-.24)
+   box(cx-10.5,29.2,cz,15,.16,.16,darkSteel,.36)
+   addEmissive(cx-3.6,34.8,cz,.9,.9,.9,glowRedMat) // 红色航标灯
+   // 黄色吊车小车 + 钢索 + 吊具 + 悬吊集装箱
+   box(cx+13.5,23.1,cz,3.8,1.9,3.2,hazardYellow)
+   addEmissive(cx+13.5,22.0,cz,2.2,.25,1.4,glowAmberMat) // 吊车底工作灯
+   for(const s of [-1.1,1.1])post(cx+13.5,17.2,cz+s,.08,10.2,darkSteel)
+   box(cx+13.5,11.9,cz,2.8,.62,6.4,hazardYellow)
+   box(cx+13.5,9.9,cz,2.45,2.6,6.06,cz<0?0x7d2219:0x1f3e66)
+  }
+
+  // 2. 东岸海面近距离靠泊货轮「盐线撤离艇」（位于 x=X+19.5，从场地东侧一眼可见全貌）
+  {
+   const sx=X+19.5,sz=4
+   box(sx,1.6,sz,13.6,6.0,68,hullDark)        // 深暗钢板主船体
+   box(sx,-1.1,sz,14.0,1.7,69,hullRed)        // 锈红水线船底
+   box(sx,4.9,sz,14.2,.55,69,0x6e7882)        // 主甲板舷墙
+   // 船首折线尖艏
+   box(sx,1.9,sz+36.5,9.6,5.6,6.5,hullDark)
+   box(sx,2.2,sz+40.8,5.4,5.2,4.6,hullDark)
+   // 船尾白色多层驾驶楼与发亮暖琥珀舷窗
+   box(sx,8.8,sz-24,11.2,7.4,13.2,bridgeWhite)
+   box(sx,13.6,sz-24,9.0,3.2,9.6,bridgeWhite)
+   box(sx,14.0,sz-21,12.4,1.2,2.2,bridgeWhite) // 驾驶台两翼望台
+   addEmissive(sx-5.7,13.9,sz-24,.18,.95,7.2,glowWindowMat) // 面向码头的亮灯驾驶窗
+   addEmissive(sx-5.7,10.2,sz-24,.18,.75,6.8,glowWindowMat)
+   box(sx-2.2,16.8,sz-26.2,2.4,4.2,3.0,hullRed) // 暗红烟囱
+   box(sx-2.2,19.1,sz-26.2,2.5,.75,3.1,darkSteel)
+   post(sx+1.4,19.2,sz-23,.22,7.6,galv)
+   box(sx+1.4,22.4,sz-23,3.8,.32,.32,galv)
+   addEmissive(sx+1.4,23.2,sz-23,.55,.55,.55,glowRedMat)
+   // 货船甲板写实多色堆叠集装箱阵（低饱和工业色）
+   const deckCols=[0x7d2219,0x1f3e66,0x2c5944,0xb98a1c,0x1f5d63,0x525860,0xb0b5b8]
+   for(let r=0;r<4;r++)for(let c=0;c<2;c++)for(let lv=0;lv<2;lv++){
+    box(sx-2.7+c*5.4,6.45+lv*2.65,sz-5+r*10.6,4.5,2.52,9.4,deckCols[(r*3+c*2+lv)%deckCols.length])
+   }
+   addSignPlate('盐线撤离艇','SALTLINE BERTH-04 VESSEL',sx-6.95,3.2,sz+6,10.5,2.4,-Math.PI/2)
+  }
+
+  // 3. 北侧「四号泊位维修车间」大型暗色钢构厂房（贴北界 z=-Z-1.5，发光暖琥珀天窗与大卷帘门）
+  {
+   const cz=-Z-6.2
+   box(0,7.2,cz,78,14.4,10.2,shedDark)
+   box(0,15.0,cz,80,1.4,11.6,craneSteel)
+   box(0,16.4,cz,58,1.3,7.6,0x36404a)
+   for(let k=-28;k<=28;k+=14){
+    box(k,4.2,cz+5.2,8.2,8.4,.35,darkSteel)        // 巨型卷帘维修闸门
+    box(k,8.65,cz+5.3,8.6,.42,.38,hazardYellow)    // 门眉警示条
+    addEmissive(k,12.2,cz+5.25,7.2,1.15,.22,glowWindowMat) // 暖琥珀高位厂房透光窗
+    addEmissive(k,9.3,cz+5.45,3.2,.24,.28,glowAmberMat)    // 门头钠光灯
+   }
+   addSignPlate('四号泊位维修车间','MAINTENANCE SHED · SECTOR 04',0,10.4,cz+5.4,14.5,3.1,0)
+  }
+
+  // 4. 6座 15m 镀锌高杆港口探照灯塔（带真实发光钠灯排 + 柔和雾气光锥）
+  const mastCoords=[
+   [-X-2.2,-Z+4],[X-1.8,-Z+4],[-X-2.2,Z-4],[X-1.8,Z-4],
+   [-32,-26],[28,24]
+  ]
+  const coneGeo=trackGeo(new T.ConeGeometry(8.5,14.8,14,1,true))
+  for(const [sx,sz] of mastCoords){
+   // 仅场地外围 4 根立柱落地；内场两盏仅挂高空横架或置边，不添碰撞障碍
+   if(Math.abs(sx)>X-3){
+    post(sx,7.5,sz,.28,15,galv)
+    box(sx,15.1,sz,3.8,.72,1.1,darkSteel)
+    addEmissive(sx,14.65,sz,3.3,.46,1.18,glowAmberMat)
+    addEmissive(sx,15.7,sz,.42,.42,.42,glowRedMat)
+   }
+   const cone=new T.Mesh(coneGeo,lightConeMat)
+   cone.position.set(sx,7.3,sz)
+   arenaRoot.add(cone)
+  }
+
+  // 5. 西侧门卫岗亭「四号泊位安检口」与红白道闸
+  box(-X-4.6,2.1,22,4.8,4.2,5.6,craneSteel)
+  addEmissive(-X-2.1,2.45,22,.16,1.35,4.0,glowWindowMat)
+  box(-X-4.6,4.45,22,5.6,.48,6.4,darkSteel)
+  box(-X-2.1,1.1,16.5,.42,1.2,.42,0x7d2219)
+  box(-X-2.1,1.55,14.2,.14,.16,4.6,hazardYellow)
+  addSignPlate('四号泊位安检口','GATE 04 · AUTHORIZED ONLY',-X-2.05,3.55,22,4.8,1.15,Math.PI/2)
+
+  // 6. 东侧敞开码头沿线：双排岸桥钢轨 + 铸铁系船柱 + 重型橡胶防撞护舷 + 黄色防撞墩
+  for(const rx of [X-3.2,X-1.2])box(rx,.035,0,.2,.07,Z*2,darkSteel)
+  for(let rz=-Z+5;rz<=Z-5;rz+=10){
+   // 铸铁系船柱（立于岸边碰撞界外 0.35m，纯视觉不挡路）
+   post(X+.25,.34,rz,.34,.68,darkSteel)
+   post(X+.25,.72,rz,.44,.16,darkSteel)
+   // 码头立面黑色橡胶护舷
+   box(X+2.45,-.85,rz,.48,1.5,1.2,0x14181d)
+  }
+  for(let rz=-Z+9;rz<=Z-9;rz+=18){
+   post(X-.35,.46,rz,.16,.92,hazardYellow)
+  }
  }else{
   // mirage 晚霞空中庭院：四季与星月东方空中园林地标
   // NW (-X,-Z): 西北青瓦茶亭（三层飞檐青瓦阁楼）
@@ -334,7 +544,7 @@ export function drawField(id,c){
   const dist=districtOf(x,z)
   const along=w>=d,span=along?w:d
   const theme=garden?mirageTheme[dist]:dust2Theme[dist]
-  if(span>=6&&h>2.7){
+  if(!berth&&span>=6&&h>2.7){
    for(const sign of [-1,1]){
     function strip(u,v,f,width,height,depth,color){
      const front=sign*((along?d:w)*.5+f)
@@ -490,7 +700,7 @@ export function drawField(id,c){
   }
   if(kind==='crate'){
    addCrate(x,0,z,w,h,d)
-   const crateTrim=port?(dist==='west'?cobalt:dist==='east'?rust:dist==='north'?crimson:dist==='south'?cedar:gold):theme.trim
+   const crateTrim=berth?0x262c34:port?(dist==='west'?cobalt:dist==='east'?rust:dist==='north'?crimson:dist==='south'?cedar:gold):theme.trim
    for(const a of [-1,1])for(const b of [-1,1])box(x+a*(w/2-.08),h/2,z+b*(d/2-.08),.21,h,.21,crateTrim)
   }else if(kind==='bag'){
    addSandbag(x,0,z,w,h,d)
@@ -499,37 +709,52 @@ export function drawField(id,c){
   }else if(kind){
    addContainer(x,0,z,w,h,d,kind)
    const long=w>d
-   const ribCol=dist==='west'?frost:dist==='east'?rust:dist==='north'?steel:dist==='south'?wood:iron
-   for(let k=1;k<Math.max(w,d)-.5;k+=1.8){
-    const off=k-Math.max(w,d)*.5
-    box(x+(long?off:0),h/2,z+(long?0:off),long?.11:w+.05,h-.38,long?d+.05:.11,ribCol)
-   }
-   // 天空工坊港不同区域的屋顶专属工业结构（站在地面仰视立刻分辨所在区）
-   if(dist==='north'&&span>=8){
-    // 北油库区：集装箱顶卧式银蓝储油罐 + 红阀环
-    post(x,h+.72,z,Math.min(w,d)*.36,1.25,steel)
-    post(x,h+.72,z,Math.min(w,d)*.39,.22,crimson)
-   }else if(dist==='west'&&span>=8){
-    // 西冷链区：白色制冷风机箱 + 蓝顶盖
-    box(x,h+.45,z,Math.min(w,3.2),.9,Math.min(d,2.4),frost)
-    box(x,h+.95,z,Math.min(w,3.4),.18,Math.min(d,2.6),cobalt)
-   }else if(dist==='east'&&span>=8){
-    // 东干坞区：锈红人字锯齿工坊顶 + 铜排气管
-    box(x,h+.55,z,w*.72,1.05,d*.72,rust)
-    post(x+w*.22,h+1.35,z,.24,1.5,brass)
-   }else if(dist==='south'&&span>=8){
-    // 南海关区：木栈坡顶小屋檐 + 暖黄航标灯
-    box(x,h+.38,z,w+.24,.36,d+.24,cedar)
-    post(x,h+.85,z,.32,.55,gold)
-   }else if(span>=8){
-    // 中央闸口：黄黑检查龙门顶框
-    box(x,h+.32,z,w+.18,.32,d+.18,gold)
+   if(berth){
+    // 写实货柜结构：深钢顶/底框梁 + 端门锁杆 + 顶部防滑角件
+    box(x,h+.04,z,w+.08,.12,d+.08,0x1e242b)
+    box(x,.06,z,w+.08,.12,d+.08,0x1a2026)
+    for(const s of [-1,1]){
+     const ex=long?x+s*(w/2+.03):x,ez=long?z:z+s*(d/2+.03)
+     for(const r of [-.36,.36])box(ex+(long?0:r),h*.5,ez+(long?r:0),.055,h-.28,.055,0x6e7882)
+    }
+   }else{
+    const ribCol=dist==='west'?frost:dist==='east'?rust:dist==='north'?steel:dist==='south'?wood:iron
+    for(let k=1;k<Math.max(w,d)-.5;k+=1.8){
+     const off=k-Math.max(w,d)*.5
+     box(x+(long?off:0),h/2,z+(long?0:off),long?.11:w+.05,h-.38,long?d+.05:.11,ribCol)
+    }
+    // 天空工坊港不同区域的屋顶专属工业结构（站在地面仰视立刻分辨所在区）
+    if(dist==='north'&&span>=8){
+     // 北油库区：集装箱顶卧式银蓝储油罐 + 红阀环
+     post(x,h+.72,z,Math.min(w,d)*.36,1.25,steel)
+     post(x,h+.72,z,Math.min(w,d)*.39,.22,crimson)
+    }else if(dist==='west'&&span>=8){
+     // 西冷链区：白色制冷风机箱 + 蓝顶盖
+     box(x,h+.45,z,Math.min(w,3.2),.9,Math.min(d,2.4),frost)
+     box(x,h+.95,z,Math.min(w,3.4),.18,Math.min(d,2.6),cobalt)
+    }else if(dist==='east'&&span>=8){
+     // 东干坞区：锈红人字锯齿工坊顶 + 铜排气管
+     box(x,h+.55,z,w*.72,1.05,d*.72,rust)
+     post(x+w*.22,h+1.35,z,.24,1.5,brass)
+    }else if(dist==='south'&&span>=8){
+     // 南海关区：木栈坡顶小屋檐 + 暖黄航标灯
+     box(x,h+.38,z,w+.24,.36,d+.24,cedar)
+     post(x,h+.85,z,.32,.55,gold)
+    }else if(span>=8){
+     // 中央闸口：黄黑检查龙门顶框
+     box(x,h+.32,z,w+.18,.32,d+.18,gold)
+    }
    }
   }else{
-   const wallHex=garden?mirageWallHex[dist]:port?undefined:dust2WallHex[dist]
+   const wallHex=garden?mirageWallHex[dist]:(port||berth)?undefined:dust2WallHex[dist]
    addWall(x,0,z,w,h,d,true,true,wallHex)
-   box(x,.27,z,w+.14,.54,d+.14,dist==='east'&&!garden?cobalt:dist==='west'&&garden?jade:iron)
-   box(x,h-.24,z,w+.21,.28,d+.21,theme.trim)
+   if(berth){
+    box(x,.25,z,w+.12,.5,d+.12,0x20262e)
+    box(x,h-.18,z,w+.18,.24,d+.18,0x313a44)
+   }else{
+    box(x,.27,z,w+.14,.54,d+.14,dist==='east'&&!garden?cobalt:dist==='west'&&garden?jade:iron)
+    box(x,h-.24,z,w+.21,.28,d+.21,theme.trim)
+   }
    // 屋顶轮廓按所在街区彻底差异化
    if(garden){
     box(x,h+.52,z,w+.42,.48,d+.42,theme.roof)
@@ -551,7 +776,7 @@ export function drawField(id,c){
     }else{
      for(const a of [-1,1])for(const b of [-1,1])post(x+a*(w/2-.24),h+.99,z+b*(d/2-.24),.21,.52,brass)
     }
-   }else if(!port){
+   }else if(!port&&!berth){
     // 盐线沙垒五大街区屋顶造型分化
     if(dist==='north'&&h>=4.5){
      // 北崖石垒：锯齿石砌城垛
@@ -577,7 +802,7 @@ export function drawField(id,c){
      box(x,h+.86,z,w*.76,.48,d*.76,ochre)
     }
    }
-   if(h>=5.5&&i++%3===0 && (x!==0||z!==0))beacon(x,h+.8,z)
+   if(!berth&&h>=5.5&&i++%3===0 && (x!==0||z!==0))beacon(x,h+.8,z)
   }
  }
  for(const [x,z,len,axis] of m.vents)addVentTunnel('duct'+x+'_'+z,x,z,len,axis,3.8,1.62)
@@ -606,10 +831,18 @@ export function drawField(id,c){
   }
  }
  for(const a of [-1,1]){
-  const x=garden?a*46:0,z=garden?0:a*(port?31:57)
-  addSkyportProp('cargo',x,port?3.4:garden?7.44:6.28,z,.3,1.4)
-  addSkyportProp('lantern',x+1.34,port?3.4:garden?7.44:6.28,z,0,1.4)
-  if(port){
+  if(!berth){
+   const x=garden?a*46:0,z=garden?0:a*(port?31:57)
+   const py=port?3.4:garden?7.44:6.28
+   addSkyportProp('cargo',x,py,z,.3,1.4)
+   addSkyportProp('lantern',x+1.34,py,z,0,1.4)
+  }
+  if(berth){
+   // 暗雨四号泊位跨通道钢结构龙门灯架（高悬 9.8m）
+   const cz=a*26
+   box(0,9.8,cz,26,.32,.32,0x2a333d)
+   for(let k=-9;k<=9;k+=6)box(k,9.5,cz,1.5,.28,.42,0xffc266)
+  }else if(port){
    // 两端龙门吊与警示条
    const cx=a*48
    for(const b of [-1,1]){
@@ -652,7 +885,11 @@ export function drawField(id,c){
   }
  }
  const geometries=[new T.BoxGeometry(),new T.CylinderGeometry(1,1,1,9),new T.ConeGeometry(1,1,4)]
- const mat=new T.MeshStandardMaterial({roughness:.85});extraMaterials.push(mat)
+ const mat=new T.MeshStandardMaterial({
+  roughness:berth?.46:.85,
+  metalness:berth?.36:0,
+  envMapIntensity:berth?1.4:1.0
+ });extraMaterials.push(mat)
  geometries.forEach((g,j)=>{
   trackGeo(g);const rows=bins[j];if(!rows.length)return
   const mesh=new T.InstancedMesh(g,mat,rows.length)

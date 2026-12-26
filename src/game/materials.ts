@@ -3,6 +3,8 @@ import {field} from './SkyportMaps.mjs';
 import * as THREE from 'three';
 import type { MapId } from './types';
 import { getPaint, type PaintId } from './paintedArt';
+import { createBerth4WetGroundMaterial } from './berth4Atmosphere';
+import { enhanceRealisticPbr } from './realisticPbr';
 
 export interface ArenaMaterials {
   toonGradient: THREE.DataTexture;
@@ -12,10 +14,12 @@ export interface ArenaMaterials {
   desertOuter: THREE.MeshStandardMaterial;
   asphaltGround: THREE.MeshStandardMaterial;
   mirageGround: THREE.MeshStandardMaterial;
+  berth4Ground: THREE.MeshStandardMaterial;
   sandstoneWall: THREE.MeshStandardMaterial;
   sandstoneTrim: THREE.MeshStandardMaterial;
   mirageWall: THREE.MeshStandardMaterial;
   warehouseWall: THREE.MeshStandardMaterial;
+  berth4Wall: THREE.MeshStandardMaterial;
   concreteBarrier: THREE.MeshStandardMaterial;
   crateWood: THREE.MeshStandardMaterial;
   crateTrim: THREE.MeshStandardMaterial;
@@ -102,6 +106,66 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
   c.height = 256;
   const ctx = c.getContext('2d')!;
   ctx.scale(0.5, 0.5);
+
+  if (mapId === 'berth4') {
+    // Stormy dawn industrial harbor sky (inspired by Berth 04: slate-navy zenith + burning amber eastern horizon break)
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, '#0b121b');
+    grad.addColorStop(0.24, '#152232');
+    grad.addColorStop(0.42, '#28394a');
+    grad.addColorStop(0.51, '#58626e');
+    grad.addColorStop(0.58, '#46525e');
+    grad.addColorStop(0.72, '#1f2b36');
+    grad.addColorStop(1.0, '#0d1720');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Eastern low sunrise break cutting through storm clouds
+    const sunX = w * 0.28;
+    const sunY = h * 0.485;
+    const dawnBreak = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 340);
+    dawnBreak.addColorStop(0, 'rgba(255, 224, 152, 0.96)');
+    dawnBreak.addColorStop(0.18, 'rgba(246, 156, 78, 0.78)');
+    dawnBreak.addColorStop(0.45, 'rgba(218, 108, 58, 0.34)');
+    dawnBreak.addColorStop(1, 'rgba(42, 58, 76, 0)');
+    ctx.fillStyle = dawnBreak;
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizon warm golden reflection band
+    const hGlow = ctx.createLinearGradient(0, h * 0.44, 0, h * 0.62);
+    hGlow.addColorStop(0, 'rgba(242, 140, 71, 0)');
+    hGlow.addColorStop(0.48, 'rgba(242, 140, 71, 0.34)');
+    hGlow.addColorStop(1, 'rgba(242, 140, 71, 0)');
+    ctx.fillStyle = hGlow;
+    ctx.fillRect(0, h * 0.44, w, h * 0.18);
+
+    // Heavy low storm cloud deck with subtle amber undersides
+    const bRand = seededRandom(4049);
+    for (let i = 0; i < 26; i++) {
+      const cx = (i / 26) * w + (bRand() - 0.5) * 44;
+      const cy = h * (0.2 + bRand() * 0.25);
+      const rx = 55 + bRand() * 95;
+      const ry = 14 + bRand() * 24;
+      const distSun = Math.min(Math.abs(cx - sunX), w - Math.abs(cx - sunX));
+      const warmAmt = Math.max(0, 1 - distSun / 300);
+      ctx.fillStyle = `rgba(${Math.round(24 + warmAmt * 95)}, ${Math.round(35 + warmAmt * 52)}, ${Math.round(48 + warmAmt * 18)}, 0.56)`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Distant port industrial skyline silhouette
+    ctx.fillStyle = 'rgba(14, 22, 30, 0.72)';
+    ctx.fillRect(0, h * 0.535, w, h * 0.06);
+    for (let x = 0; x < w; x += 28) {
+      const bh = 6 + (bRand() * 18);
+      ctx.fillRect(x, h * 0.535 - bh, 18 + bRand() * 8, bh + 4);
+    }
+
+    const berthSky = new THREE.CanvasTexture(c);
+    berthSky.colorSpace = THREE.SRGBColorSpace;
+    return berthSky;
+  }
 
   const skyId: PaintId = mapId === 'warehouse' ? 'skyHarbor' : mapId === 'mirage' ? 'skyDusk' : 'skySalt';
   const skyImg = getPaint(skyId);
@@ -243,7 +307,7 @@ export function createAnimeSkyTexture(mapId: MapId): THREE.CanvasTexture {
  * site plazas, and warm flagstone detail directly into the floor for rich visual depth!
  */
 export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE.CanvasTexture {
-  const N = 512;
+  const N = 1024;
   const c = document.createElement('canvas');
   c.width = N;
   c.height = N;
@@ -264,88 +328,198 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
     g.fill();
   };
 
-  if (mapId === 'warehouse') {
-    // 5-district harbor quay paving: Cold-Chain Navy-Frost (W), Shipyard Rust (E), Fuel Depot Slate (N), Timber Wharf (S), Customs Tarmac (Center)
-    g.fillStyle = '#7b929b';
+  if (mapId === 'berth4') {
+    // Authentic Jimao Berth 04 tarmac: dark worn charcoal asphalt + eastern weathered concrete quay apron + port stencils
+    g.fillStyle = '#252a31';
     g.fillRect(-44, -44, 88, 88);
-    // West Cold-Chain Maritime Dock (cool frost concrete)
-    g.fillStyle = '#8faec0';
-    g.fillRect(-44, -20, 32, 40);
-    // East Shipyard Drydock (warm weathered ochre-rust grating)
-    g.fillStyle = '#9c8372';
-    g.fillRect(12, -20, 32, 40);
-    // North Fuel Depot Concrete Pad (steel-slate)
-    g.fillStyle = '#6c7e8c';
-    g.fillRect(-44, -44, 88, 24);
-    // South Customs Timber Wharf (warm planked wood)
-    g.fillStyle = '#b49268';
-    g.fillRect(-44, 20, 88, 24);
-    // Timber plank seams on South Wharf
-    g.strokeStyle = 'rgba(72,46,24,0.28)';
+
+    // Subtle asphalt patch variation & tire-polished driving lanes
+    for (let i = 0; i < 180; i++) {
+      oval(
+        (rand() - 0.5) * 84,
+        (rand() - 0.5) * 84,
+        2.5 + rand() * 5.5,
+        2.0 + rand() * 4.5,
+        i % 2 ? 'rgba(16, 20, 25, 0.24)' : 'rgba(66, 74, 84, 0.14)',
+        rand() * Math.PI
+      );
+    }
+
+    // East concrete quay apron (lighter slab concrete along waterfront crane rail corridor)
+    g.fillStyle = '#363d46';
+    g.fillRect(27, -44, 17, 88);
+    // North maintenance shed concrete forecourt
+    g.fillStyle = '#2d333b';
+    g.fillRect(-38, -44, 65, 16);
+
+    // Concrete slab expansion joints on quay & shed apron
+    g.strokeStyle = 'rgba(12, 16, 20, 0.58)';
     g.lineWidth = 0.14;
-    for (let z = 20; z <= 44; z += 1.6) {
+    for (let x = 27; x <= 44; x += 3.4) {
+      g.beginPath();
+      g.moveTo(x, -44);
+      g.lineTo(x, 44);
+      g.stroke();
+    }
+    for (let z = -44; z <= 44; z += 4.4) {
+      g.beginPath();
+      g.moveTo(27, z);
+      g.lineTo(44, z);
+      g.stroke();
+    }
+    for (let v = -44; v <= 27; v += 5.5) {
+      g.strokeStyle = 'rgba(10, 14, 18, 0.26)';
+      g.beginPath();
+      g.moveTo(v, -44);
+      g.lineTo(v, 44);
+      g.stroke();
+    }
+
+    // Container yard driving avenues with weathered ochre-yellow edge lines & container bay brackets
+    for (const [x, z, w, d] of routes08) {
+      g.fillStyle = 'rgba(18, 22, 27, 0.52)';
+      g.fillRect(x - w / 2, z - d / 2, w, d);
+      g.strokeStyle = 'rgba(218, 164, 58, 0.54)';
+      g.lineWidth = 0.22;
+      g.strokeRect(x - w / 2, z - d / 2, w, d);
+    }
+
+    // Yellow/black harbor safety hazard strip right along eastern quay edge
+    for (let z = -43; z <= 43; z += 2.6) {
+      g.fillStyle = Math.floor((z + 44) / 2.6) % 2 === 0 ? '#d89b2c' : '#14191f';
+      g.fillRect(42.3, z, 1.5, 1.5);
+    }
+    // Twin dark steel crane rail tracks embedded in east concrete quay
+    g.fillStyle = '#151a20';
+    g.fillRect(36.2, -44, 0.45, 88);
+    g.fillRect(40.6, -44, 0.45, 88);
+    g.fillStyle = 'rgba(165, 176, 188, 0.35)';
+    g.fillRect(36.35, -44, 0.14, 88);
+    g.fillRect(40.75, -44, 0.14, 88);
+
+    // Weathered white pedestrian crosswalks
+    g.fillStyle = 'rgba(214, 218, 222, 0.42)';
+    for (let k = -4.2; k <= 4.2; k += 1.35) {
+      g.fillRect(-29, k - 0.34, 3.6, 0.68);
+      g.fillRect(k - 0.34, -24.5, 0.68, 3.4);
+      g.fillRect(29.5, k - 0.34, 3.2, 0.68);
+    }
+
+    // Stenciled industrial terminal ground lettering (matching Jimao's port markings)
+    g.save();
+    g.fillStyle = 'rgba(222, 174, 68, 0.52)';
+    g.font = 'bold 3.2px "PingFang SC", "Microsoft YaHei", sans-serif';
+    g.textAlign = 'center';
+    g.fillText('泊位 04', 32.5, 2.0);
+    g.fillStyle = 'rgba(220, 224, 226, 0.42)';
+    g.font = 'bold 2.1px "PingFang SC", "Microsoft YaHei", sans-serif';
+    g.fillText('四号登船点', 33.2, -14.0);
+    g.fillText('一号通道', -16.0, -19.5);
+    g.fillText('二号通道', 14.5, 19.5);
+    g.restore();
+
+    // Oil sheen & aggregate asphalt speckle
+    for (let i = 0; i < 2600; i++) {
+      oval(
+        (rand() - 0.5) * 86,
+        (rand() - 0.5) * 86,
+        0.09 + rand() * 0.16,
+        0.07 + rand() * 0.12,
+        i % 3 === 0 ? 'rgba(8, 12, 16, 0.28)' : 'rgba(138, 150, 164, 0.09)'
+      );
+    }
+  } else if (mapId === 'warehouse') {
+    // Photorealistic maritime cargo terminal: weathered slate concrete, salt-stained pier slabs & dark oil-tracked tarmac
+    g.fillStyle = '#585f66';
+    g.fillRect(-44, -44, 88, 88);
+    // West Cold-Chain Maritime Dock (cool weathered port concrete)
+    g.fillStyle = '#626c74';
+    g.fillRect(-44, -20, 32, 40);
+    // East Shipyard Drydock (oxidized weathered iron-concrete apron)
+    g.fillStyle = '#685f58';
+    g.fillRect(12, -20, 32, 40);
+    // North Fuel Depot Concrete Pad (oil-darkened slate)
+    g.fillStyle = '#4e565e';
+    g.fillRect(-44, -44, 88, 24);
+    // South Customs Timber Wharf (aged sea-weathered pier decking)
+    g.fillStyle = '#736353';
+    g.fillRect(-44, 20, 88, 24);
+    // Timber plank seams & salt wear on South Wharf
+    g.strokeStyle = 'rgba(28, 22, 16, 0.42)';
+    g.lineWidth = 0.14;
+    for (let z = 20; z <= 44; z += 1.4) {
       g.beginPath();
       g.moveTo(-44, z);
       g.lineTo(44, z);
       g.stroke();
     }
-    // Subtle sunlit stone tiles across upper & side docks
+    // Concrete expansion joint grid & subtle surface weathering
     for (let x = -44; x < 44; x += 4) {
       for (let z = -44; z < 20; z += 4) {
-        g.fillStyle = rand() > 0.5 ? 'rgba(255,248,224,0.08)' : 'rgba(32,54,66,0.08)';
-        g.fillRect(x + 0.14, z + 0.14, 3.72, 3.72);
-        g.strokeStyle = 'rgba(46,66,76,0.20)';
-        g.lineWidth = 0.12;
+        g.fillStyle = rand() > 0.5 ? 'rgba(220,224,228,0.05)' : 'rgba(18,24,30,0.09)';
+        g.fillRect(x + 0.12, z + 0.12, 3.76, 3.76);
+        g.strokeStyle = 'rgba(20,26,32,0.34)';
+        g.lineWidth = 0.11;
         g.strokeRect(x, z, 4, 4);
       }
     }
     for (const [x, z, w, d] of routes08) {
       const isCenter = Math.abs(x) < 10 && Math.abs(z) < 16;
-      g.fillStyle = isCenter ? '#62717d' : x < -14 ? '#c7dbe2' : x > 14 ? '#d4b596' : '#d9c89f';
+      g.fillStyle = isCenter ? '#454c54' : x < -14 ? '#6d757c' : x > 14 ? '#756b62' : '#6c685e';
       g.fillRect(x - w / 2, z - d / 2, w, d);
-      g.strokeStyle = isCenter ? '#f4c451aa' : '#9aa89e';
-      g.lineWidth = isCenter ? 0.45 : 0.32;
+      g.strokeStyle = isCenter ? 'rgba(208, 160, 56, 0.62)' : 'rgba(186, 190, 184, 0.36)';
+      g.lineWidth = isCenter ? 0.32 : 0.22;
       g.strokeRect(x - w / 2, z - d / 2, w, d);
     }
-    // Central Customs Inspection Crosshair Pad
-    g.strokeStyle = '#f4c451';
-    g.lineWidth = 0.45;
+    // Central Customs Inspection Bay markings
+    g.strokeStyle = 'rgba(214, 166, 62, 0.68)';
+    g.lineWidth = 0.34;
     g.strokeRect(-7, -7, 14, 14);
-    // North Fuel Depot hazard warning stripe
-    g.fillStyle = 'rgba(224, 162, 54, 0.34)';
+    // North Fuel Depot weathered hazard bars
+    g.fillStyle = 'rgba(196, 142, 44, 0.42)';
     for (let x = -38; x <= 38; x += 6) {
-      g.fillRect(x, -21.5, 3, 1.2);
+      g.fillRect(x, -21.5, 3, 1.1);
     }
-  } else if (mapId === 'mirage') {
-    // 5-district twilight garden paving: Bamboo Jade (W), Maple Cedar (E), Lotus Cerulean Marble (N), Bell Gold Plaza (S), Royal Promenade (Center)
-    g.fillStyle = '#dfb882';
-    g.fillRect(-44, -44, 88, 88);
-    // West Jade Bamboo Garden
-    g.fillStyle = '#99b886';
-    g.fillRect(-44, -20, 34, 40);
-    // East Crimson Maple Courtyard
-    g.fillStyle = '#d89f76';
-    g.fillRect(10, -20, 34, 40);
-    // North Cerulean Lotus Marble Terrace
-    g.fillStyle = '#a3c1ca';
-    g.fillRect(-44, -44, 88, 24);
-    // South Golden Bell Temple Plaza
-    g.fillStyle = '#e7bd7c';
-    g.fillRect(-44, 20, 88, 24);
-    // Warm painterly stone dabs
-    for (let i = 0; i < 1000; i++) {
+    // Tire marks & aggregate grit
+    for (let i = 0; i < 2400; i++) {
       oval(
         (rand() - 0.5) * 86,
         (rand() - 0.5) * 86,
-        0.8 + rand() * 2.1,
-        0.6 + rand() * 1.4,
-        i % 2 ? 'rgba(255,248,224,0.14)' : 'rgba(130,90,60,0.09)',
+        0.1 + rand() * 0.2,
+        0.08 + rand() * 0.15,
+        i % 3 === 0 ? 'rgba(16, 20, 24, 0.22)' : 'rgba(180, 188, 194, 0.08)'
+      );
+    }
+  } else if (mapId === 'mirage') {
+    // Photorealistic golden-hour stone citadel: weathered travertine, sandstone slabs, aged slate & bronze courtyard accents
+    g.fillStyle = '#9c8972';
+    g.fillRect(-44, -44, 88, 88);
+    // West Olive-Stone Courtyard
+    g.fillStyle = '#7e8373';
+    g.fillRect(-44, -20, 34, 40);
+    // East Ochre Sandstone Terrace
+    g.fillStyle = '#9b7b63';
+    g.fillRect(10, -20, 34, 40);
+    // North Weathered Marble Terrace
+    g.fillStyle = '#7b868a';
+    g.fillRect(-44, -44, 88, 24);
+    // South Sun-Warmed Limestone Plaza
+    g.fillStyle = '#a38c6e';
+    g.fillRect(-44, 20, 88, 24);
+    // Natural stone discoloration & sun-baked dust drift
+    for (let i = 0; i < 1400; i++) {
+      oval(
+        (rand() - 0.5) * 86,
+        (rand() - 0.5) * 86,
+        0.7 + rand() * 2.2,
+        0.5 + rand() * 1.5,
+        i % 2 ? 'rgba(232,216,190,0.09)' : 'rgba(64,48,36,0.11)',
         rand() * 3
       );
     }
-    // Courtyard geometric flagstone grid
-    g.strokeStyle = 'rgba(98,74,56,0.20)';
-    g.lineWidth = 0.12;
+    // Carved limestone flagstone seams
+    g.strokeStyle = 'rgba(54,42,32,0.30)';
+    g.lineWidth = 0.11;
     for (let x = -44; x <= 44; x += 3.5) {
       g.beginPath();
       g.moveTo(x, -44);
@@ -359,122 +533,120 @@ export function createWindpostGroundAtlas(mapId: MapId, maxAniso: number): THREE
       g.stroke();
     }
     for (const [x, z, w, d] of routes08) {
-      g.fillStyle = z < -20 ? '#d8e9ee' : x < -12 ? '#d7e3c5' : x > 12 ? '#f0cba6' : '#f5dbb0';
+      g.fillStyle = z < -20 ? '#8e989b' : x < -12 ? '#919483' : x > 12 ? '#ad8d72' : '#b29b7c';
       g.fillRect(x - w / 2, z - d / 2, w, d);
-      g.strokeStyle = z < -20 ? '#4d8fb288' : x < -12 ? '#4c8e6388' : '#c4634288';
-      g.lineWidth = 0.45;
+      g.strokeStyle = z < -20 ? 'rgba(68,94,104,0.42)' : x < -12 ? 'rgba(72,92,76,0.42)' : 'rgba(128,74,52,0.42)';
+      g.lineWidth = 0.3;
       g.strokeRect(x - w / 2, z - d / 2, w, d);
     }
-    // Central Vermilion-Gold Royal Carpet Runner along Bridge Axis
-    g.fillStyle = 'rgba(184, 53, 42, 0.45)';
+    // Subtle aged burgundy-ochre stone inlay runner along bridge axis
+    g.fillStyle = 'rgba(116, 46, 38, 0.36)';
     g.fillRect(-2.4, -34, 4.8, 68);
-    g.strokeStyle = 'rgba(244, 196, 81, 0.72)';
-    g.lineWidth = 0.28;
+    g.strokeStyle = 'rgba(188, 148, 78, 0.52)';
+    g.lineWidth = 0.22;
     g.strokeRect(-2.4, -34, 4.8, 68);
-    // Fallen autumn crimson/gold maple leaves in East Courtyard
-    for (let i = 0; i < 240; i++) {
-      oval(12 + rand() * 30, -18 + rand() * 36, 0.22 + rand() * 0.25, 0.16 + rand() * 0.2, i % 2 ? '#d44734aa' : '#f4c451aa', rand() * 3);
+    // Dry scattered autumn leaves in East Courtyard
+    for (let i = 0; i < 180; i++) {
+      oval(12 + rand() * 30, -18 + rand() * 36, 0.18 + rand() * 0.2, 0.12 + rand() * 0.16, i % 2 ? 'rgba(138, 56, 36, 0.55)' : 'rgba(176, 128, 58, 0.52)', rand() * 3);
     }
-    // Lotus pond ripples in North Terrace
+    // Reflecting stone basins in North Terrace
     for (const lx of [-24, 0, 24]) {
-      oval(lx, -33, 5.2, 2.6, 'rgba(62, 146, 178, 0.34)');
-      oval(lx, -33, 3.1, 1.5, 'rgba(131, 235, 193, 0.28)');
+      oval(lx, -33, 5.0, 2.5, 'rgba(42, 74, 88, 0.45)');
+      oval(lx, -33, 3.0, 1.4, 'rgba(84, 124, 134, 0.26)');
     }
   } else {
-    // Windpost dust2: 5 unmistakable interior district grounds!
-    // Base meadow
-    g.fillStyle = '#97be51';
+    // Photorealistic dust2 coastal outpost: sun-baked limestone, dry Mediterranean gravel, slate & compacted sand
+    g.fillStyle = '#8b836f';
     g.fillRect(-44, -44, 88, 88);
-    // West Crimson Bazaar District (warm terracotta courtyard base)
-    g.fillStyle = '#d39b78';
+    // West Terracotta-Stone Bazaar Courtyard
+    g.fillStyle = '#9c826e';
     g.fillRect(-44, -20, 32, 40);
-    // East Aegean Blue Wind-Alley District (cool limestone & sea-mist tiles)
-    g.fillStyle = '#b4cfd0';
+    // East Coastal Limestone Alley
+    g.fillStyle = '#8a9290';
     g.fillRect(12, -20, 32, 40);
-    // North Cliff Fortress District (cool rugged mountain slate)
-    g.fillStyle = '#899488';
+    // North Cliff Basalt Slate Yard
+    g.fillStyle = '#6f7470';
     g.fillRect(-44, -44, 88, 24);
-    // South Caravan Depot District (golden sunlit sand yard)
-    g.fillStyle = '#dec082';
+    // South Compacted Sand Caravan Yard
+    g.fillStyle = '#a69474';
     g.fillRect(-44, 20, 88, 24);
 
-    // Subtle painterly texture strokes across districts
-    for (let i = 0; i < 1400; i++) {
+    // Organic stone & soil weathering blotches
+    for (let i = 0; i < 1600; i++) {
       oval(
         (rand() - 0.5) * 88,
         (rand() - 0.5) * 88,
-        0.5 + rand() * 2.0,
-        0.4 + rand() * 1.5,
-        i % 2 ? 'rgba(255,248,220,0.14)' : 'rgba(56,78,64,0.10)',
+        0.5 + rand() * 2.2,
+        0.4 + rand() * 1.6,
+        i % 2 ? 'rgba(226,214,190,0.09)' : 'rgba(46,44,38,0.12)',
         rand() * Math.PI
       );
     }
 
-    // Distinct district roads
+    // Natural cobblestone & slab paving joints
+    g.strokeStyle = 'rgba(48, 44, 36, 0.24)';
+    g.lineWidth = 0.1;
+    for (let x = -44; x <= 44; x += 3.6) {
+      g.beginPath();
+      g.moveTo(x, -44);
+      g.lineTo(x, 44);
+      g.stroke();
+    }
+    for (let z = -44; z <= 44; z += 3.6) {
+      g.beginPath();
+      g.moveTo(-44, z);
+      g.lineTo(44, z);
+      g.stroke();
+    }
+
+    // Distinct district paved avenues with weathered kerb borders
     const roads = routes08;
     for (const [x, z, w, d] of roads) {
       g.fillStyle =
-        x < -14 ? '#ebbfa0' : x > 14 ? '#dceced' : z < -20 ? '#b7bfb5' : '#eed29c';
+        x < -14 ? '#ad937e' : x > 14 ? '#a1a8a6' : z < -20 ? '#848a84' : '#b4a182';
       g.fillRect(x - w / 2, z - d / 2, w, d);
       g.strokeStyle =
-        x < -14 ? '#b84a3677' : x > 14 ? '#287d8377' : z < -20 ? '#5b665c77' : '#c68a4466';
-      g.lineWidth = 0.42;
+        x < -14 ? 'rgba(116,68,52,0.42)' : x > 14 ? 'rgba(66,88,90,0.42)' : z < -20 ? 'rgba(58,64,60,0.42)' : 'rgba(118,92,62,0.42)';
+      g.lineWidth = 0.28;
       g.strokeRect(x - w / 2, z - d / 2, w, d);
-      // Subtle wagon ruts / tile runners along avenues
-      g.fillStyle = 'rgba(150,104,60,0.16)';
+      // Tire/cart wear ruts along avenues
+      g.fillStyle = 'rgba(66,54,40,0.18)';
       if (d > w) {
-        g.fillRect(x - 1.45, z - d / 2, 0.32, d);
-        g.fillRect(x + 1.13, z - d / 2, 0.32, d);
+        g.fillRect(x - 1.45, z - d / 2, 0.34, d);
+        g.fillRect(x + 1.13, z - d / 2, 0.34, d);
       } else {
-        g.fillRect(x - w / 2, z - 1.35, w, 0.32);
-        g.fillRect(x - w / 2, z + 1.03, w, 0.32);
+        g.fillRect(x - w / 2, z - 1.35, w, 0.34);
+        g.fillRect(x - w / 2, z + 1.03, w, 0.34);
       }
     }
 
-    // Center Clockwork Plaza ornate golden compass circle
+    // Center Courtyard stone compass medallion (weathered limestone inlay)
     g.beginPath();
     g.arc(0, 0, 7.6, 0, Math.PI * 2);
-    g.fillStyle = '#f3ddb0';
+    g.fillStyle = '#b4a58a';
     g.fill();
-    g.strokeStyle = '#c88c38';
-    g.lineWidth = 0.55;
+    g.strokeStyle = '#7e6c52';
+    g.lineWidth = 0.42;
     g.stroke();
     g.beginPath();
     g.arc(0, 0, 5.2, 0, Math.PI * 2);
-    g.strokeStyle = '#287d83';
-    g.lineWidth = 0.35;
+    g.strokeStyle = '#586e70';
+    g.lineWidth = 0.26;
     g.stroke();
 
-    // West Bazaar patterned terracotta mosaic strips
-    g.fillStyle = 'rgba(184, 53, 42, 0.24)';
-    g.fillRect(-35, -16, 4.5, 32);
-    // East Wind-Alley turquoise canal mosaic strip
-    g.fillStyle = 'rgba(30, 118, 148, 0.26)';
-    g.fillRect(29, -16, 4.5, 32);
-
-    // Fine pebble & grass speckles
-    for (let i = 0; i < 4200; i++) {
+    // Fine gravel & dry stone speckles
+    for (let i = 0; i < 4800; i++) {
       oval(
         (rand() - 0.5) * 86,
         (rand() - 0.5) * 86,
-        0.08 + rand() * 0.16,
-        0.05 + rand() * 0.11,
-        i % 2 ? 'rgba(104,68,40,0.11)' : 'rgba(255,253,196,0.22)'
+        0.07 + rand() * 0.14,
+        0.05 + rand() * 0.10,
+        i % 2 ? 'rgba(56,48,38,0.16)' : 'rgba(224,216,196,0.14)'
       );
     }
   }
 
   g.restore();
-
-  const groundId: PaintId = mapId === 'warehouse' ? 'stone' : mapId === 'mirage' ? 'plasterWarm' : 'meadow';
-  const groundImg = getPaint(groundId);
-  if (groundImg) {
-    g.save();
-    g.globalAlpha = 0.42;
-    g.globalCompositeOperation = 'overlay';
-    g.drawImage(groundImg, 0, 0, N, N);
-    g.restore();
-  }
 
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = maxAniso;
@@ -500,7 +672,9 @@ function createSurfaceTexture(
   seed: number,
   paintId?: PaintId,
 ): THREE.Texture {
-  const painted = paintId ? getPaint(paintId) : null;
+  // Keep weapon walnut/metal fine art if available, but generate crisp 512px photorealistic PBR textures for world architecture
+  const painted =
+    paintId && (kind === 'gunMetal' || kind === 'gunWood') ? getPaint(paintId) : null;
   if (painted) {
     const tex = new THREE.Texture(painted);
     tex.wrapS = THREE.RepeatWrapping;
@@ -512,8 +686,8 @@ function createSurfaceTexture(
     return tex;
   }
 
-  const size = kind === 'gunMetal' || kind === 'gunWood' ? 256 : 512;
-  const outSize = kind === 'gunMetal' || kind === 'gunWood' ? 128 : 256;
+  const size = 512;
+  const outSize = kind === 'gunMetal' || kind === 'gunWood' ? 256 : 512;
   const rand = seededRandom(seed);
 
   const canvas = document.createElement('canvas');
@@ -526,146 +700,184 @@ function createSurfaceTexture(
   ctx.fillRect(0, 0, size, size);
 
   if (kind === 'meadowOuter') {
-    for (let i = 0; i < 200; i++) {
+    // Realistic dry Mediterranean coastal scrub, olive-grass tufts & gravel earth
+    for (let i = 0; i < 320; i++) {
       const px = rand() * size;
       const py = rand() * size;
-      const r = 18 + rand() * 36;
-      ctx.fillStyle = rand() > 0.52 ? 'rgba(220, 233, 94, 0.25)' : 'rgba(67, 135, 80, 0.26)';
+      const r = 14 + rand() * 34;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(92, 98, 68, 0.22)' : 'rgba(64, 68, 48, 0.24)';
       ctx.beginPath();
-      ctx.ellipse(px, py, r * 1.45, r * 0.68, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, r * 1.4, r * 0.72, rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (let i = 0; i < 120; i++) {
-      const fx = rand() * size;
-      const fy = rand() * size;
-      const pick = rand();
-      ctx.fillStyle =
-        pick > 0.72
-          ? 'rgba(255, 251, 212, 0.85)'
-          : pick > 0.45
-            ? 'rgba(255, 207, 107, 0.8)'
-            : pick > 0.28
-              ? 'rgba(255, 102, 70, 0.72)'
-              : accentHex;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 2.2 + rand() * 2.5, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 1100; i++) {
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(148, 138, 114, 0.26)' : 'rgba(42, 46, 34, 0.24)';
+      ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 3, 2 + rand() * 3);
     }
   } else if (kind === 'brick') {
-    // Windpost warm cream-stucco cottage walls with subtle gouache brush variation, timber lintel & stone base plinth
-    for (let i = 0; i < 90; i++) {
+    // Realistic weathered limestone/stucco masonry with mineral patina, subtle ashlar courses, rain stains & stone plinth
+    for (let i = 0; i < 160; i++) {
       ctx.fillStyle =
-        rand() > 0.5 ? 'rgba(255, 253, 240, 0.22)' : 'rgba(182, 144, 96, 0.10)';
+        rand() > 0.5 ? 'rgba(240, 232, 214, 0.12)' : 'rgba(72, 62, 50, 0.10)';
       ctx.beginPath();
       ctx.ellipse(
         rand() * size,
         rand() * size,
-        24 + rand() * 44,
-        14 + rand() * 26,
+        18 + rand() * 44,
+        12 + rand() * 28,
         rand() * Math.PI,
         0,
         Math.PI * 2
       );
       ctx.fill();
     }
-    // Subtle plaster ashlar joints (soft, not harsh black grid)
-    const rows = 6;
+    // Weathered stone masonry blocks with mortar recessed lines
+    const rows = 8;
     const rh = size / rows;
     const cols = 4;
     const cw = size / cols;
-    ctx.fillStyle = 'rgba(138, 106, 74, 0.16)';
     for (let r = 0; r < rows; r++) {
       const y = r * rh;
       const offset = (r % 2) * (cw * 0.5);
-      ctx.fillRect(0, y, size, 2.5);
       for (let c = 0; c <= cols; c++) {
-        ctx.fillRect((c * cw + offset) % size, y, 2.5, rh);
+        const bx = (c * cw + offset) % size;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,250,238,0.05)' : 'rgba(40,34,28,0.06)';
+        ctx.fillRect(bx + 2, y + 2, cw - 4, rh - 4);
       }
+      ctx.fillStyle = 'rgba(54, 46, 38, 0.24)';
+      ctx.fillRect(0, y, size, 2.2);
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.08)';
+      ctx.fillRect(0, y + 2.2, size, 1.2);
+      for (let c = 0; c <= cols; c++) {
+        ctx.fillStyle = 'rgba(54, 46, 38, 0.22)';
+        ctx.fillRect((c * cw + offset) % size, y, 2.2, rh);
+      }
+    }
+    // Subtle vertical rainwater weathering streaks from top cornice
+    for (let i = 0; i < 28; i++) {
+      const sx = rand() * size;
+      const slen = 48 + rand() * 140;
+      const grad = ctx.createLinearGradient(0, 24, 0, 24 + slen);
+      grad.addColorStop(0, 'rgba(36, 34, 30, 0.20)');
+      grad.addColorStop(1, 'rgba(36, 34, 30, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, 24, 2 + rand() * 5, slen);
     }
     // Stone foundation plinth at bottom
-    ctx.fillStyle = '#9d9a78';
-    ctx.fillRect(0, size - 48, size, 48);
-    ctx.fillStyle = 'rgba(255, 248, 224, 0.35)';
-    ctx.fillRect(0, size - 52, size, 5);
-    // Warm timber cornice beam near top
+    ctx.fillStyle = 'rgba(64, 62, 54, 0.55)';
+    ctx.fillRect(0, size - 52, size, 52);
+    ctx.fillStyle = 'rgba(220, 214, 200, 0.18)';
+    ctx.fillRect(0, size - 54, size, 3);
+    // Structural coping band near top
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 14, size, 16);
-    // Soft trailing ivy leaves near base
-    for (let i = 0; i < 22; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(84, 158, 68, 0.36)' : 'rgba(145, 189, 67, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(
-        rand() * size,
-        size - 38 - rand() * 34,
-        9 + rand() * 14,
-        5 + rand() * 8,
-        rand() * 0.6,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
+    ctx.fillRect(0, 10, size, 14);
+    // Fine plaster aggregate grit
+    for (let i = 0; i < 1400; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(20,18,16,0.08)';
+      ctx.fillRect(rand() * size, rand() * size, 2, 2);
     }
   } else if (kind === 'crate') {
-    // Windpost honey-oak wooden cargo crate (#b69764 body, vertical slats, #d2b57d straps)
+    // Photorealistic military timber cargo crate: weathered pine slats, grain fibers, dark iron nailheads & stencil
     for (let x = 0; x < size; x += 64) {
-      ctx.fillStyle = (x / 64) % 2 === 0 ? 'rgba(255, 245, 212, 0.18)' : 'rgba(128, 84, 42, 0.12)';
+      ctx.fillStyle = (x / 64) % 2 === 0 ? 'rgba(218, 186, 142, 0.14)' : 'rgba(62, 42, 24, 0.16)';
       ctx.fillRect(x + 2, 24, 60, size - 48);
-      ctx.fillStyle = 'rgba(92, 64, 38, 0.38)';
-      ctx.fillRect(x, 24, 4, size - 48);
+      // Wood fiber streaks
+      for (let f = 0; f < 10; f++) {
+        ctx.fillStyle = f % 2 === 0 ? 'rgba(42, 26, 12, 0.14)' : 'rgba(235, 208, 168, 0.08)';
+        ctx.fillRect(x + 4 + rand() * 54, 24, 1.5, size - 48);
+      }
+      ctx.fillStyle = 'rgba(30, 20, 12, 0.52)';
+      ctx.fillRect(x, 24, 3.5, size - 48);
     }
-    // Horizontal top & bottom oak straps
-    ctx.fillStyle = '#d2b57d';
-    ctx.fillRect(0, 14, size, 38);
-    ctx.fillRect(0, size - 52, size, 38);
+    // Perimeter & diagonal reinforcement timber framing
+    ctx.fillStyle = 'rgba(136, 106, 70, 0.85)';
+    ctx.fillRect(0, 0, size, 46);
+    ctx.fillRect(0, size - 46, size, 46);
+    ctx.fillRect(0, 0, 38, size);
+    ctx.fillRect(size - 38, 0, 38, size);
     ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 22;
+    ctx.lineWidth = 24;
     ctx.beginPath();
-    ctx.moveTo(40, 56);
-    ctx.lineTo(size - 40, size - 56);
+    ctx.moveTo(42, 52);
+    ctx.lineTo(size - 42, size - 52);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(72, 48, 28, 0.45)';
+    // Iron corner brackets & bolt heads
+    ctx.fillStyle = '#282d32';
+    ctx.fillRect(0, 0, 44, 44);
+    ctx.fillRect(size - 44, 0, 44, 44);
+    ctx.fillRect(0, size - 44, 44, 44);
+    ctx.fillRect(size - 44, size - 44, 44, 44);
+    ctx.strokeStyle = 'rgba(24, 18, 12, 0.58)';
     ctx.lineWidth = 5;
-    ctx.strokeRect(4, 4, size - 8, size - 8);
+    ctx.strokeRect(3, 3, size - 6, size - 6);
   } else if (kind === 'corrugated') {
-    const ribW = 32;
+    // Realistic industrial corrugated steel panels with vertical bevel ribs, rust drips & grime
+    const ribW = 24;
     for (let x = 0; x < size; x += ribW) {
-      ctx.fillStyle = 'rgba(255, 250, 232, 0.18)';
-      ctx.fillRect(x + 3, 0, 10, size);
-      ctx.fillStyle = 'rgba(28, 36, 42, 0.22)';
-      ctx.fillRect(x + ribW - 7, 0, 7, size);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillRect(x + 2, 0, 6, size);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+      ctx.fillRect(x + ribW - 8, 0, 7, size);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+      ctx.fillRect(x + ribW - 1, 0, 1.5, size);
     }
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, size, 24);
-    ctx.fillRect(0, size - 24, size, 24);
-    ctx.fillStyle = 'rgba(255, 246, 218, 0.85)';
-    ctx.fillRect(0, size * 0.46, size, 18);
-  } else if (kind === 'concrete') {
-    // Windpost sage-stone wall (#99a49c) with cream limestone coping (#f1e2bd) and vertical stone ribs
-    for (let x = 0; x < size; x += 64) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(248,244,230,0.14)' : 'rgba(66,78,72,0.10)';
-      ctx.fillRect(x + 2, 46, 60, size - 48);
-      ctx.fillStyle = 'rgba(92, 104, 96, 0.34)';
-      ctx.fillRect(x, 46, 4, size - 48);
+    ctx.fillRect(0, 0, size, 20);
+    ctx.fillRect(0, size - 22, size, 22);
+    // Vertical rust & rain grime streaks
+    for (let i = 0; i < 36; i++) {
+      const rx = rand() * size;
+      const len = 45 + rand() * 165;
+      const grad = ctx.createLinearGradient(0, 18, 0, 18 + len);
+      grad.addColorStop(0, rand() < 0.35 ? 'rgba(94, 46, 22, 0.36)' : 'rgba(12, 16, 20, 0.28)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(rx, 18, 2 + rand() * 4, len);
     }
-    ctx.fillStyle = '#f1e2bd';
-    ctx.fillRect(0, 0, size, 44);
-    ctx.fillStyle = 'rgba(104, 90, 68, 0.28)';
-    ctx.fillRect(0, 44, size, 5);
-  } else if (kind === 'roofTile') {
-    // Windpost overlapping terracotta scalloped tiles
-    const rowH = 36;
-    for (let y = 0; y < size; y += rowH) {
-      ctx.fillStyle = (y / rowH) % 2 === 0 ? 'rgba(255,220,175,0.14)' : 'rgba(110,32,18,0.16)';
-      ctx.fillRect(0, y, size, rowH);
-      ctx.fillStyle = accentHex;
-      ctx.fillRect(0, y + rowH - 4, size, 4);
-      for (let x = 0; x < size; x += 48) {
-        ctx.fillStyle = 'rgba(95, 28, 16, 0.22)';
-        ctx.fillRect(x + ((y / rowH) % 2) * 24, y, 3, rowH);
+    // Lower mud splash gradient
+    const mud = ctx.createLinearGradient(0, size - 90, 0, size);
+    mud.addColorStop(0, 'rgba(12, 14, 16, 0)');
+    mud.addColorStop(1, 'rgba(12, 14, 16, 0.42)');
+    ctx.fillStyle = mud;
+    ctx.fillRect(0, size - 90, size, 90);
+  } else if (kind === 'concrete') {
+    // Formwork poured concrete panels with tie-rod holes, weathering seams & aggregate pores
+    for (let x = 0; x < size; x += 128) {
+      for (let y = 0; y < size; y += 128) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(235,235,230,0.06)' : 'rgba(28,32,34,0.08)';
+        ctx.fillRect(x + 2, y + 2, 124, 124);
+        ctx.strokeStyle = 'rgba(30, 34, 36, 0.32)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, 128, 128);
+        // Formwork tie-rod divots
+        ctx.fillStyle = 'rgba(28, 30, 32, 0.45)';
+        ctx.beginPath();
+        ctx.arc(x + 22, y + 22, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + 106, y + 22, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + 22, y + 106, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + 106, y + 106, 3.5, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(240,240,235,0.07)' : 'rgba(24,26,28,0.10)';
+      ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 2, 2 + rand() * 2);
+    }
+  } else if (kind === 'roofTile') {
+    // Weathered aged clay barrel tiles with soot & lichen variance
+    const rowH = 34;
+    for (let y = 0; y < size; y += rowH) {
+      for (let x = 0; x < size; x += 42) {
+        const shift = ((y / rowH) % 2) * 21;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(218,162,126,0.10)' : 'rgba(54,24,16,0.18)';
+        ctx.fillRect((x + shift) % size, y, 40, rowH - 3);
+        ctx.fillStyle = 'rgba(36, 16, 10, 0.34)';
+        ctx.fillRect((x + shift) % size, y, 2.5, rowH);
+      }
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(0, y + rowH - 4, size, 4);
+    }
   } else if (kind === 'gunMetal') {
-    // Fine horizontal brushed gunmetal grain for first-person PBR receivers & barrels
     for (let y = 0; y < size; y += 2) {
       const a = 0.04 + rand() * 0.09;
       ctx.fillStyle = rand() > 0.5 ? `rgba(220,235,248,${a})` : `rgba(8,14,22,${a})`;
@@ -674,7 +886,6 @@ function createSurfaceTexture(
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     ctx.fillRect(0, size * 0.12, size, 12);
   } else if (kind === 'gunWood') {
-    // Warm oiled walnut/mahogany wood grain for first-person rifle stocks & handguards
     for (let y = 0; y < size; y += 4) {
       const wave = Math.sin(y * 0.09) * 8;
       ctx.strokeStyle = rand() > 0.45 ? 'rgba(68,32,12,0.28)' : 'rgba(226,154,84,0.22)';
@@ -766,35 +977,39 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
   const sandTex = regTex(createWindpostGroundAtlas('dust2', maxAniso));
   const mirageGroundTex = regTex(createWindpostGroundAtlas('mirage', maxAniso));
   const asphaltTex = regTex(createWindpostGroundAtlas('warehouse', maxAniso));
+  const berth4GroundTex = regTex(createWindpostGroundAtlas('berth4', maxAniso));
   const desertOuterTex = regTex(
-    createSurfaceTexture('meadowOuter', '#8cb94c', '#dce95e', 38, 38, maxAniso, 19, 'meadow')
+    createSurfaceTexture('meadowOuter', '#6c725a', '#968b6c', 42, 42, maxAniso, 19)
   );
   const brickTex = regTex(
-    createSurfaceTexture('brick', '#ffedc6', '#9a6842', 2.2, 1.0, maxAniso, 23, 'plaster')
+    createSurfaceTexture('brick', '#cbbda4', '#7a6854', 2.2, 1.0, maxAniso, 23)
   );
   const mirageWallTex = regTex(
-    createSurfaceTexture('brick', '#f7cea4', '#a85e3e', 2.2, 1.0, maxAniso, 107, 'plasterWarm')
+    createSurfaceTexture('brick', '#bfa284', '#7e5a44', 2.2, 1.0, maxAniso, 107)
   );
   const warehouseWallTex = regTex(
-    createSurfaceTexture('brick', '#e4e0cc', '#6d8490', 2.4, 1.0, maxAniso, 113, 'stone')
+    createSurfaceTexture('concrete', '#7c848a', '#4f575e', 2.4, 1.0, maxAniso, 113)
+  );
+  const berth4WallTex = regTex(
+    createSurfaceTexture('corrugated', '#3b4652', '#232b34', 2.2, 1.0, maxAniso, 139)
   );
   const crateTex = regTex(
-    createSurfaceTexture('crate', '#b8945e', '#7c502b', 1, 1, maxAniso, 37, 'crate')
+    createSurfaceTexture('crate', '#8f7250', '#5c4228', 1, 1, maxAniso, 37)
   );
   const containerBlueTex = regTex(
-    createSurfaceTexture('corrugated', '#327da6', '#1e506e', 2, 1, maxAniso, 53, 'metal')
+    createSurfaceTexture('corrugated', '#2a4d69', '#1c3448', 2, 1, maxAniso, 53)
   );
   const containerRustTex = regTex(
-    createSurfaceTexture('corrugated', '#d6563b', '#8c3322', 2, 1, maxAniso, 61, 'metal')
+    createSurfaceTexture('corrugated', '#8c3b2b', '#5c261b', 2, 1, maxAniso, 61)
   );
   const containerOliveTex = regTex(
-    createSurfaceTexture('corrugated', '#45966a', '#265c42', 2, 1, maxAniso, 67, 'metal')
+    createSurfaceTexture('corrugated', '#3a5a44', '#243a2b', 2, 1, maxAniso, 67)
   );
   const concreteTex = regTex(
-    createSurfaceTexture('concrete', '#9aa69e', '#76847b', 1.4, 1, maxAniso, 73, 'stone')
+    createSurfaceTexture('concrete', '#7d8386', '#565c60', 1.4, 1, maxAniso, 73)
   );
   const roofTileTex = regTex(
-    createSurfaceTexture('roofTile', '#c9492e', '#8e2d1a', 3, 2, maxAniso, 131, 'roof')
+    createSurfaceTexture('roofTile', '#8c4430', '#5e2c1e', 3, 2, maxAniso, 131)
   );
   const gunMetalTex = regTex(
     createSurfaceTexture('gunMetal', '#334250', '#18222c', 2, 2, maxAniso, 211, 'metal')
@@ -803,74 +1018,99 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     createSurfaceTexture('gunWood', '#9b572b', '#5e2e12', 2, 1, maxAniso, 223, 'walnut')
   );
 
-  // Clean sunlit Windpost matte painterly world materials (no flat toon banding, crisp shadow contrast!)
+  // Calibrated photorealistic PBR materials enhanced with resolution-independent world-space micro-relief & ground AO
   const matte = (params: THREE.MeshStandardMaterialParameters) =>
     regMat(
       new THREE.MeshStandardMaterial({
-        roughness: 0.88,
-        metalness: 0.02,
+        roughness: 0.84,
+        metalness: 0.04,
+        envMapIntensity: 1.1,
         ...params,
       })
     );
 
-  const sandGround = matte({ map: sandTex, roughness: 0.94, metalness: 0 });
-  const desertOuter = matte({ map: desertOuterTex, roughness: 0.95, metalness: 0 });
-  const asphaltGround = matte({ map: asphaltTex, roughness: 0.9, metalness: 0.03 });
-  const mirageGround = matte({ map: mirageGroundTex, roughness: 0.92, metalness: 0 });
-  const sandstoneWall = matte({ map: brickTex, roughness: 0.86 });
-  const sandstoneTrim = matte({ map: roofTileTex, roughness: 0.78 });
-  const mirageWall = matte({ map: mirageWallTex, roughness: 0.86 });
-  const warehouseWall = matte({ map: warehouseWallTex, roughness: 0.85 });
-  const concreteBarrier = matte({ map: concreteTex, roughness: 0.88 });
-  const crateWood = matte({ map: crateTex, roughness: 0.82 });
-  const crateTrim = matte({ color: 0x6b4a30, roughness: 0.78 });
-  const containerBlue = matte({ map: containerBlueTex, color: 0x8ec8de, roughness: 0.55, metalness: 0.42 });
-  const containerRust = matte({ map: containerRustTex, color: 0xe09068, roughness: 0.58, metalness: 0.38 });
-  const containerOlive = matte({ map: containerOliveTex, color: 0x7eae7a, roughness: 0.58, metalness: 0.38 });
-  const mesaRock = matte({
-    map: regTex(createSurfaceTexture('concrete', '#9aa69e', '#76847b', 2, 2, maxAniso, 73, 'stone')),
-    color: 0xa9c4a4,
-    roughness: 0.94,
-    metalness: 0,
-  });
+  const sandGround = enhanceRealisticPbr(matte({ map: sandTex, roughness: 0.88, metalness: 0.02 }), 'ground_desert');
+  const desertOuter = enhanceRealisticPbr(matte({ map: desertOuterTex, roughness: 0.92, metalness: 0.0 }), 'ground_desert');
+  const asphaltGround = enhanceRealisticPbr(matte({ map: asphaltTex, roughness: 0.72, metalness: 0.08, envMapIntensity: 1.25 }), 'ground_harbor');
+  const mirageGround = enhanceRealisticPbr(matte({ map: mirageGroundTex, roughness: 0.82, metalness: 0.03 }), 'ground_courtyard');
+  const berth4Ground = regMat(createBerth4WetGroundMaterial(berth4GroundTex, field('berth4').halfX));
+  const sandstoneWall = enhanceRealisticPbr(matte({ map: brickTex, roughness: 0.84 }), 'plaster_stone');
+  const sandstoneTrim = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.76 }), 'terracotta_roof');
+  const mirageWall = enhanceRealisticPbr(matte({ map: mirageWallTex, roughness: 0.82 }), 'plaster_stone');
+  const warehouseWall = enhanceRealisticPbr(matte({ map: warehouseWallTex, roughness: 0.74, metalness: 0.12 }), 'concrete_weathered');
+  const berth4Wall = enhanceRealisticPbr(
+    matte({
+      map: berth4WallTex,
+      color: 0xbcc4cc,
+      roughness: 0.44,
+      metalness: 0.34,
+      envMapIntensity: 1.35,
+    }),
+    'corrugated_metal'
+  );
+  const concreteBarrier = enhanceRealisticPbr(matte({ map: concreteTex, roughness: 0.80, metalness: 0.06 }), 'concrete_weathered');
+  const crateWood = enhanceRealisticPbr(matte({ map: crateTex, roughness: 0.78 }), 'wood_crate');
+  const crateTrim = matte({ color: 0x4f3a28, roughness: 0.78 });
+  const containerBlue = enhanceRealisticPbr(
+    matte({ map: containerBlueTex, color: 0xc2d4de, roughness: 0.48, metalness: 0.38, envMapIntensity: 1.3 }),
+    'corrugated_metal'
+  );
+  const containerRust = enhanceRealisticPbr(
+    matte({ map: containerRustTex, color: 0xd4b6a8, roughness: 0.52, metalness: 0.34, envMapIntensity: 1.25 }),
+    'corrugated_metal'
+  );
+  const containerOlive = enhanceRealisticPbr(
+    matte({ map: containerOliveTex, color: 0xb8c8b6, roughness: 0.50, metalness: 0.36, envMapIntensity: 1.25 }),
+    'corrugated_metal'
+  );
+  const mesaRock = enhanceRealisticPbr(
+    matte({
+      map: regTex(createSurfaceTexture('concrete', '#787e78', '#525852', 2, 2, maxAniso, 73)),
+      color: 0x8f9488,
+      roughness: 0.92,
+      metalness: 0,
+    }),
+    'concrete_weathered'
+  );
 
-  const leafMap = regTex(createSurfaceTexture('meadowOuter', '#91bd43', '#549e44', 2.2, 2.2, maxAniso, 19, 'leaf'));
-  const barkMap = regTex(createSurfaceTexture('gunWood', '#845739', '#5e2e12', 1.4, 2.6, maxAniso, 223, 'bark'));
-  const plasterMap = regTex(createSurfaceTexture('brick', '#ffedc6', '#9a6842', 1.5, 1.5, maxAniso, 23, 'plaster'));
-  const warmMap = regTex(createSurfaceTexture('brick', '#ffe2a6', '#a85e3e', 1.5, 1.5, maxAniso, 107, 'plasterWarm'));
+  const leafMap = regTex(createSurfaceTexture('meadowOuter', '#4c623d', '#34482a', 2.2, 2.2, maxAniso, 19));
+  const barkMap = regTex(createSurfaceTexture('gunWood', '#5d4736', '#3c2c1f', 1.4, 2.6, maxAniso, 223));
+  const plasterMap = regTex(createSurfaceTexture('brick', '#cfc4b0', '#847460', 1.5, 1.5, maxAniso, 23));
+  const warmMap = regTex(createSurfaceTexture('brick', '#c8b094', '#7e604a', 1.5, 1.5, maxAniso, 107));
 
-  // Foliage, timber, and cottage surfaces use the Saltline paint set
-  const foliageLight = matte({ map: leafMap, color: 0xdff0a4, roughness: 0.86, metalness: 0 });
-  const foliageMid = matte({ map: leafMap, color: 0x8fbf6a, roughness: 0.88, metalness: 0 });
-  const foliageDark = matte({ map: leafMap, color: 0x3f7a58, roughness: 0.9, metalness: 0 });
-  const treeTrunk = matte({ map: barkMap, color: 0xffffff, roughness: 0.92, metalness: 0 });
-  const roofTile = matte({ map: roofTileTex, roughness: 0.76 });
+  // Realistic Mediterranean olive/cypress foliage & weathered architectural surfaces
+  const foliageLight = enhanceRealisticPbr(matte({ map: leafMap, color: 0x7b8c58, roughness: 0.84, metalness: 0 }), 'foliage_organic');
+  const foliageMid = enhanceRealisticPbr(matte({ map: leafMap, color: 0x526942, roughness: 0.86, metalness: 0 }), 'foliage_organic');
+  const foliageDark = enhanceRealisticPbr(matte({ map: leafMap, color: 0x334730, roughness: 0.88, metalness: 0 }), 'foliage_organic');
+  const treeTrunk = enhanceRealisticPbr(matte({ map: barkMap, color: 0x9c8c7c, roughness: 0.90, metalness: 0 }), 'wood_crate');
+  const roofTile = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.74 }), 'terracotta_roof');
 
-  const plasterCream = matte({ map: plasterMap, color: 0xffffff, roughness: 0.88 });
-  const plasterWarm = matte({ map: warmMap, color: 0xfff0d4, roughness: 0.88 });
-  const shutterSage = matte({ color: 0x637d69, roughness: 0.8 });
+  const plasterCream = enhanceRealisticPbr(matte({ map: plasterMap, color: 0xded6c8, roughness: 0.84 }), 'plaster_stone');
+  const plasterWarm = enhanceRealisticPbr(matte({ map: warmMap, color: 0xd8c4aa, roughness: 0.84 }), 'plaster_stone');
+  const shutterSage = matte({ color: 0x4c5d54, roughness: 0.74 });
   const windowGlass = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3b6366,
-      emissive: 0x26484b,
-      emissiveIntensity: 0.25,
-      roughness: 0.22,
-      metalness: 0.35,
+      color: 0x223640,
+      emissive: 0x101d24,
+      emissiveIntensity: 0.18,
+      roughness: 0.12,
+      metalness: 0.62,
+      envMapIntensity: 1.55,
     })
   );
-  const terracottaRoof = matte({ map: roofTileTex, roughness: 0.76 });
-  const windmillSail = matte({ color: 0xffefc2, roughness: 0.9, side: THREE.DoubleSide });
-  const fenceWood = matte({ map: crateTex, color: 0xd7a06a, roughness: 0.86 });
-  const chimneyBrick = matte({ map: roofTileTex, color: 0xffffff, roughness: 0.88 });
+  const terracottaRoof = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.74 }), 'terracotta_roof');
+  const windmillSail = matte({ color: 0xd8ceb8, roughness: 0.88, side: THREE.DoubleSide });
+  const fenceWood = enhanceRealisticPbr(matte({ map: crateTex, color: 0xa68a6a, roughness: 0.84 }), 'wood_crate');
+  const chimneyBrick = enhanceRealisticPbr(matte({ map: roofTileTex, color: 0xb89684, roughness: 0.86 }), 'terracotta_roof');
   const lanternGlow = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xfff5c0,
-      emissive: 0xffc857,
-      emissiveIntensity: 1.45,
+      color: 0xffe4a8,
+      emissive: 0xffb347,
+      emissiveIntensity: 1.6,
       roughness: 0.2,
     })
   );
-  const flowerCoral = matte({ color: 0xf6724c, roughness: 0.82 });
+  const flowerCoral = matte({ color: 0x9e5344, roughness: 0.82 });
 
   const siteADecal = regMat(createSiteDecalMaterial('A', maxAniso));
   if (siteADecal.map) textures.push(siteADecal.map);
@@ -1096,10 +1336,12 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     desertOuter,
     asphaltGround,
     mirageGround,
+    berth4Ground,
     sandstoneWall,
     sandstoneTrim,
     mirageWall,
     warehouseWall,
+    berth4Wall,
     concreteBarrier,
     crateWood,
     crateTrim,

@@ -8,6 +8,7 @@ pub enum MapId {
     Dust2,
     Warehouse,
     Mirage,
+    Berth4,
 }
 
 impl MapId {
@@ -15,6 +16,7 @@ impl MapId {
         match raw {
             Some("warehouse") => Self::Warehouse,
             Some("mirage") => Self::Mirage,
+            Some("berth4") => Self::Berth4,
             _ => Self::Dust2,
         }
     }
@@ -24,6 +26,7 @@ impl MapId {
             Self::Dust2 => "dust2",
             Self::Warehouse => "warehouse",
             Self::Mirage => "mirage",
+            Self::Berth4 => "berth4",
         }
     }
 }
@@ -75,6 +78,7 @@ struct MapsRegistry {
     dust2: MapData,
     warehouse: MapData,
     mirage: MapData,
+    berth4: MapData,
 }
 
 static MAPS_REGISTRY: OnceLock<MapsRegistry> = OnceLock::new();
@@ -88,6 +92,7 @@ fn registry() -> &'static MapsRegistry {
             dust2: parsed.remove("dust2").expect("missing dust2 map"),
             warehouse: parsed.remove("warehouse").expect("missing warehouse map"),
             mirage: parsed.remove("mirage").expect("missing mirage map"),
+            berth4: parsed.remove("berth4").expect("missing berth4 map"),
         }
     })
 }
@@ -98,6 +103,7 @@ pub fn field(map_id: MapId) -> &'static MapData {
         MapId::Dust2 => &reg.dust2,
         MapId::Warehouse => &reg.warehouse,
         MapId::Mirage => &reg.mirage,
+        MapId::Berth4 => &reg.berth4,
     }
 }
 
@@ -125,6 +131,13 @@ pub fn callout(map_id: MapId, x: f64, z: f64) -> &'static str {
                         "B区·南东庭"
                     } else {
                         "A区·北西庭"
+                    }
+                }
+                MapId::Berth4 => {
+                    if i > 0 {
+                        "B区·东龙门泊位"
+                    } else {
+                        "A区·北维修坪"
                     }
                 }
             };
@@ -167,6 +180,17 @@ pub fn callout(map_id: MapId, x: f64, z: f64) -> &'static str {
                     "西南翠枫石塔"
                 } else {
                     "东南晚霞金钟楼"
+                }
+            }
+            MapId::Berth4 => {
+                if nw {
+                    "西北维修车间"
+                } else if ne {
+                    "东北龙门吊台"
+                } else if sw {
+                    "西南检查岗亭"
+                } else {
+                    "东南撤离船坞"
                 }
             }
         };
