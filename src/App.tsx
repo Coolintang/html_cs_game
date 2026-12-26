@@ -4,6 +4,8 @@ import type { MapId } from './game/types';
 import { SaltlineCsGame } from './games/saltline/SaltlineCsGame';
 import { SaltlineAimRange } from './games/aim-range/SaltlineAimRange';
 import { GluteTrainerGame } from './games/glute-trainer/GluteTrainerGame';
+import { SaltlineTankGame } from './games/saltline-tank/SaltlineTankGame';
+import { StarlightGuardGame } from './games/starlight-guard/StarlightGuardGame';
 import { IframeGameHost } from './platform/IframeGameHost';
 import { PlatformHub } from './platform/PlatformHub';
 import { getGameById } from './platform/registry';
@@ -106,6 +108,14 @@ export function App() {
 
   if (activeGame?.id === 'glute-trainer') {
     return <GluteTrainerGame onExitToPlatform={handleExitToPlatform} />;
+  }
+
+  if (activeGame?.id === 'saltline-tank') {
+    return <SaltlineTankGame onExitToPlatform={handleExitToPlatform} />;
+  }
+
+  if (activeGame?.id === 'starlight-guard') {
+    return <StarlightGuardGame onExitToPlatform={handleExitToPlatform} />;
   }
 
   if (activeGame && activeGame.launchMode === 'iframe' && activeGame.iframeSrc) {
