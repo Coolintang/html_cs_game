@@ -52,7 +52,7 @@ export function orbitalSky(noise: THREE.Texture) {
   // Sample by viewing ray so the horizon stays fixed under camera translation.
   // The sky uses display-referred colours, independent of the ship exposure.
   const material = new THREE.ShaderMaterial({
-    uniforms: { field: { value: noise }, sun: { value: KEY_DIRECTION } },
+    uniforms: { field: { value: noise }, sun: { value: KEY_DIRECTION }, time: { value: 0 } },
     depthWrite: false,
     side: THREE.BackSide,
     toneMapped: false,
@@ -65,6 +65,7 @@ export function orbitalSky(noise: THREE.Texture) {
     fragmentShader: `
       uniform sampler2D field;
       uniform vec3 sun;
+      uniform float time;
       varying vec3 ray;
       float cloud(vec2 uv) { return texture2D(field,uv).r; }
       float stars(vec2 st, float scale) {
@@ -111,10 +112,11 @@ export function orbitalSky(noise: THREE.Texture) {
           float lit = smoothstep(-.42,.94,incidence);
           float edge = exp(-abs(r-1.)*23.);
           vec2 uv = vec2(N.x+.33*N.z,N.y-.28*N.x);
-          vec2 curl = vec2(cloud(uv*.46+4.),cloud(uv*.51))-.5;
-          vec2 flow = uv*vec2(1.65,3.1) + curl*.62;
+          vec2 drift = vec2(time * 0.0028, time * 0.0007);
+          vec2 curl = vec2(cloud(uv*.46+4.+drift*.4),cloud(uv*.51-drift*.3))-.5;
+          vec2 flow = uv*vec2(1.65,3.1) + curl*.62 + drift;
           float land = cloud(uv*1.13+curl*.17)+.22*(cloud(uv*6.)-.5);
-          float storm = cloud(flow)+.38*(cloud(flow*4.)-.5)+.15*(cloud(uv*28.)-.5);
+          float storm = cloud(flow)+.38*(cloud(flow*4.)-.5)+.15*(cloud(uv*28.+drift*2.)-.5);
           float cover = smoothstep(.43,.73,storm);
           vec3 ocean = mix(vec3(.018,.14,.32),vec3(.08,.42,.54),smoothstep(.4,.54,land));
           ocean = mix(ocean,vec3(.23,.31,.32),smoothstep(.54,.59,land));

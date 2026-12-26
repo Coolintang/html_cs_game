@@ -1,0 +1,830 @@
+import * as THREE from 'three';
+import type {
+  CargoCrateNet,
+  DeployableRelayNet,
+  DynamicEventNet,
+  QualityTier,
+  RemotePlayerNet,
+  StarlightSimSnapshot,
+  TransportShuttleNet,
+} from '../../shared/starlightProtocol';
+import { buildConvoyRoute } from '../../shared/starlightSim';
+import {
+  buildTransformableUnit,
+  type StarlightTexturePack,
+  type TransformableUnitRig,
+} from './starlightModels';
+import { getUnitSpec } from './starlightTypes';
+
+interface ShuttleVisual {
+  id: string;
+  team: 'blue' | 'red';
+  group: THREE.Group;
+  targetPos: THREE.Vector3;
+  targetYaw: number;
+  plumeMat: THREE.MeshBasicMaterial;
+  shieldMesh: THREE.Mesh;
+  cargoMat: THREE.MeshStandardMaterial;
+  beamMesh: THREE.Mesh;
+}
+
+interface CrateVisual {
+  id: string;
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+interface RelayVisual {
+  id: string;
+  group: THREE.Group;
+  rotor: THREE.Object3D;
+}
+
+interface RemotePilotVisual {
+  id: string;
+  unitId: RemotePlayerNet['unitId'];
+  team: 'blue' | 'red';
+  rig: TransformableUnitRig;
+  targetPos: THREE.Vector3;
+  targetYaw: number;
+  targetPitch: number;
+  morphT: number;
+  shieldDome: THREE.Mesh;
+  markRing: THREE.Mesh;
+}
+
+const BLUE_HEX = 0x38bdf8;
+const RED_HEX = 0xf43f5e;
+const GOLD_HEX = 0xfbbf24;
+const EMERALD_HEX = 0x34d399;
+const VIOLET_HEX = 0xc084fc;
+
+export class StarlightConvoyVisuals {
+  readonly root = new THREE.Group();
+
+  private laneGroup = new THREE.Group();
+  private fleetGroup = new THREE.Group();
+  private shuttleGroup = new THREE.Group();
+  private crateGroup = new THREE.Group();
+  private relayGroup = new THREE.Group();
+  private remoteGroup = new THREE.Group();
+  private eventGroup = new THREE.Group();
+
+  private shuttles = new Map<string, ShuttleVisual>();
+  private crates = new Map<string, CrateVisual>();
+  private relays = new Map<string, RelayVisual>();
+  private remotes = new Map<string, RemotePilotVisual>();
+
+  // Shared materials & geometries
+  private hullMat: THREE.MeshStandardMaterial;
+  private darkMat: THREE.MeshStandardMaterial;
+  private crateGeo: THREE.CylinderGeometry;
+  private crateCoreGeo: THREE.OctahedronGeometry;
+  private shieldGeo: THREE.SphereGeometry;
+  private relayBaseGeo: THREE.CylinderGeometry;
+
+  // Dynamic event reusable visuals
+  private eventTelegraphRing: THREE.Mesh;
+  private eventTelegraphMat: THREE.MeshBasicMaterial;
+  private meteorGroup: THREE.Group;
+  private empGroup: THREE.Group;
+  private relicGroup: THREE.Group;
+  private freighterGroup: THREE.Group;
+  private fleetShips: Array<{ mesh: THREE.Group; baseY: number; phase: number; speed: number }> = [];
+
+  private quality: QualityTier = 'high';
+
+  constructor(private textures: StarlightTexturePack) {
+    this.root.add(this.laneGroup);
+    this.root.add(this.fleetGroup);
+    this.root.add(this.shuttleGroup);
+    this.root.add(this.crateGroup);
+    this.root.add(this.relayGroup);
+    this.root.add(this.remoteGroup);
+    this.root.add(this.eventGroup);
+
+    this.hullMat = new THREE.MeshStandardMaterial({
+      color: 0xb7c6d9,
+      map: textures.hullPanelMap,
+      bumpMap: textures.hullBumpMap,
+      bumpScale: 0.04,
+      metalness: 0.68,
+      roughness: 0.34,
+    });
+    this.darkMat = new THREE.MeshStandardMaterial({
+      color: 0x263244,
+      metalness: 0.78,
+      roughness: 0.42,
+    });
+    this.crateGeo = new THREE.CylinderGeometry(2.8, 2.8, 3.6, 6);
+    this.crateCoreGeo = new THREE.OctahedronGeometry(1.55, 0);
+    this.shieldGeo = new THREE.SphereGeometry(1, 20, 14);
+    this.relayBaseGeo = new THREE.CylinderGeometry(1.1, 2.1, 4.2, 6);
+
+    this.buildConvoyLanes();
+    this.buildDistantCapitalFleet();
+
+    // Dynamic event shared meshes
+    this.eventTelegraphMat = new THREE.MeshBasicMaterial({
+      color: GOLD_HEX,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.eventTelegraphRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1.0, 48),
+      this.eventTelegraphMat,
+    );
+    this.eventTelegraphRing.rotation.x = -Math.PI / 2;
+    this.eventTelegraphRing.visible = false;
+    this.eventGroup.add(this.eventTelegraphRing);
+
+    this.meteorGroup = this.buildMeteorVisual();
+    this.empGroup = this.buildEmpStormVisual();
+    this.relicGroup = this.buildRelicVisual();
+    this.freighterGroup = this.buildOrbitalFreighterVisual();
+    this.eventGroup.add(this.meteorGroup, this.empGroup, this.relicGroup, this.freighterGroup);
+  }
+
+  setQuality(tier: QualityTier): void {
+    this.quality = tier;
+    this.fleetGroup.visible = tier !== 'low';
+    this.laneGroup.visible = true;
+    this.laneGroup.children.forEach((child, idx) => {
+      // On low quality keep core route lines, hide extra beacon rings
+      if (child.userData.cosmeticBeacon) {
+        child.visible = tier === 'high';
+      } else {
+        child.visible = tier !== 'low' || idx % 2 === 0;
+      }
+    });
+  }
+
+  private buildConvoyLanes(): void {
+    const stations: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
+    const teams: Array<'blue' | 'red'> = ['blue', 'red'];
+    const beaconGeo = new THREE.TorusGeometry(4.2, 0.12, 6, 18);
+
+    for (const st of stations) {
+      for (const team of teams) {
+        const waypoints = buildConvoyRoute(st, team).map((p) => new THREE.Vector3(p.x, p.y, p.z));
+        const curve = new THREE.CatmullRomCurve3(waypoints);
+        const pts = curve.getPoints(36);
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const lineMat = new THREE.LineBasicMaterial({
+          color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
+          transparent: true,
+          opacity: 0.24,
+        });
+        const line = new THREE.Line(lineGeo, lineMat);
+        this.laneGroup.add(line);
+
+        // Route gate rings along convoy corridor
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
+          transparent: true,
+          opacity: 0.28,
+        });
+        for (const t of [0.3, 0.65]) {
+          const p = curve.getPointAt(t);
+          const tan = curve.getTangentAt(t);
+          const ring = new THREE.Mesh(beaconGeo, ringMat);
+          ring.position.copy(p);
+          ring.lookAt(p.clone().add(tan));
+          ring.userData.cosmeticBeacon = true;
+          this.laneGroup.add(ring);
+        }
+      }
+    }
+  }
+
+  private buildDistantCapitalFleet(): void {
+    const shipConfigs = [
+      { x: -640, y: 155, z: 760, rotY: 0.35, scale: 2.3, team: 'blue' as const },
+      { x: 520, y: 120, z: 810, rotY: -0.4, scale: 1.9, team: 'blue' as const },
+      { x: 180, y: 240, z: 920, rotY: -0.1, scale: 2.8, team: 'blue' as const },
+      { x: 640, y: 148, z: -760, rotY: Math.PI + 0.35, scale: 2.3, team: 'red' as const },
+      { x: -520, y: 112, z: -810, rotY: Math.PI - 0.4, scale: 1.9, team: 'red' as const },
+      { x: -180, y: 235, z: -920, rotY: Math.PI + 0.1, scale: 2.8, team: 'red' as const },
+    ];
+
+    const bodyGeo = new THREE.BoxGeometry(22, 12, 96);
+    const prowGeo = new THREE.ConeGeometry(13, 32, 4);
+    const bridgeGeo = new THREE.BoxGeometry(10, 12, 22);
+    const engGeo = new THREE.CylinderGeometry(3.8, 4.6, 10, 10);
+
+    shipConfigs.forEach((cfg, idx) => {
+      const g = new THREE.Group();
+      g.position.set(cfg.x, cfg.y, cfg.z);
+      g.rotation.y = cfg.rotY;
+      g.scale.setScalar(cfg.scale);
+
+      const hull = new THREE.Mesh(bodyGeo, this.darkMat);
+      g.add(hull);
+
+      const prow = new THREE.Mesh(prowGeo, this.hullMat);
+      prow.rotation.x = Math.PI / 2;
+      prow.rotation.y = Math.PI / 4;
+      prow.position.z = -62;
+      g.add(prow);
+
+      const bridge = new THREE.Mesh(bridgeGeo, this.hullMat);
+      bridge.position.set(0, 10, 16);
+      g.add(bridge);
+
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: cfg.team === 'blue' ? BLUE_HEX : RED_HEX,
+      });
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(23, 1.2, 68), glowMat);
+      strip.position.y = 1.5;
+      g.add(strip);
+
+      for (const sx of [-7, 7]) {
+        const eng = new THREE.Mesh(engGeo, this.darkMat);
+        eng.rotation.x = Math.PI / 2;
+        eng.position.set(sx, -1, 51);
+        g.add(eng);
+        const flare = new THREE.Mesh(new THREE.CircleGeometry(3.4, 10), glowMat);
+        flare.position.set(sx, -1, 56.2);
+        g.add(flare);
+      }
+
+      this.fleetGroup.add(g);
+      this.fleetShips.push({
+        mesh: g,
+        baseY: cfg.y,
+        phase: idx * 1.3,
+        speed: 0.25 + (idx % 3) * 0.08,
+      });
+    });
+  }
+
+  private buildMeteorVisual(): THREE.Group {
+    const g = new THREE.Group();
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x4b423f,
+      map: this.textures.rock,
+      roughness: 0.85,
+      metalness: 0.2,
+    });
+    const coreRock = new THREE.Mesh(new THREE.IcosahedronGeometry(14, 2), rockMat);
+    g.add(coreRock);
+
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.4,
+    });
+    const shardGeo = new THREE.OctahedronGeometry(4.5, 0);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const shard = new THREE.Mesh(shardGeo, crystalMat);
+      shard.position.set(Math.cos(a) * 11, (i % 3 - 1) * 5.5, Math.sin(a) * 11);
+      shard.scale.set(0.7, 1.9, 0.7);
+      shard.rotation.set(a * 0.5, a, 0.6);
+      g.add(shard);
+    }
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(24, 0.45, 8, 48),
+      new THREE.MeshBasicMaterial({
+        color: GOLD_HEX,
+        transparent: true,
+        opacity: 0.7,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    halo.rotation.x = Math.PI / 2;
+    g.add(halo);
+    g.visible = false;
+    return g;
+  }
+
+  private buildEmpStormVisual(): THREE.Group {
+    const g = new THREE.Group();
+    const sphereMat = new THREE.MeshBasicMaterial({
+      color: VIOLET_HEX,
+      transparent: true,
+      opacity: 0.1,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), sphereMat));
+    const bandMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.008, 6, 48), bandMat);
+      ring.rotation.set(i * 0.9, i * 1.1, 0);
+      g.add(ring);
+    }
+    g.visible = false;
+    return g;
+  }
+
+  private buildRelicVisual(): THREE.Group {
+    const g = new THREE.Group();
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.78,
+      roughness: 0.25,
+    });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    const obelisk = new THREE.Mesh(new THREE.OctahedronGeometry(10, 0), stoneMat);
+    obelisk.scale.set(0.8, 2.6, 0.8);
+    g.add(obelisk);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(5.5, 0), glowMat);
+    core.scale.set(1, 1.8, 1);
+    g.add(core);
+    for (let i = 0; i < 2; i++) {
+      const r = new THREE.Mesh(
+        new THREE.TorusGeometry(19 + i * 7, 0.4, 8, 48),
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? 0x38bdf8 : GOLD_HEX,
+          transparent: true,
+          opacity: 0.75,
+        }),
+      );
+      r.rotation.x = Math.PI / 2 + i * 0.55;
+      g.add(r);
+    }
+    g.visible = false;
+    return g;
+  }
+
+  private buildOrbitalFreighterVisual(): THREE.Group {
+    const g = new THREE.Group();
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(28, 14, 110), this.hullMat);
+    g.add(hull);
+    const goldMat = new THREE.MeshBasicMaterial({ color: GOLD_HEX });
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(30, 1.8, 92), goldMat);
+    g.add(spine);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.5, 18, 140, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: GOLD_HEX,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = -72;
+    g.add(beam);
+    g.visible = false;
+    return g;
+  }
+
+  private createShuttleVisual(sh: TransportShuttleNet): ShuttleVisual {
+    const g = new THREE.Group();
+    const teamHex = sh.team === 'blue' ? BLUE_HEX : RED_HEX;
+
+    // Industrial twin-boom automated transport hull
+    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.4, 15.5), this.hullMat);
+    g.add(fuselage);
+
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 4.2), this.darkMat);
+    cockpit.position.set(0, 1.3, 5.4);
+    g.add(cockpit);
+
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.85, 0.6),
+      new THREE.MeshBasicMaterial({ color: teamHex }),
+    );
+    visor.position.set(0, 1.5, 7.6);
+    g.add(visor);
+
+    // Side armored energy cargo pods
+    const cargoMat = new THREE.MeshStandardMaterial({
+      color: teamHex,
+      emissive: teamHex,
+      emissiveIntensity: 1.15,
+      metalness: 0.35,
+      roughness: 0.25,
+    });
+    for (const sx of [-3.9, 3.9]) {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 9.2), this.darkMat);
+      frame.position.set(sx, -0.3, -0.6);
+      g.add(frame);
+
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 7.6, 8), cargoMat);
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(sx, -0.3, -0.6);
+      g.add(pod);
+
+      // Rear thruster pod
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 2.4, 10), this.darkMat);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(sx * 0.65, -0.1, -8.5);
+      g.add(nozzle);
+    }
+
+    // Twin engine plumes
+    const plumeMat = new THREE.MeshBasicMaterial({
+      color: sh.team === 'blue' ? 0x67e8f9 : 0xfb7185,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const sx of [-2.5, 2.5]) {
+      const plume = new THREE.Mesh(new THREE.ConeGeometry(1.15, 7.5, 8), plumeMat);
+      plume.rotation.x = -Math.PI / 2;
+      plume.position.set(sx, -0.1, -13.2);
+      g.add(plume);
+    }
+
+    // Protective shield dome (visible when shielded by Heavy Guard / Shield Overcharge)
+    const shieldMesh = new THREE.Mesh(
+      this.shieldGeo,
+      new THREE.MeshBasicMaterial({
+        color: teamHex,
+        transparent: true,
+        opacity: 0.18,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    shieldMesh.scale.set(8.8, 6.2, 12.2);
+    shieldMesh.visible = false;
+    g.add(shieldMesh);
+
+    // Loading / Docking downward energy tractor beam
+    const beamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.2, 4.6, 20, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: GOLD_HEX,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    beamMesh.position.y = -11;
+    beamMesh.visible = false;
+    g.add(beamMesh);
+
+    g.position.set(sh.position.x, sh.position.y, sh.position.z);
+    g.rotation.y = sh.yaw;
+    this.shuttleGroup.add(g);
+
+    return {
+      id: sh.id,
+      team: sh.team,
+      group: g,
+      targetPos: new THREE.Vector3(sh.position.x, sh.position.y, sh.position.z),
+      targetYaw: sh.yaw,
+      plumeMat,
+      shieldMesh,
+      cargoMat,
+      beamMesh,
+    };
+  }
+
+  private createCrateVisual(crate: CargoCrateNet): CrateVisual {
+    const g = new THREE.Group();
+    const shell = new THREE.Mesh(this.crateGeo, this.darkMat);
+    g.add(shell);
+
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: GOLD_HEX,
+      emissive: GOLD_HEX,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const coreMesh = new THREE.Mesh(this.crateCoreGeo, coreMat);
+    coreMesh.position.y = 2.6;
+    g.add(coreMesh);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: GOLD_HEX,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.22, 8, 36), ringMat);
+    ringMesh.rotation.x = Math.PI / 2;
+    g.add(ringMesh);
+
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.85, 52, 8, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: GOLD_HEX,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    beacon.position.y = 24;
+    g.add(beacon);
+
+    g.position.set(crate.position.x, crate.position.y, crate.position.z);
+    this.crateGroup.add(g);
+    return { id: crate.id, group: g, coreMesh, ringMesh, ringMat };
+  }
+
+  private createRelayVisual(relay: DeployableRelayNet): RelayVisual {
+    const g = new THREE.Group();
+    const col = relay.team === 'blue' ? EMERALD_HEX : 0xfb923c;
+    const base = new THREE.Mesh(this.relayBaseGeo, this.darkMat);
+    g.add(base);
+
+    const rotor = new THREE.Group();
+    const emitter = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.4, 0),
+      new THREE.MeshBasicMaterial({ color: col }),
+    );
+    emitter.position.y = 3.2;
+    rotor.add(emitter);
+
+    const fieldRing = new THREE.Mesh(
+      new THREE.TorusGeometry(12, 0.22, 8, 36),
+      new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    fieldRing.rotation.x = Math.PI / 2;
+    rotor.add(fieldRing);
+    g.add(rotor);
+
+    g.position.set(relay.position.x, relay.position.y, relay.position.z);
+    this.relayGroup.add(g);
+    return { id: relay.id, group: g, rotor };
+  }
+
+  private createRemotePilotVisual(p: RemotePlayerNet): RemotePilotVisual {
+    const spec = getUnitSpec(p.unitId);
+    const rig = buildTransformableUnit(spec, p.team, this.textures);
+    rig.root.position.set(p.position.x, p.position.y, p.position.z);
+
+    const shieldDome = new THREE.Mesh(
+      this.shieldGeo,
+      new THREE.MeshBasicMaterial({
+        color: p.team === 'blue' ? BLUE_HEX : RED_HEX,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    shieldDome.scale.setScalar(14);
+    shieldDome.visible = false;
+    rig.root.add(shieldDome);
+
+    const markRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.18, 6, 24),
+      new THREE.MeshBasicMaterial({ color: VIOLET_HEX }),
+    );
+    markRing.rotation.x = Math.PI / 2;
+    markRing.position.y = 4.5;
+    markRing.visible = false;
+    rig.root.add(markRing);
+
+    this.remoteGroup.add(rig.root);
+    return {
+      id: p.id,
+      unitId: p.unitId,
+      team: p.team,
+      rig,
+      targetPos: new THREE.Vector3(p.position.x, p.position.y, p.position.z),
+      targetYaw: p.yaw,
+      targetPitch: p.pitch,
+      morphT: p.form === 'ship' ? 1 : 0,
+      shieldDome,
+      markRing,
+    };
+  }
+
+  syncAndAnimate(
+    dt: number,
+    elapsed: number,
+    snap: StarlightSimSnapshot | null,
+    localPlayerId: string,
+  ): void {
+    // Animate distant capital fleet subtle orbital hover
+    if (this.fleetGroup.visible) {
+      for (const s of this.fleetShips) {
+        s.mesh.position.y = s.baseY + Math.sin(elapsed * s.speed + s.phase) * 4.5;
+      }
+    }
+
+    if (!snap) return;
+
+    // 1. Shuttles
+    const activeShuttleIds = new Set<string>();
+    for (const sh of snap.shuttles) {
+      activeShuttleIds.add(sh.id);
+      let vis = this.shuttles.get(sh.id);
+      if (!vis) {
+        vis = this.createShuttleVisual(sh);
+        this.shuttles.set(sh.id, vis);
+      }
+      vis.targetPos.set(sh.position.x, sh.position.y, sh.position.z);
+      vis.targetYaw = sh.yaw;
+      vis.group.position.lerp(vis.targetPos, Math.min(1, dt * 8));
+      vis.group.rotation.y = vis.targetYaw;
+      vis.group.position.y += Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.06;
+      vis.shieldMesh.visible = sh.shieldedByUnit || sh.shield > 0;
+      vis.shieldMesh.scale.setScalar(sh.shieldedByUnit ? 1.0 : 0.86);
+      vis.beamMesh.visible = sh.status === 'loading' || sh.status === 'docking';
+      vis.plumeMat.opacity = sh.status === 'en_route' ? 0.82 + Math.sin(elapsed * 24) * 0.14 : 0.25;
+      vis.cargoMat.emissiveIntensity = sh.underAttack ? 2.4 : 1.15;
+    }
+    this.shuttles.forEach((vis, id) => {
+      if (!activeShuttleIds.has(id)) {
+        this.shuttleGroup.remove(vis.group);
+        this.shuttles.delete(id);
+      }
+    });
+
+    // 2. Salvageable Cargo Crates
+    const activeCrateIds = new Set<string>();
+    for (const c of snap.crates) {
+      activeCrateIds.add(c.id);
+      let vis = this.crates.get(c.id);
+      if (!vis) {
+        vis = this.createCrateVisual(c);
+        this.crates.set(c.id, vis);
+      }
+      vis.group.position.set(
+        c.position.x,
+        c.position.y + Math.sin(elapsed * 2.6) * 0.9,
+        c.position.z,
+      );
+      vis.coreMesh.rotation.y += dt * 2.2;
+      vis.ringMesh.rotation.z += dt * 1.4;
+      const ringColor =
+        c.claimingTeam === 'blue' ? BLUE_HEX : c.claimingTeam === 'red' ? RED_HEX : GOLD_HEX;
+      vis.ringMat.color.setHex(ringColor);
+      vis.ringMesh.scale.setScalar(1 + c.claimProgress * 0.35);
+    }
+    this.crates.forEach((vis, id) => {
+      if (!activeCrateIds.has(id)) {
+        this.crateGroup.remove(vis.group);
+        this.crates.delete(id);
+      }
+    });
+
+    // 3. Engineer Deployable Relays
+    const activeRelayIds = new Set<string>();
+    for (const r of snap.relays) {
+      activeRelayIds.add(r.id);
+      let vis = this.relays.get(r.id);
+      if (!vis) {
+        vis = this.createRelayVisual(r);
+        this.relays.set(r.id, vis);
+      }
+      vis.rotor.rotation.y += dt * 1.9;
+    }
+    this.relays.forEach((vis, id) => {
+      if (!activeRelayIds.has(id)) {
+        this.relayGroup.remove(vis.group);
+        this.relays.delete(id);
+      }
+    });
+
+    // 4. Remote Multiplayer Pilots
+    const activeRemoteIds = new Set<string>();
+    for (const p of snap.players) {
+      if (p.id === localPlayerId || !p.connected) continue;
+      activeRemoteIds.add(p.id);
+      let vis = this.remotes.get(p.id);
+      if (!vis || vis.unitId !== p.unitId || vis.team !== p.team) {
+        if (vis) this.remoteGroup.remove(vis.rig.root);
+        vis = this.createRemotePilotVisual(p);
+        this.remotes.set(p.id, vis);
+      }
+      vis.rig.root.visible = p.alive;
+      if (!p.alive) continue;
+      vis.targetPos.set(p.position.x, p.position.y, p.position.z);
+      vis.rig.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+      vis.rig.root.rotation.set(p.pitch * 0.45, p.yaw, 0, 'YXZ');
+      const targetMorph = p.form === 'ship' ? 1 : 0;
+      vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
+      vis.rig.applyMorph(
+        vis.morphT,
+        elapsed,
+        p.chassisHeat > 30 ? 0.9 : 0.4,
+        p.chassisHeat > 60 ? 1 : 0,
+        0,
+        0,
+        false,
+        false,
+        p.shield / Math.max(1, p.maxShield),
+        p.shieldDomeUntil > snap.matchTime ? (p.team === 'blue' ? BLUE_HEX : RED_HEX) : null,
+      );
+      vis.rig.updateTemperature(p.weaponHeat / 100, p.chassisHeat / 100, 0);
+      vis.shieldDome.visible = p.shieldDomeUntil > snap.matchTime;
+      vis.markRing.visible = p.markedUntil > snap.matchTime;
+      if (vis.markRing.visible) vis.markRing.rotation.z += dt * 3;
+    }
+    this.remotes.forEach((vis, id) => {
+      if (!activeRemoteIds.has(id)) {
+        this.remoteGroup.remove(vis.rig.root);
+        this.remotes.delete(id);
+      }
+    });
+
+    // 5. Dynamic Space Events
+    this.updateDynamicEventVisual(dt, elapsed, snap.activeEvent);
+  }
+
+  private updateDynamicEventVisual(
+    dt: number,
+    elapsed: number,
+    ev: DynamicEventNet | null,
+  ): void {
+    this.eventTelegraphRing.visible = false;
+    this.meteorGroup.visible = false;
+    this.empGroup.visible = false;
+    this.relicGroup.visible = false;
+    this.freighterGroup.visible = false;
+    if (!ev) return;
+
+    const pos = ev.position;
+    if (ev.phase === 'telegraph') {
+      this.eventTelegraphRing.visible = true;
+      this.eventTelegraphRing.position.set(pos.x, pos.y, pos.z);
+      const pulse = 0.85 + 0.15 * Math.sin(elapsed * 7);
+      this.eventTelegraphRing.scale.setScalar(ev.radius * pulse);
+      this.eventTelegraphMat.color.setHex(
+        ev.kind === 'emp_storm' ? VIOLET_HEX : ev.kind === 'ancient_relic' ? BLUE_HEX : GOLD_HEX,
+      );
+      return;
+    }
+
+    if (ev.phase === 'active') {
+      if (ev.kind === 'meteor_fall') {
+        this.meteorGroup.visible = true;
+        this.meteorGroup.position.set(pos.x, pos.y + Math.sin(elapsed * 1.4) * 2.5, pos.z);
+        this.meteorGroup.rotation.y += dt * 0.45;
+      } else if (ev.kind === 'emp_storm') {
+        this.empGroup.visible = true;
+        this.empGroup.position.set(pos.x, pos.y, pos.z);
+        this.empGroup.scale.setScalar(ev.radius);
+        this.empGroup.rotation.y += dt * 0.25;
+        this.empGroup.rotation.z += dt * 0.14;
+      } else if (ev.kind === 'ancient_relic') {
+        this.relicGroup.visible = true;
+        this.relicGroup.position.set(pos.x, pos.y + Math.sin(elapsed * 1.6) * 2.2, pos.z);
+        this.relicGroup.rotation.y += dt * 0.65;
+      } else if (ev.kind === 'orbital_supply') {
+        this.freighterGroup.visible = true;
+        const t = 1 - ev.timeRemaining / Math.max(1, ev.phaseDuration);
+        this.freighterGroup.position.set(
+          pos.x - 280 + t * 560,
+          pos.y + 135,
+          pos.z,
+        );
+        this.freighterGroup.rotation.y = Math.PI / 2;
+      }
+    }
+  }
+
+  getShuttleHitTargets(): Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> {
+    const out: Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> = [];
+    this.shuttles.forEach((v) => {
+      out.push({ id: v.id, team: v.team, pos: v.group.position, radius: 9.2 });
+    });
+    return out;
+  }
+
+  getRemoteHitTargets(): Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> {
+    const out: Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> = [];
+    this.remotes.forEach((v) => {
+      if (!v.rig.root.visible) return;
+      out.push({ id: v.id, team: v.team, pos: v.rig.root.position, radius: 4.5 });
+    });
+    return out;
+  }
+
+  getQuality(): QualityTier {
+    return this.quality;
+  }
+}

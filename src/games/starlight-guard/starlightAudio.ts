@@ -611,6 +611,71 @@ export class StarlightAudio {
     });
   }
 
+  public playConvoyCue(kind: 'launch' | 'delivered' | 'salvage' | 'upgrade'): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const seq =
+      kind === 'delivered'
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : kind === 'salvage'
+          ? [659.25, 880, 1174.66]
+          : kind === 'upgrade'
+            ? [392, 587.33, 880, 1174.66]
+            : [329.63, 440, 587.33];
+    seq.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = kind === 'upgrade' ? 'triangle' : 'sine';
+      const t = now + idx * 0.06;
+      osc.frequency.setValueAtTime(f, t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  public playEventAlert(phase: 'telegraph' | 'active'): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = phase === 'telegraph' ? [349.23, 523.25, 349.23] : [261.63, 392, 523.25, 783.99];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      const t = now + idx * 0.11;
+      osc.frequency.setValueAtTime(f, t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  public playTacticalPing(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.setValueAtTime(1560, now + 0.07);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
   public dispose(): void {
     try {
       this.thrusterOsc?.stop();

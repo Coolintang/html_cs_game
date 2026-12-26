@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { COMBAT_PROTOCOL_VERSION, resolveArmorDamage } from './src/shared/combat.ts';
+import { attachStarlightServer } from './src/server/starlightServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -681,6 +682,8 @@ async function startServer() {
     res.json(getLobbyStats());
   });
 
+  const starlightServer = attachStarlightServer(app);
+
   const server = http.createServer(app);
 
   if (IS_PROD) {
@@ -708,6 +711,10 @@ async function startServer() {
     if (pathname === '/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws-starlight') {
+      starlightServer.wss.handleUpgrade(request, socket, head, (ws) => {
+        starlightServer.wss.emit('connection', ws, request);
       });
     } else if (IS_PROD) {
       socket.destroy();

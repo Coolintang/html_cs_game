@@ -298,10 +298,19 @@ export function getUnitSpec(id: UnitChassisId): UnitSpecDef {
 export interface ControlPointHudState {
   id: ControlPointId;
   name: string;
+  moduleLabel: string;
   owner: TeamId | 'neutral';
+  state: import('../../shared/starlightProtocol').StationOperationalState;
   progress: number; // -100 (Red) to +100 (Blue)
   contested: boolean;
-  lockTimer: number; // seconds remaining of 60s post-capture immunity
+  lockTimer: number; // seconds remaining of post-capture lock
+  hp: number;
+  maxHp: number;
+  stock: number;
+  stockCap: number;
+  mineProgress: number;
+  loadProgress: number;
+  activeShuttleId: string | null;
   blueCount: number;
   redCount: number;
 }
@@ -313,13 +322,24 @@ export interface ProjectedMarker {
   x: number; // 0..1 normalized screen X
   y: number; // 0..1 normalized screen Y
   distance: number;
-  kind: 'point' | 'base' | 'enemy_ace' | 'enemy_trooper' | 'structure';
+  kind:
+    | 'point'
+    | 'base'
+    | 'enemy_ace'
+    | 'enemy_trooper'
+    | 'structure'
+    | 'shuttle'
+    | 'crate'
+    | 'event'
+    | 'ping'
+    | 'remote_player';
   owner?: TeamId | 'neutral';
   contested?: boolean;
   lockTimer?: number;
   hpRatio?: number;
   signal?: string;
   jammed?: boolean;
+  ttl?: number;
 }
 
 export interface RadarBlip {
@@ -334,7 +354,12 @@ export interface RadarBlip {
     | 'ally_ace'
     | 'enemy_trooper'
     | 'enemy_ace'
-    | 'structure';
+    | 'structure'
+    | 'shuttle_blue'
+    | 'shuttle_red'
+    | 'crate'
+    | 'event'
+    | 'ping';
   label?: string;
   owner?: TeamId | 'neutral';
 }
@@ -349,10 +374,26 @@ export interface StarlightHudSnapshot {
   phase: MatchPhase;
   playerTeam: TeamId;
   playerName: string;
+  roomId: string;
+  connectionStatus: 'connecting' | 'online' | 'reconnecting' | 'local_fallback';
+  onlinePlayers: number;
+  latencyMs: number;
+  qualityTier: import('../../shared/starlightProtocol').QualityTier;
+  fps: number;
   elapsedSec: number;
+  timeRemainingSec: number;
+  targetEnergy: number;
+  blueEnergy: number;
+  redEnergy: number;
+  blueShuttlesDelivered: number;
+  redShuttlesDelivered: number;
+  winReason: 'energy_target' | 'time_limit' | null;
   chassisId: UnitChassisId;
+  roleLabel: string;
   ownedUnits: UnitChassisId[];
   form: UnitForm;
+  transformPhase: import('../../shared/starlightProtocol').TransformPhase;
+  transformCooldown: number;
   morphProgress: number; // 0 mecha .. 1 ship
   cameraMode: CameraMode;
   hp: number;
@@ -361,12 +402,15 @@ export interface StarlightHudSnapshot {
   maxShield: number;
   energy: number;
   maxEnergy: number;
-  // Visual load only, normalised 0..1. weaponHeat remains authoritative.
+  // Thermal visuals normalised 0..1 driven by authoritative dual heat
   barrelGlow: number;
   hullGlow: number;
   ventGlow: number;
   weaponHeat: number; // 0..100
   overheated: boolean;
+  chassisHeat: number; // 0..100
+  chassisOverheated: boolean;
+  inEmpStorm: boolean;
   ventCooldown: number;
   speed: number; // m/s
   altitude: number; // Y coordinate
@@ -384,6 +428,15 @@ export interface StarlightHudSnapshot {
   skillReady: boolean;
   skillActiveTimer: number;
   skillDuration: number;
+  // Resource war & multiplayer systems
+  shuttles: import('../../shared/starlightProtocol').TransportShuttleNet[];
+  crates: import('../../shared/starlightProtocol').CargoCrateNet[];
+  activeEvent: import('../../shared/starlightProtocol').DynamicEventNet | null;
+  nextEventCountdown: number;
+  factionUpgrades: import('../../shared/starlightProtocol').FactionUpgradeStatusNet[];
+  pings: import('../../shared/starlightProtocol').TacticalPingNet[];
+  playersContribution: import('../../shared/starlightProtocol').RemotePlayerNet[];
+  localPlayerId: string;
   // Scoring & stats
   credits: number;
   totalScore: number;

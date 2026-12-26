@@ -73,7 +73,16 @@ export class ArsenalFx {
     this.barrel *= 0.22;
     this.chassis *= 0.48;
   }
-  updateHeat(dt: number, firing: boolean, boost: boolean, heat: number, locked: boolean, berserk: boolean) {
+  updateHeat(
+    dt: number,
+    firing: boolean,
+    boost: boolean,
+    heat: number,
+    locked: boolean,
+    berserk: boolean,
+    authoritativeChassisHeat?: number,
+    chassisLocked = false,
+  ) {
     this.time += dt;
     this.morphAge += dt;
     this.vent = Math.max(0, this.vent - dt * 1.65);
@@ -84,11 +93,16 @@ export class ArsenalFx {
           locked ? 1 : 0,
           THREE.MathUtils.clamp(this.barrel + dt * (firing ? 0.39 : -0.67), 0, 1),
         );
-    this.chassis = THREE.MathUtils.clamp(
-      this.chassis + dt * ((boost ? 0.34 : 0) + this.barrel * 0.3 - (boost || firing ? 0 : 0.45)),
-      0,
-      1,
-    );
+    if (typeof authoritativeChassisHeat === 'number') {
+      const targetChassis = chassisLocked ? 1 : THREE.MathUtils.clamp(authoritativeChassisHeat / 100, 0, 1);
+      this.chassis += (targetChassis - this.chassis) * Math.min(1, dt * 10);
+    } else {
+      this.chassis = THREE.MathUtils.clamp(
+        this.chassis + dt * ((boost ? 0.34 : 0) + this.barrel * 0.3 - (boost || firing ? 0 : 0.45)),
+        0,
+        1,
+      );
+    }
   }
   stamp(p: Trace, shield = false, muzzle = false) {
     const m = this.marks[this.cursor++ % this.marks.length];
