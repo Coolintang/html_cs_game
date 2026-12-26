@@ -3,6 +3,7 @@ import { AnnouncementModal } from './components/AnnouncementModal';
 import type { MapId } from './game/types';
 import { SaltlineCsGame } from './games/saltline/SaltlineCsGame';
 import { SaltlineAimRange } from './games/aim-range/SaltlineAimRange';
+import { GluteTrainerGame } from './games/glute-trainer/GluteTrainerGame';
 import { IframeGameHost } from './platform/IframeGameHost';
 import { PlatformHub } from './platform/PlatformHub';
 import { getGameById } from './platform/registry';
@@ -101,6 +102,10 @@ export function App() {
 
   if (activeGame?.id === 'aim-range') {
     return <SaltlineAimRange onExitToPlatform={handleExitToPlatform} />;
+  }
+
+  if (activeGame?.id === 'glute-trainer') {
+    return <GluteTrainerGame onExitToPlatform={handleExitToPlatform} />;
   }
 
   if (activeGame && activeGame.launchMode === 'iframe' && activeGame.iframeSrc) {

@@ -455,7 +455,13 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
                         <span aria-hidden="true">·</span>
                         <span>{game.playersLabel}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{game.launchMode === 'iframe' ? '独立 HTML5 沙箱' : '原生 3D 引擎'}</span>
+                        <span>
+                          {game.launchMode === 'iframe'
+                            ? '独立 HTML5 沙箱'
+                            : game.category === 'fitness'
+                              ? '科学节拍引擎'
+                              : '原生 3D 引擎'}
+                        </span>
                       </div>
 
                       <p className="mt-3 text-xs leading-relaxed text-[#c6d4de]">
@@ -478,7 +484,7 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
                           className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[8px] border-b-[2px] border-[#b87d36] bg-[#ffcf6b] px-4 py-1.5 text-xs font-extrabold text-[#162830] hover:bg-[#ffe093] transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <PlayIcon className="h-3.5 w-3.5 fill-current" />
-                          <span>进入游戏</span>
+                          <span>{game.category === 'fitness' ? '开始训练' : '进入游戏'}</span>
                         </button>
                       ) : (
                         <button

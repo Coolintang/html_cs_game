@@ -119,24 +119,22 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
   {
     id: 'glute-trainer',
     title: '提臀训练',
-    englishTitle: 'GLUTE SCULPT TRAINER',
-    subtitle: '居家科学塑形 · 3D 动作节拍引导 · 分级课表与打卡统计',
+    englishTitle: 'GLUTE & PELVIC RHYTHM TRAINER',
+    subtitle: 'NHS / 梅奥权威节拍 · 夹/松文字与音频提示 · 0.5×–2.0× 实时调速',
     description:
-      '轻量居家健身互动规划模块。提供新手激活、进阶塑形与 HIIT 燃脂三套训练计划，涵盖深蹲、臀桥、保加利亚分腿蹲等标准动作，配备节拍语音提示、组间休息倒计时与周打卡记录。',
+      '现已正式开放！依据 NHS、Mayo Clinic 与 MSKCC 临床康复指南设计，提供入门 3 秒、标准 5 秒、快慢复合、进阶 10 秒、臀桥提臀与自定义六大方案；超大「夹 / 松」动态视觉引导，支持实时调速、节拍声、中文语音播报与本地 7 天打卡记录。',
     category: 'fitness',
     categoryLabel: '居家健身',
-    status: 'coming_soon',
+    status: 'playable',
     playersLabel: '单人每日训练',
     launchMode: 'react',
     accentHex: '#f07ca8',
     artTheme: 'glute',
     highlights: [
-      '清晰动作发力要点示范与下放/顶峰收缩节拍提示音',
-      '自定义每组次数、组间休息与每周打卡日历统计',
-      '桌面端与手机端竖屏全适配，随时随地开练',
+      '醒目「夹 / 松」文字与呼吸圆环引导，搭配 Web Audio 节拍器与语音播报',
+      '支持 0.5×–2.0× 实时调速及夹紧/放松时长、每组次数、快收衔接自定义',
+      '内置权威医学三不原则与本地 7 天打卡统计，桌面端与手机竖屏全适配',
     ],
-    roadmapNote:
-      '规划中：将在 src/games/glute-trainer/ 独立接入，支持本地训练打卡持久化与可调语音/节拍器提醒。',
   },
 ];
 
