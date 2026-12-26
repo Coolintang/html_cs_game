@@ -1,4 +1,6 @@
+import { buildWorks } from './orbitalWorks';
 import * as THREE from 'three';
+import { orbitalSky } from './orbitalSky';
 import type { ControlPointId, TeamId } from './starlightTypes';
 import type { StarlightTexturePack } from './starlightModels';
 
@@ -48,19 +50,10 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   const group = new THREE.Group();
   const colliders: ArenaSphereCollider[] = [];
 
-  // 1. Deep-Space Nebula Sky Dome (follows player so horizon stays infinite)
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(920, 32, 24),
-    new THREE.MeshBasicMaterial({
-      map: textures.nebulaSkyMap,
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
+  const skyDome = orbitalSky(textures.noise);
   group.add(skyDome);
 
-  // 2. Crisp 3D Parallax Starfield Points
+  // Local, faint grains give the pilot velocity cues against the fixed stars.
   const starCount = 1900;
   const starPositions = new Float32Array(starCount * 3);
   const starColors = new Float32Array(starCount * 3);
@@ -78,7 +71,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   for (let i = 0; i < starCount; i++) {
     const u = rand() * 2 - 1;
     const theta = rand() * Math.PI * 2;
-    const rad = 420 + rand() * 380;
+    const rad = 24 + rand() * 280;
     const s = Math.sqrt(1 - u * u);
     starPositions[i * 3] = rad * s * Math.cos(theta);
     starPositions[i * 3 + 1] = rad * u;
@@ -94,70 +87,21 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   const starPoints = new THREE.Points(
     starGeo,
     new THREE.PointsMaterial({
-      size: 2.4,
+      size: 0.13,
+      map: textures.flare,
+      depthWrite: false,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.52,
       fog: false,
       sizeAttenuation: true,
     }),
   );
   group.add(starPoints);
 
-  // 3. Distant Ringed Gas Giant + Blue-White Orbital Sun
-  const planetGroup = new THREE.Group();
-  planetGroup.position.set(-340, 145, -390);
-  const gasGiant = new THREE.Mesh(
-    new THREE.SphereGeometry(96, 32, 24),
-    new THREE.MeshStandardMaterial({
-      map: textures.gasGiantMap,
-      roughness: 0.82,
-      metalness: 0.05,
-      fog: false,
-    }),
-  );
-  planetGroup.add(gasGiant);
-
-  const planetRing = new THREE.Mesh(
-    new THREE.RingGeometry(122, 185, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
-  planetRing.rotation.set(1.22, 0.35, 0.15);
-  planetGroup.add(planetRing);
-  group.add(planetGroup);
-
-  // Orbital Blue-White Star Sun
-  const sunCore = new THREE.Mesh(
-    new THREE.SphereGeometry(28, 24, 16),
-    new THREE.MeshBasicMaterial({ color: 0xfff8e7, fog: false }),
-  );
-  sunCore.position.set(320, 210, -280);
-  group.add(sunCore);
-
-  const sunCorona = new THREE.Mesh(
-    new THREE.SphereGeometry(48, 24, 16),
-    new THREE.MeshBasicMaterial({
-      color: 0x93c5fd,
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
-  sunCorona.position.copy(sunCore.position);
-  group.add(sunCorona);
-
   // Shared Orbital Architecture Materials
   const steelMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
+    color: 0x7a899f,
     map: textures.hullPanelMap,
     bumpMap: textures.hullBumpMap,
     bumpScale: 0.05,
@@ -165,7 +109,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     roughness: 0.38,
   });
   const darkTrussMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
+    color: 0x3b4759,
     metalness: 0.82,
     roughness: 0.45,
   });
@@ -205,7 +149,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       hull.receiveShadow = true;
       carrier.add(hull);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.4, 42), beaconMat);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 42), beaconMat);
       stripe.position.set(sx + (sx > 0 ? -5.6 : 5.6), 0.2, 8);
       carrier.add(stripe);
 
@@ -242,7 +186,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
     // Holographic Hangar Safe-Zone Field Ring (Blue base shows armory dock zone)
     const hangarRing = new THREE.Mesh(
-      new THREE.TorusGeometry(22, 0.35, 10, 48),
+      new THREE.TorusGeometry(22, 0.05, 10, 48),
       new THREE.MeshBasicMaterial({
         color: accentHex,
         transparent: true,
@@ -301,7 +245,19 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     colliders.push({ x: cfg.pos.x, y: cfg.pos.y, z: cfg.pos.z, radius: 5.5 });
 
     // Energy Core Sphere in center
-    const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(4.2, 1), coreMat);
+    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(2.8, 2), coreMat);
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: textures.flare,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    halo.material.color = coreMat.emissive;
+    halo.position.y = 11.5;
+    halo.scale.set(27, 27, 1);
+    ptGroup.add(halo);
     coreMesh.position.y = 11.5;
     ptGroup.add(coreMesh);
 
@@ -316,16 +272,13 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     ptGroup.add(gyroGroup);
 
     // Capture Radius Boundary Ring
-    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(cfg.radius, 0.42, 8, 64), ringMat);
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(cfg.radius, 0.16, 8, 64), ringMat);
     ringMesh.rotation.x = Math.PI / 2;
     ringMesh.position.y = -3.5;
     ptGroup.add(ringMesh);
 
     // Vertical Holographic Beacon Beam (visible across entire orbital sector)
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.1, 4.2, 160, 16, 1, true),
-      beaconMat,
-    );
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.58, 75, 8, 1, true), beaconMat);
     ptGroup.add(beam);
 
     // 4 Floating Armored Cover Bulkheads around the Resource Point
@@ -334,11 +287,11 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       const dist = cfg.radius * 0.62;
       const bx = Math.cos(ang) * dist;
       const bz = Math.sin(ang) * dist;
-      const by = (i % 2 === 0 ? 4.5 : -4.5);
+      const by = i % 2 === 0 ? 4.5 : -4.5;
 
       const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(12, 7.5, 3.2), steelMat);
       bulkhead.position.set(bx, by, bz);
-      bulkhead.lookAt(cfg.pos.x, cfg.pos.y + by, cfg.pos.z);
+      bulkhead.rotation.y = Math.atan2(-bx, -bz);
       bulkhead.castShadow = true;
       bulkhead.receiveShadow = true;
       ptGroup.add(bulkhead);
@@ -365,21 +318,30 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     });
   }
 
+  buildWorks(group, controlPoints);
+
   // 6. Instanced Orbital Asteroid Belt & Tactical Zero-G Cover Rocks
-  const asteroidBaseGeo = new THREE.DodecahedronGeometry(1, 1);
-  const posAttr = asteroidBaseGeo.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const vx = posAttr.getX(i);
-    const vy = posAttr.getY(i);
-    const vz = posAttr.getZ(i);
-    const wobble = 0.82 + 0.32 * Math.sin(vx * 4.3 + vy * 3.1) * Math.cos(vz * 3.7);
-    posAttr.setXYZ(i, vx * wobble, vy * wobble, vz * wobble);
+  function rockGeometry(detail: number) {
+    const asteroidBaseGeo = new THREE.IcosahedronGeometry(1, detail);
+    const posAttr = asteroidBaseGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vy = posAttr.getY(i);
+      const vz = posAttr.getZ(i);
+      const ridge = Math.sin(5 * vx + 3 * vy) * Math.cos(4 * vz - vy);
+      const wobble =
+        0.92 + 0.13 * ridge + 0.06 * Math.sin(vx * 24 - vz * 12 + 5 * vy) + 0.04 * Math.cos(vy * 39 + vz * 13);
+      posAttr.setXYZ(i, vx * wobble, vy * wobble, vz * wobble);
+    }
+    asteroidBaseGeo.computeVertexNormals();
+    return asteroidBaseGeo;
   }
-  asteroidBaseGeo.computeVertexNormals();
 
   const asteroidMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    map: textures.asteroidMap,
+    color: 0x665d58,
+    map: textures.rock,
+    bumpMap: textures.noise,
+    bumpScale: 0.21,
     roughness: 0.88,
     metalness: 0.14,
   });
@@ -411,14 +373,15 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     colliders.push({ x, y, z, radius: scale * 0.92 });
   }
 
+  const coverCount = asteroidTransforms.length;
   // Outer perimeter scenic asteroid ring (horizon depth framing)
   for (let i = 0; i < 85; i++) {
     const ang = rand() * Math.PI * 2;
-    const dist = 245 + rand() * 140;
+    const dist = 375 + rand() * 190;
     const x = Math.cos(ang) * dist;
     const z = Math.sin(ang) * dist;
     const y = (rand() * 2 - 1) * 95;
-    const scale = 6 + rand() * 18;
+    const scale = 1 + Math.pow(rand(), 3) * 13;
     asteroidTransforms.push({
       pos: new THREE.Vector3(x, y, z),
       rot: new THREE.Euler(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI),
@@ -427,40 +390,28 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     });
   }
 
-  const asteroidInstanced = new THREE.InstancedMesh(
-    asteroidBaseGeo,
-    asteroidMat,
-    asteroidTransforms.length,
-  );
-  asteroidInstanced.castShadow = true;
-  asteroidInstanced.receiveShadow = true;
-  const dummy = new THREE.Object3D();
-  const colorTmp = new THREE.Color();
-  asteroidTransforms.forEach((a, idx) => {
-    dummy.position.copy(a.pos);
-    dummy.rotation.copy(a.rot);
-    dummy.scale.set(a.scale, a.scale * (0.78 + (idx % 5) * 0.08), a.scale * 0.94);
-    dummy.updateMatrix();
-    asteroidInstanced.setMatrixAt(idx, dummy.matrix);
-    colorTmp.setRGB(a.tint * 0.85, a.tint * 0.9, a.tint);
-    asteroidInstanced.setColorAt(idx, colorTmp);
-  });
-  asteroidInstanced.instanceMatrix.needsUpdate = true;
-  if (asteroidInstanced.instanceColor) asteroidInstanced.instanceColor.needsUpdate = true;
-  asteroidInstanced.computeBoundingSphere();
-  group.add(asteroidInstanced);
-
-  // 7. Orbital Energy Corridor Guide Rings between Bases and Point B
-  const guideMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.2,
-  });
-  for (const gz of [-92, -48, 48, 92]) {
-    const gate = new THREE.Mesh(new THREE.TorusGeometry(19, 0.22, 6, 36), guideMat);
-    gate.position.set(0, 4, gz);
-    group.add(gate);
+  function placeRocks(rocks: typeof asteroidTransforms, scenic: boolean) {
+    const asteroidInstanced = new THREE.InstancedMesh(rockGeometry(scenic ? 1 : 5), asteroidMat, rocks.length);
+    asteroidInstanced.castShadow = !scenic;
+    asteroidInstanced.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    const colorTmp = new THREE.Color();
+    rocks.forEach((a, idx) => {
+      dummy.position.copy(a.pos);
+      dummy.rotation.copy(a.rot);
+      dummy.scale.set(a.scale, a.scale * (0.78 + (idx % 5) * 0.08), a.scale * 0.94);
+      dummy.updateMatrix();
+      asteroidInstanced.setMatrixAt(idx, dummy.matrix);
+      colorTmp.setRGB(a.tint * 0.85, a.tint * 0.9, a.tint);
+      asteroidInstanced.setColorAt(idx, colorTmp);
+    });
+    asteroidInstanced.instanceMatrix.needsUpdate = true;
+    if (asteroidInstanced.instanceColor) asteroidInstanced.instanceColor.needsUpdate = true;
+    asteroidInstanced.computeBoundingSphere();
+    group.add(asteroidInstanced);
   }
+  placeRocks(asteroidTransforms.slice(0, coverCount), false);
+  placeRocks(asteroidTransforms.slice(coverCount), true);
 
   const updateVisuals = (
     dt: number,
@@ -470,7 +421,6 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     pointContested: Record<ControlPointId, boolean>,
   ) => {
     skyDome.position.copy(playerPos);
-    gasGiant.rotation.y += dt * 0.008;
 
     for (const pt of controlPoints) {
       pt.gyroGroup.rotation.y += dt * 0.55;
@@ -489,11 +439,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       pt.ringMat.color.lerp(targetColor, Math.min(1, dt * 6));
       pt.beaconMat.color.lerp(targetColor, Math.min(1, dt * 6));
       pt.coreMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
-      pt.beaconMat.opacity = contested
-        ? 0.24 + Math.sin(elapsed * 8) * 0.08
-        : owner === 'neutral'
-          ? 0.14
-          : 0.22;
+      pt.beaconMat.opacity = contested ? 0.24 + Math.sin(elapsed * 8) * 0.08 : owner === 'neutral' ? 0.14 : 0.22;
     }
   };
 

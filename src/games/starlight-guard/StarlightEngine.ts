@@ -1,4 +1,6 @@
+import { FlightFx } from './flightFx';
 import * as THREE from 'three';
+import { KEY_DIRECTION } from './orbitalSky';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { StarlightAudio } from './starlightAudio';
 import { buildStarlightArena, type StarlightArenaResult } from './starlightArena';
@@ -90,8 +92,8 @@ interface ProjectileEntity {
 }
 
 interface BurstEffect {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  mesh: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
   age: number;
   maxAge: number;
   maxScale: number;
@@ -123,7 +125,7 @@ export class StarlightEngine {
 
   private rafId = 0;
   private disposed = false;
-  private clock = new THREE.Clock();
+  private clock = new THREE.Timer();
   private elapsed = 0;
   private hudEmitAccum = 0;
   private shopOpen = false;
@@ -182,7 +184,10 @@ export class StarlightEngine {
   private projMatBlue: THREE.MeshBasicMaterial;
   private projMatRed: THREE.MeshBasicMaterial;
   private projMatRail: THREE.MeshBasicMaterial;
-  private burstGeo: THREE.IcosahedronGeometry;
+  private fx: FlightFx;
+  private environment: THREE.WebGLRenderTarget;
+  private muzzleLight = new THREE.PointLight(0x70dfff, 0, 9);
+  private muzzleGlow: THREE.Sprite;
 
   // Input state
   private keys = new Set<string>();
@@ -227,9 +232,9 @@ export class StarlightEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -238,11 +243,15 @@ export class StarlightEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x030712);
-    this.scene.fog = new THREE.FogExp2(0x050c1d, 0.00145);
+    this.scene.environmentIntensity = .38;
+    this.scene.fog = new THREE.FogExp2(0x263657, 0.0026);
 
     // Mandatory studio environment map via PMREMGenerator
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const studio = new RoomEnvironment();
+    this.environment = pmrem.fromScene(studio, .04);
+    this.scene.environment = this.environment.texture;
+    studio.dispose();
     pmrem.dispose();
 
     const w = container.clientWidth || window.innerWidth;
@@ -253,8 +262,8 @@ export class StarlightEngine {
     const hemi = new THREE.HemisphereLight(0x88c8ff, 0x1e2544, 0.72);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5e4, 1.95);
-    this.sunLight.position.set(160, 140, -120);
+    this.sunLight = new THREE.DirectionalLight(0xffe2bb, 3.6);
+    this.sunLight.position.copy(KEY_DIRECTION).multiplyScalar(180);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.bias = -0.0005;
@@ -269,7 +278,7 @@ export class StarlightEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x4cb8ff, 0.65);
+    const rimLight = new THREE.DirectionalLight(0x72c4ff, 1.26);
     rimLight.position.set(-140, -60, 150);
     this.scene.add(rimLight);
 
@@ -285,7 +294,12 @@ export class StarlightEngine {
     this.projMatBlue = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
     this.projMatRed = new THREE.MeshBasicMaterial({ color: 0xff4965 });
     this.projMatRail = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-    this.burstGeo = new THREE.IcosahedronGeometry(1, 1);
+    this.fx = new FlightFx(this.scene);
+    this.muzzleGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.textures.flare, color: 0x7cdfff, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    this.muzzleGlow.scale.set(4.6, 3, 1);
+    this.scene.add(this.muzzleLight, this.muzzleGlow);
 
     // Initialize projectile pool (120 slots, zero runtime allocation!)
     for (let i = 0; i < 120; i++) {
@@ -316,8 +330,7 @@ export class StarlightEngine {
     }
 
     this.bindEvents();
-    this.clock.start();
-    this.emitHud();
+    this.clock.update();
     this.tick();
   }
 
@@ -338,9 +351,15 @@ export class StarlightEngine {
   private buildPlayerRig(chassisId: UnitChassisId): void {
     if (this.playerRig) {
       this.scene.remove(this.playerRig.root);
+      // Geometry is cached across units. Materials belong to this rig.
+      const old = new Set<THREE.Material>();
+      this.playerRig.root.traverse(o => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) old.add(o.material);
+      });
+      old.forEach(m => m.dispose());
     }
     const spec = getUnitSpec(chassisId);
-    this.playerRig = buildTransformableUnit(spec, 'blue', this.textures);
+    this.playerRig = buildTransformableUnit(spec, 'blue', this.textures, true);
     this.playerRig.root.position.copy(this.playerPos);
     this.scene.add(this.playerRig.root);
 
@@ -502,7 +521,9 @@ export class StarlightEngine {
       p.mesh.visible = false;
     }
 
-    this.pushFeed('蓝红舰队已进入轨道空域，抢占 A / B / C 全部 3 个资源点即获胜', 'cyan');
+    this.fx.reset();
+    this.updateBursts(Infinity);
+    this.hudEmitAccum = 1;
     this.emitHud();
   }
 
@@ -528,13 +549,21 @@ export class StarlightEngine {
     this.respawnTimer = 0;
     this.playerRig.root.visible = this.cameraMode === 'third';
     this.playerRig.root.position.copy(this.playerPos);
-    this.camCurrentPos.set(this.playerPos.x, this.playerPos.y + 4, this.playerPos.z + 13);
-    this.camCurrentLook.set(this.playerPos.x, this.playerPos.y, this.playerPos.z - 25);
+    this.resetChaseCamera();
+  }
+
+  private resetChaseCamera(): void {
+    this.camCurrentPos.copy(this.playerPos);
+    this.camCurrentPos.x += 2.25 * Math.min(1, this.camera.aspect);
+    this.camCurrentPos.y += 3.04;
+    this.camCurrentPos.z += 11.5 * Math.max(1, .84 / this.camera.aspect);
+    this.camCurrentLook.set(this.playerPos.x, this.playerPos.y, this.playerPos.z - 58);
   }
 
   // Public interactive commands from HUD
   public setShopOpen(open: boolean): void {
     this.shopOpen = open;
+    if (open) this.resetInput();
     if (open && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
@@ -573,6 +602,7 @@ export class StarlightEngine {
     this.playerVel.set(0, 0, 0);
     this.playerYaw = 0;
     this.playerPitch = 0;
+    this.resetChaseCamera();
     this.pushFeed('已紧急跃迁返回蓝方母舰出生点机库', 'cyan');
     this.emitHud();
   }
@@ -645,6 +675,13 @@ export class StarlightEngine {
     }
   }
 
+  public resetInput = () => {
+    this.keys.clear();
+    this.firing = this.dragging = this.touchFire = this.touchBoost = false;
+    this.touchMoveX = this.touchMoveY = 0;
+    this.touchAscend = this.touchDescend = false;
+  };
+
   // Event listeners
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -652,6 +689,7 @@ export class StarlightEngine {
     if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown') {
       e.preventDefault();
     }
+    if (this.shopOpen && code !== 'KeyG' && code !== 'KeyM') return;
     this.keys.add(code);
     this.audio.unlock();
 
@@ -732,7 +770,13 @@ export class StarlightEngine {
     this.emitHud();
   };
 
+  private pixelRatio(): number {
+    const area = Math.max(1,this.container.clientWidth*this.container.clientHeight);
+    return this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2, Math.sqrt(4150000 / area));
+  }
+
   private handleResize = () => {
+    this.renderer.setPixelRatio(this.pixelRatio());
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / Math.max(1, h);
@@ -745,6 +789,7 @@ export class StarlightEngine {
   };
 
   private bindEvents(): void {
+    window.addEventListener('blur',this.resetInput);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mouseup', this.handleMouseUp);
@@ -775,14 +820,16 @@ export class StarlightEngine {
   }
 
   private spawnBurst(pos: THREE.Vector3, colorHex: number, maxScale: number, maxAge = 0.45): void {
-    const mat = new THREE.MeshBasicMaterial({
+    this.fx.burst(pos,colorHex,maxScale);
+    const mat = new THREE.SpriteMaterial({
+      map: this.textures.flare,
       color: colorHex,
       transparent: true,
       opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(this.burstGeo, mat);
+    const mesh = new THREE.Sprite(mat);
     mesh.position.copy(pos);
     mesh.scale.setScalar(0.35);
     this.scene.add(mesh);
@@ -1003,6 +1050,43 @@ export class StarlightEngine {
       }
     }
 
+    // Smooth camera choreography (3rd-person chase vs 1st-person visor cockpit)
+    const targetFov = wantBoost ? 82 : this.form === 'ship' ? 74 : 67;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (this.cameraMode === 'first') {
+      this.playerRig.root.visible = false;
+      _vCamTarget.copy(this.playerPos).addScaledVector(_vUp, 0.75).addScaledVector(_vForward, 0.8);
+      this.camera.position.copy(_vCamTarget);
+      _vLookAt.copy(_vCamTarget).addScaledVector(_vForward, 80);
+      this.camera.lookAt(_vLookAt);
+    } else {
+      this.playerRig.root.visible = true;
+      const fit = Math.max(1, .84 / this.camera.aspect);
+      const camBack = (THREE.MathUtils.lerp(11.5, 11.2, this.morphT) + (wantBoost ? 1.6 : 0)) * fit;
+      const camUp = THREE.MathUtils.lerp(3.04, 4.3, this.morphT) * Math.sqrt(fit);
+      _vCamTarget
+        .copy(this.playerPos)
+        .addScaledVector(_vForward, -camBack)
+        .addScaledVector(_vUp, camUp)
+        .addScaledVector(_vRight, 2.25 * Math.min(1, this.camera.aspect) * (1 - this.morphT * 0.85));
+
+      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _vCamTarget.x, 12, dt);
+      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _vCamTarget.y, 12, dt);
+      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _vCamTarget.z, 12, dt);
+      this.camera.position.copy(this.camCurrentPos);
+
+      _vLookAt.copy(this.playerPos).addScaledVector(_vForward, 58);
+      this.camCurrentLook.x = THREE.MathUtils.damp(this.camCurrentLook.x, _vLookAt.x, 16, dt);
+      this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _vLookAt.y, 16, dt);
+      this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _vLookAt.z, 16, dt);
+      this.camera.lookAt(this.camCurrentLook);
+      this.camera.rotateZ(this.playerRoll * .13);
+    }
+
     // Weapon heat cooling & firing
     const coolingRate = this.overheated ? 26 : 32;
     this.weaponHeat = Math.max(0, this.weaponHeat - dt * coolingRate);
@@ -1020,11 +1104,14 @@ export class StarlightEngine {
       const spread = spec.spreadRad * mod.spreadMult;
 
       // Compute world aim target point straight down camera center crosshair
-      _v1.copy(this.camera.position).addScaledVector(_vForward, 260);
+      _v1.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(_vLookAt), 260);
       this.playerRig.root.updateMatrixWorld(true);
       const muzzleNode = this.altMuzzle ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight;
       this.altMuzzle = !this.altMuzzle;
       muzzleNode.getWorldPosition(_v2);
+      this.muzzleGlow.position.copy(_v2);
+      this.muzzleLight.position.copy(_v2);
+      this.muzzleLight.intensity = 38;
 
       // Fire direction from muzzle toward crosshair focus + weapon accuracy spread
       _v3.copy(_v1).sub(_v2).normalize();
@@ -1059,41 +1146,6 @@ export class StarlightEngine {
       this.form,
       true,
     );
-
-    // Smooth camera choreography (3rd-person chase vs 1st-person visor cockpit)
-    const targetFov = wantBoost ? 82 : this.form === 'ship' ? 74 : 67;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
-      this.camera.updateProjectionMatrix();
-    }
-
-    if (this.cameraMode === 'first') {
-      this.playerRig.root.visible = false;
-      _vCamTarget.copy(this.playerPos).addScaledVector(_vUp, 0.75).addScaledVector(_vForward, 0.8);
-      this.camera.position.copy(_vCamTarget);
-      _vLookAt.copy(_vCamTarget).addScaledVector(_vForward, 80);
-      this.camera.lookAt(_vLookAt);
-    } else {
-      this.playerRig.root.visible = true;
-      const camBack = THREE.MathUtils.lerp(11.5, 14.8, this.morphT) + (wantBoost ? 2.4 : 0);
-      const camUp = THREE.MathUtils.lerp(3.6, 2.7, this.morphT);
-      _vCamTarget
-        .copy(this.playerPos)
-        .addScaledVector(_vForward, -camBack)
-        .addScaledVector(_vUp, camUp)
-        .addScaledVector(_vRight, 1.35 * (1 - this.morphT * 0.65));
-
-      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _vCamTarget.x, 12, dt);
-      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _vCamTarget.y, 12, dt);
-      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _vCamTarget.z, 12, dt);
-      this.camera.position.copy(this.camCurrentPos);
-
-      _vLookAt.copy(this.playerPos).addScaledVector(_vForward, 58);
-      this.camCurrentLook.x = THREE.MathUtils.damp(this.camCurrentLook.x, _vLookAt.x, 16, dt);
-      this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _vLookAt.y, 16, dt);
-      this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _vLookAt.z, 16, dt);
-      this.camera.lookAt(this.camCurrentLook);
-    }
   }
 
   private pickStrategicPoint(team: TeamId): ControlPointId {
@@ -1230,6 +1282,7 @@ export class StarlightEngine {
 
       u.recoil = THREE.MathUtils.damp(u.recoil, 0, 12, dt);
       if (u.rigAce) {
+        u.rigAce.setDetail(u.pos.distanceToSquared(this.camera.position) < 72*72, u.morphT);
         u.rigAce.applyMorph(
           u.morphT,
           this.elapsed + i,
@@ -1446,7 +1499,7 @@ export class StarlightEngine {
       }
       const p = b.age / b.maxAge;
       const scale = 0.35 + (b.maxScale - 0.35) * (1 - (1 - p) * (1 - p));
-      b.mesh.scale.setScalar(scale);
+      b.mesh.scale.setScalar(scale * 4.4);
       b.mat.opacity = (1 - p) * 0.88;
     }
   }
@@ -1546,7 +1599,7 @@ export class StarlightEngine {
     // 3 Resource Points
     for (const pt of this.points) {
       _v1.copy(pt.position);
-      _v1.y += 14;
+      _v1.y += 25;
       const p = projectWorld(_v1);
       if (!p.visible) continue;
       markers.push({
@@ -1566,7 +1619,7 @@ export class StarlightEngine {
     _v1.copy(this.arena.blueBasePos);
     _v1.y += 16;
     const bp = projectWorld(_v1);
-    if (bp.visible) {
+    if (bp.visible && this.playerPos.distanceTo(this.arena.blueBasePos) > this.arena.baseSafeRadius) {
       markers.push({
         id: 'blue-base',
         label: '蓝方机库',
@@ -1585,6 +1638,16 @@ export class StarlightEngine {
       const dist = this.playerPos.distanceTo(u.pos);
       if (u.kind === 'trooper' && dist > 95) continue;
       if (u.kind === 'ace' && dist > 195) continue;
+      // Don't draw target brackets through solid cover.
+      _v3.copy(u.pos).sub(this.camera.position);
+      const range = _v3.length();
+      _v3.normalize();
+      const occluded = this.arena.colliders.some(c => {
+        _v2.set(c.x, c.y, c.z).sub(this.camera.position);
+        const along = _v2.dot(_v3);
+        return along > 0 && along < range && _v2.lengthSq() - along*along < c.radius*c.radius;
+      });
+      if (occluded) continue;
       _v1.copy(u.pos);
       _v1.y += u.kind === 'ace' ? 3.2 : 1.9;
       const ep = projectWorld(_v1);
@@ -1757,6 +1820,7 @@ export class StarlightEngine {
   private tick = (): void => {
     if (this.disposed) return;
 
+    this.clock.update();
     const dt = Math.min(0.05, this.clock.getDelta());
     if (this.phase === 'playing') {
       this.elapsed += dt;
@@ -1769,14 +1833,18 @@ export class StarlightEngine {
       if (this.killBannerTimer <= 0) this.killBanner = null;
     }
 
+    this.muzzleLight.intensity *= Math.exp(-28*dt);
     this.updatePlayer(dt);
+    this.muzzleGlow.visible = this.muzzleLight.intensity>1 && this.cameraMode==='third';
+    this.muzzleGlow.material.opacity = Math.min(1,this.muzzleLight.intensity*.033);
+    this.fx.update(dt,this.playerPos,this.playerVel);
     this.updateAiUnits(dt);
     this.updateProjectiles(dt);
     this.updateBursts(dt);
     this.updateControlPoints(dt);
 
     // Keep shadow frustum centered near player
-    this.sunLight.position.set(this.playerPos.x + 110, this.playerPos.y + 100, this.playerPos.z - 80);
+    this.sunLight.position.copy(this.playerPos).addScaledVector(KEY_DIRECTION, 180);
     this.sunLight.target.position.copy(this.playerPos);
 
     const owners: Record<ControlPointId, TeamId | 'neutral'> = {
@@ -1811,6 +1879,7 @@ export class StarlightEngine {
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.rafId);
 
+    window.removeEventListener('blur',this.resetInput);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mouseup', this.handleMouseUp);
@@ -1827,16 +1896,20 @@ export class StarlightEngine {
       document.exitPointerLock?.();
     }
 
+    this.clock.dispose();
     this.audio.dispose();
     this.textures.dispose();
     this.projGeoBlue.dispose();
     this.projMatBlue.dispose();
     this.projMatRed.dispose();
     this.projMatRail.dispose();
-    this.burstGeo.dispose();
+    this.environment.dispose();
+    this.sunLight.shadow.dispose();
 
     this.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+      if (obj instanceof THREE.Sprite) obj.material.dispose();
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
         const mesh = obj as THREE.Mesh;
         mesh.geometry?.dispose();
         if (Array.isArray(mesh.material)) {

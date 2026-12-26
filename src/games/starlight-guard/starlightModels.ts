@@ -1,13 +1,16 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createTerrainNoise } from './orbitalSky';
 import type { TeamId, UnitSpecDef } from './starlightTypes';
 
 export interface StarlightTexturePack {
   hullPanelMap: THREE.CanvasTexture;
   hullBumpMap: THREE.CanvasTexture;
   stationDeckMap: THREE.CanvasTexture;
-  nebulaSkyMap: THREE.CanvasTexture;
-  gasGiantMap: THREE.CanvasTexture;
-  asteroidMap: THREE.CanvasTexture;
+  noise: THREE.DataTexture;
+  rock: THREE.DataTexture;
+  flare: THREE.CanvasTexture;
+  exhaust: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -143,115 +146,38 @@ export function createStarlightTextures(maxAniso: number): StarlightTexturePack 
   stationDeckMap.repeat.set(3, 6);
   stationDeckMap.anisotropy = maxAniso;
 
-  // 3. Deep Space Nebula Sky Dome Texture
-  const [skyC, sCtx] = makeCanvas(1024, 512);
-  const bgGrad = sCtx.createLinearGradient(0, 0, 0, 512);
-  bgGrad.addColorStop(0.0, '#030612');
-  bgGrad.addColorStop(0.35, '#071127');
-  bgGrad.addColorStop(0.55, '#0b1833');
-  bgGrad.addColorStop(0.75, '#091024');
-  bgGrad.addColorStop(1.0, '#02040a');
-  sCtx.fillStyle = bgGrad;
-  sCtx.fillRect(0, 0, 1024, 512);
-
-  // Cosmic nebula clouds (diagonal galactic band)
-  const nebulae: Array<[number, number, number, string]> = [
-    [220, 235, 220, 'rgba(32, 114, 210, 0.24)'],
-    [430, 200, 260, 'rgba(82, 68, 198, 0.20)'],
-    [680, 260, 240, 'rgba(18, 152, 194, 0.22)'],
-    [850, 220, 190, 'rgba(194, 88, 62, 0.14)'],
-    [130, 290, 180, 'rgba(46, 178, 222, 0.16)'],
-    [540, 290, 210, 'rgba(14, 165, 233, 0.14)'],
-  ];
-  nebulae.forEach(([x, y, r, color]) => {
-    const g = sCtx.createRadialGradient(x, y, 8, x, y, r);
-    g.addColorStop(0, color);
-    g.addColorStop(0.6, color.replace(/0\.\d+\)/, '0.06)'));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    sCtx.fillStyle = g;
-    sCtx.beginPath();
-    sCtx.arc(x, y, r, 0, Math.PI * 2);
-    sCtx.fill();
-  });
-
-  // Crisp stars in sky texture
-  let seed = 918273;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const starColors = ['#ffffff', '#dbeafe', '#bfdbfe', '#fde68a', '#bae6fd'];
-  for (let i = 0; i < 1600; i++) {
-    const sx = rand() * 1024;
-    const sy = rand() * 512;
-    const sr = rand() < 0.08 ? 1.8 : rand() < 0.3 ? 1.15 : 0.7;
-    sCtx.fillStyle = starColors[Math.floor(rand() * starColors.length)];
-    sCtx.globalAlpha = 0.45 + rand() * 0.55;
-    sCtx.beginPath();
-    sCtx.arc(sx, sy, sr, 0, Math.PI * 2);
-    sCtx.fill();
+  const noise = createTerrainNoise();
+  const samples = new Uint8Array(noise.image.data!);
+  for (let i=0; i<samples.length; i+=4) {
+    const luma = Math.min(255,Math.abs(samples[i]-112)*2.2 + samples[i+2]*.23 + 57);
+    samples[i] = samples[i+1] = samples[i+2] = luma;
   }
-  sCtx.globalAlpha = 1;
-  const nebulaSkyMap = new THREE.CanvasTexture(skyC);
-  nebulaSkyMap.colorSpace = THREE.SRGBColorSpace;
-  nebulaSkyMap.anisotropy = maxAniso;
-
-  // 4. Distant Gas Giant Planet Texture
-  const [planetC, pCtx] = makeCanvas(512, 256);
-  const pGrad = pCtx.createLinearGradient(0, 0, 0, 256);
-  pGrad.addColorStop(0.0, '#16284c');
-  pGrad.addColorStop(0.18, '#284d7e');
-  pGrad.addColorStop(0.32, '#4f86b8');
-  pGrad.addColorStop(0.45, '#89b8d8');
-  pGrad.addColorStop(0.56, '#39689a');
-  pGrad.addColorStop(0.72, '#6294bc');
-  pGrad.addColorStop(0.86, '#26446f');
-  pGrad.addColorStop(1.0, '#101d38');
-  pCtx.fillStyle = pGrad;
-  pCtx.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 40; i++) {
-    const y = rand() * 256;
-    const h = 2 + rand() * 7;
-    pCtx.fillStyle = i % 2 === 0 ? 'rgba(219,234,254,0.12)' : 'rgba(15,23,42,0.16)';
-    pCtx.fillRect(0, y, 512, h);
+  const rock = new THREE.DataTexture(samples, 512, 512);
+  rock.generateMipmaps = true;
+  rock.wrapS = rock.wrapT = THREE.RepeatWrapping;
+  rock.magFilter = THREE.LinearFilter;
+  rock.minFilter = THREE.LinearMipmapLinearFilter;
+  rock.needsUpdate = true;
+  const [glow, ctx] = makeCanvas(128, 128);
+  const light = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [r, a] of [[0,1],[.09,.92],[.22,.42],[.42,.13],[.75,.03],[1,0]]) {
+    light.addColorStop(r, `rgba(255,255,255,${a})`);
   }
-  const gasGiantMap = new THREE.CanvasTexture(planetC);
-  gasGiantMap.colorSpace = THREE.SRGBColorSpace;
-  gasGiantMap.anisotropy = maxAniso;
-
-  // 5. Asteroid Rock Texture
-  const [astC, aCtx] = makeCanvas(256, 256);
-  aCtx.fillStyle = '#474f5c';
-  aCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const r = 2 + rand() * 14;
-    const lum = 50 + Math.floor(rand() * 58);
-    aCtx.fillStyle = `rgb(${lum},${lum + 4},${lum + 10})`;
-    aCtx.beginPath();
-    aCtx.arc(x, y, r, 0, Math.PI * 2);
-    aCtx.fill();
-  }
-  const asteroidMap = new THREE.CanvasTexture(astC);
-  asteroidMap.colorSpace = THREE.SRGBColorSpace;
-  asteroidMap.wrapS = asteroidMap.wrapT = THREE.RepeatWrapping;
-  asteroidMap.anisotropy = maxAniso;
-
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, 128, 128);
+  const flare = new THREE.CanvasTexture(glow);
+  const [jet, jetCtx] = makeCanvas(8,128);
+  const fade = jetCtx.createLinearGradient(0,0,0,128);
+  fade.addColorStop(0,'#ffffff00');
+  fade.addColorStop(.55,'#ffffff46');
+  fade.addColorStop(1,'#ffffffff');
+  jetCtx.fillStyle = fade;
+  jetCtx.fillRect(0,0,8,128);
+  const exhaust = new THREE.CanvasTexture(jet);
   return {
-    hullPanelMap,
-    hullBumpMap,
-    stationDeckMap,
-    nebulaSkyMap,
-    gasGiantMap,
-    asteroidMap,
+    hullPanelMap, hullBumpMap, stationDeckMap, noise, rock, flare, exhaust,
     dispose: () => {
-      hullPanelMap.dispose();
-      hullBumpMap.dispose();
-      stationDeckMap.dispose();
-      nebulaSkyMap.dispose();
-      gasGiantMap.dispose();
-      asteroidMap.dispose();
+      for (const map of [hullPanelMap, hullBumpMap, stationDeckMap, noise, rock, flare, exhaust]) map.dispose();
     },
   };
 }
@@ -386,6 +312,7 @@ function put(
 }
 
 export interface TransformableUnitRig {
+  setDetail: (near: boolean, morphT: number) => void;
   root: THREE.Group;
   muzzleLeft: THREE.Object3D;
   muzzleRight: THREE.Object3D;
@@ -408,6 +335,7 @@ export function buildTransformableUnit(
   spec: UnitSpecDef,
   team: TeamId,
   textures: StarlightTexturePack,
+  hero = false,
 ): TransformableUnitRig {
   const root = new THREE.Group();
   root.scale.setScalar(spec.scale);
@@ -421,8 +349,8 @@ export function buildTransformableUnit(
     map: textures.hullPanelMap,
     bumpMap: textures.hullBumpMap,
     bumpScale: 0.035,
-    metalness: 0.84,
-    roughness: 0.18,
+    metalness: 0.59,
+    roughness: 0.32,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentTint,
@@ -452,6 +380,7 @@ export function buildTransformableUnit(
   });
   const glowMat = new THREE.MeshBasicMaterial({ color: glowTint });
   const plumeMat = new THREE.MeshBasicMaterial({
+    map: textures.exhaust,
     color: glowTint,
     transparent: true,
     opacity: 0.85,
@@ -753,6 +682,7 @@ export function buildTransformableUnit(
   rightLeg.position.set(0.42, -0.95, 0);
   chassisPivot.add(rightLeg);
 
+  const jets: THREE.Sprite[] = [];
   const mainPlumes: THREE.Mesh[] = [];
   const buildLeg = (legGroup: THREE.Group, side: -1 | 1) => {
     put(legGroup, sph(0.2, 12, 8), darkMat, 0, 0.02, 0);
@@ -815,6 +745,20 @@ export function buildTransformableUnit(
     put(legGroup, tor(0.2, 0.03, 6, 14), glowMat, 0, -2.04, -0.02, Math.PI / 2);
     const plume = put(legGroup, cone(0.18, 1.55, 12, true), plumeMat, 0, -2.85, -0.02, Math.PI);
     mainPlumes.push(plume);
+    if (hero) {
+      const jet = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: textures.flare, color: glowTint, blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      jet.position.set(0,-2.3,.21);
+      legGroup.add(jet);
+      jets.push(jet);
+      const guard = put(legGroup, plate('calf-guard', s => {
+        s.moveTo(-.26,.48); s.lineTo(.26,.48); s.lineTo(.2,-.28);
+        s.lineTo(0,-.5); s.lineTo(-.2,-.28);
+      }, .08), accentMat, 0,-1.28,.24);
+      guard.rotation.x = -.08;
+      for (const h of [-1.05,-1.19,-1.33]) put(legGroup, cyl(.03,.03,.35), frameMat,0,h,.35,0,0,Math.PI/2);
+    }
     put(legGroup, cyl(0.05, 0.07, 0.36, 8), accentMat, side * 0.28, -1.2, 0.08);
   };
   buildLeg(leftLeg, -1);
@@ -859,17 +803,41 @@ export function buildTransformableUnit(
   const rightWingMesh = new THREE.Mesh(wingGeo, hullMat);
   rightWingMesh.castShadow = true;
   rightWingPivot.add(rightWingMesh);
-  const rightEdge = put(rightWingPivot, cyl(0.025, 0.025, 2.4, 6), glowMat, 1.35, 0.04, -0.15);
-  rightEdge.rotation.z = -0.35;
-  rightEdge.rotation.y = 0.4;
-
   const leftWingMesh = new THREE.Mesh(wingGeo, hullMat);
   leftWingMesh.scale.x = -1;
   leftWingMesh.castShadow = true;
   leftWingPivot.add(leftWingMesh);
-  const leftEdge = put(leftWingPivot, cyl(0.025, 0.025, 2.4, 6), glowMat, -1.35, 0.04, -0.15);
-  leftEdge.rotation.z = 0.35;
-  leftEdge.rotation.y = -0.4;
+  // Inlaid swept vanes and luminous navigation strips follow the folding wings.
+  for (const side of [-1, 1]) {
+    const pivot = side < 0 ? leftWingPivot : rightWingPivot;
+    const vane = new THREE.Group();
+    vane.scale.x = side;
+    pivot.add(vane);
+    const blade = put(vane, wingGeo, accentMat, .31, .061, .02);
+    blade.scale.set(.71, .47, .59);
+    const rail = put(vane, wingGeo, frameMat, .43, .09, .04);
+    rail.scale.set(.54, .32, .32);
+    const light = put(vane, wingGeo, glowMat, .65, .11, .04);
+    light.scale.set(.38, .22, .10);
+    if (hero) {
+      const fin = put(vane, wingGeo, hullMat, .23, -.28, .33);
+      fin.scale.set(.68,.78,.58);
+      fin.rotation.z = -.38;
+      const stripe = put(vane, wingGeo, accentMat, .24, -.32, .39);
+      stripe.scale.set(.57,.8,.44);
+      stripe.rotation.z = -.38;
+      const tip = put(vane, wingGeo, frameMat, .12, -.15, .43);
+      tip.scale.set(.84, .46, .55);
+      tip.rotation.z = -.65;
+      const edge = put(vane, wingGeo, glowMat, .25, -.126, .44);
+      edge.scale.set(.65, .32, .09);
+      edge.rotation.z = -.65;
+      for (let i=0;i<3;i++) {
+        const slash = put(vane, cyl(.024,.024,.36), i===0 ? glowMat : frameMat, .77+i*.1,.088,-.15, Math.PI/2);
+        slash.rotation.y = -.25;
+      }
+    }
+  }
 
   if (spec.wingStyle === 'solaris') {
     const subGeo = plate('subwing', (s) => {
@@ -885,10 +853,21 @@ export function buildTransformableUnit(
   }
 
   const packPlumes: THREE.Mesh[] = [];
+  const turbines = new THREE.Group();
+  backpack.add(turbines);
   for (const sx of [-0.28, 0.28]) {
-    put(backpack, cyl(0.12, 0.2, 0.36, 12), darkMat, sx, -0.18, 0.32, Math.PI / 2);
-    put(backpack, tor(0.16, 0.025, 6, 14), accentMat, sx, -0.18, 0.5, 0, Math.PI / 2);
-    packPlumes.push(put(backpack, cone(0.15, 1.35, 12, true), plumeMat, sx, -0.18, 1.15, Math.PI / 2));
+    put(turbines, cyl(0.12, 0.2, 0.36, 12), darkMat, sx, -0.18, 0.32, Math.PI / 2);
+    put(turbines, tor(0.16, 0.025, 6, 14), accentMat, sx, -0.18, 0.5, 0, 0);
+    put(turbines, cyl(.125,.125,.04,16), glowMat,sx,-.18,.525,Math.PI / 2);
+    if (hero) {
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: textures.flare, color: glowTint, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      }));
+      glow.position.set(sx, -.18, .66);
+      glow.scale.set(1.55, 1.25, 1);
+      turbines.add(glow);
+    }
+    packPlumes.push(put(turbines, cone(0.15, 1.35, 12, true), plumeMat, sx, -0.18, 1.15, Math.PI / 2));
   }
 
   const ascentJet = put(root, cone(0.22, 1.05, 10, true), vernierMat, 0, -2.15, 0.35, Math.PI);
@@ -898,13 +877,15 @@ export function buildTransformableUnit(
     color: glowTint,
     transparent: true,
     opacity: 0,
-    wireframe: true,
+    side: THREE.BackSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const shieldShell = new THREE.Mesh(shared('shield', () => new THREE.IcosahedronGeometry(2.55, 1)), shieldShellMat);
   root.add(shieldShell);
 
+  let lastShield = 1;
+  let hitTime = -10;
   const applyMorph = (
     morphT: number,
     elapsed: number,
@@ -936,34 +917,94 @@ export function buildTransformableUnit(
 
     leftLeg.position.x = -0.42 - t * 0.22;
     rightLeg.position.x = 0.42 + t * 0.22;
-    leftLeg.rotation.x = invT * (0.12 + thrust * 0.22);
+    leftLeg.rotation.z = -invT*.15;
+    rightLeg.rotation.z = invT*.11;
+    leftLeg.rotation.x = invT * (-.17 + thrust * .09 + .045*Math.sin(elapsed*2));
     rightLeg.rotation.x = invT * (0.12 + thrust * 0.22);
 
-    const wingAngleZ = invT * 0.72;
-    const wingSweepY = invT * 0.28;
-    leftWingPivot.rotation.set(t * (Math.PI * 0.5), wingSweepY, -wingAngleZ);
-    rightWingPivot.rotation.set(t * (Math.PI * 0.5), -wingSweepY, wingAngleZ);
+    const wingAngleZ = invT * 0.64;
+    const wingSweepY = invT * .28 + .08*t;
+    leftWingPivot.rotation.set(1.08 + .49*t, wingSweepY, -wingAngleZ, 'ZYX');
+    rightWingPivot.rotation.set(1.08 + .49*t, -wingSweepY, wingAngleZ, 'ZYX');
 
     const flicker = 0.88 + Math.sin(elapsed * 42) * 0.12;
-    const shipPlumeScale = (0.35 + thrust * 0.95 + boost * 1.35) * (0.35 + t * 0.95) * flicker;
+    const shipPlumeScale = (.44 + thrust * .85 + boost * 1.08) * (.56 + t * .74) * flicker;
+    for (const jet of jets) {
+      jet.scale.set(1.12 + shipPlumeScale*.5, 1.65 + shipPlumeScale, 1);
+      jet.position.y = -2.32 - shipPlumeScale*.33;
+    }
+    plumeMat.opacity = .84;
+    turbines.rotation.x = t * 1.36;
     for (const plume of mainPlumes) {
       plume.visible = shipPlumeScale > 0.12;
+      plume.position.y = -2.04 - .775 * shipPlumeScale;
       plume.scale.set(0.85 + boost * 0.35, shipPlumeScale, 0.85 + boost * 0.35);
     }
     const packPlumeScale = (0.28 + thrust * 0.85 + boost * 1.15) * (1.0 - t * 0.4) * flicker;
     for (const plume of packPlumes) {
       plume.visible = packPlumeScale > 0.12;
+      plume.position.z = .52 + .675 * packPlumeScale;
       plume.scale.set(0.8 + boost * 0.3, packPlumeScale, 0.8 + boost * 0.3);
     }
     ascentJet.visible = ascend;
     if (ascend) ascentJet.scale.set(1, 0.8 + flicker * 0.55, 1);
     descentJet.visible = descend;
     if (descend) descentJet.scale.set(1, 0.8 + flicker * 0.55, 1);
-    shieldShell.rotation.y = elapsed * 0.65;
-    shieldShellMat.opacity = invT * shieldRatio * 0.085;
+    if (hitTime > elapsed) hitTime = -10;
+    if (shieldRatio < lastShield) hitTime = elapsed;
+    lastShield = shieldRatio;
+    const pulse = Math.exp(-Math.max(0, elapsed-hitTime)*10);
+    shieldShell.visible = pulse > .045;
+    shieldShellMat.opacity = pulse * .32;
   };
 
-  return { root, muzzleLeft, muzzleRight, cockpitNode, shieldShell, applyMorph };
+  // At distance, replace the dozens of sub-pixel armour parts with a single
+  // vertex-coloured silhouette. The player always keeps the fully rigged model.
+  const distant: THREE.Mesh[] = [];
+  if (!hero) {
+    for (const form of [0, 1]) {
+      applyMorph(form,0,0,0,0,0,false,false,1);
+      root.updateMatrixWorld(true);
+      const inverse = root.matrixWorld.clone().invert();
+      const pieces: THREE.BufferGeometry[] = [];
+      chassisPivot.traverse(o => {
+        if (!(o instanceof THREE.Mesh) || o.material.transparent) return;
+        const source = o.geometry;
+        if (!source.boundingSphere) source.computeBoundingSphere();
+        if (source.boundingSphere.radius < .28) return;
+        const piece = source.index ? source.toNonIndexed() : source.clone();
+        const transform = new THREE.Matrix4().multiplyMatrices(inverse,o.matrixWorld);
+        piece.applyMatrix4(transform);
+        // Restore winding on mirrored wing panels.
+        if (transform.determinant()<0) {
+          for (const attr of [piece.attributes.position,piece.attributes.normal]) {
+            for (let i=0; i<attr.count; i+=3) {
+              const x=attr.getX(i), y=attr.getY(i), z=attr.getZ(i);
+              attr.setXYZ(i,attr.getX(i+1),attr.getY(i+1),attr.getZ(i+1));
+              attr.setXYZ(i+1,x,y,z);
+            }
+          }
+        }
+        piece.deleteAttribute('uv');
+        const colors = new THREE.BufferAttribute(new Float32Array(piece.attributes.position.count*3),3);
+        const tint = o.material.color;
+        for (let i=0;i<colors.count;i++) colors.setXYZ(i,tint.r,tint.g,tint.b);
+        piece.setAttribute('color',colors);
+        pieces.push(piece);
+      });
+      const mesh = new THREE.Mesh(mergeGeometries(pieces),new THREE.MeshStandardMaterial({vertexColors:true}));
+      mesh.visible = false;
+      root.add(mesh);
+      distant.push(mesh);
+    }
+  }
+  const setDetail = (near:boolean, t:number) => {
+    if (hero) return;
+    chassisPivot.visible = near;
+    distant[0].visible = !near && t<.5;
+    distant[1].visible = !near && t>=.5;
+  };
+  return { root, muzzleLeft, muzzleRight, cockpitNode, shieldShell, setDetail, applyMorph };
 }
 
 export interface SpaceTrooperRig {
@@ -975,7 +1016,7 @@ export interface SpaceTrooperRig {
 
 export function buildSpaceTrooperModel(team: TeamId, textures: StarlightTexturePack): SpaceTrooperRig {
   const root = new THREE.Group();
-  const armorColor = team === 'blue' ? 0xd5e2f2 : 0x3c3640;
+  const armorColor = team === 'blue' ? 0x8094ae : 0x4b404a;
   const trimColor = team === 'blue' ? 0x2563eb : 0xe11d48;
   const glowColor = team === 'blue' ? 0x38bdf8 : 0xff5733;
   const armorMat = new THREE.MeshStandardMaterial({
@@ -990,6 +1031,7 @@ export function buildSpaceTrooperModel(team: TeamId, textures: StarlightTextureP
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x10151c, metalness: 0.7, roughness: 0.42 });
   const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
   const plumeMat = new THREE.MeshBasicMaterial({
+    map: textures.exhaust,
     color: glowColor,
     transparent: true,
     opacity: 0.8,
@@ -1075,5 +1117,25 @@ export function buildSpaceTrooperModel(team: TeamId, textures: StarlightTextureP
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0.56, 0.02, -1.16);
   root.add(muzzle);
+  for (const side of [-1,1]) {
+    put(root,cyl(.085,.15,.64),darkMat,.18*side,.08,.39);
+    put(root,cyl(.115,.14,.09),glowMat,.18*side,-.21,.39);
+    put(root,cyl(.1,.2,.36),armorMat,.33*side,.22,.035,0,0,side*.42);
+    put(root,cyl(.05,.05,.44),glowMat,.18*side,.07,.51);
+  }
+  // Bake only fixed armour. Keep the exhaust and muzzle nodes animated.
+  for (const mat of [armorMat, trimMat, darkMat, glowMat]) {
+    const parts = root.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.material === mat);
+    const geometry = shared('trooper-' + [armorMat, trimMat, darkMat, glowMat].indexOf(mat), () => {
+      const pieces = parts.map(part => {
+        part.updateMatrix();
+        const geo = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+        return geo.applyMatrix4(part.matrix);
+      });
+      return mergeGeometries(pieces);
+    });
+    root.remove(...parts);
+    root.add(new THREE.Mesh(geometry, mat));
+  }
   return { root, plumeL, plumeR, muzzle };
 }
