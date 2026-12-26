@@ -38,6 +38,7 @@ interface GameHudProps {
   onRequestPointerLock: () => void;
   onReturnToLobby: () => void;
   onOpenKeybinds: () => void;
+  onOpenGraphics?: () => void;
   editingMobileLayout?: boolean;
   compactIosHud?: boolean;
 }
@@ -590,6 +591,7 @@ export function GameHud({
   onRequestPointerLock,
   onReturnToLobby,
   onOpenKeybinds,
+  onOpenGraphics,
   editingMobileLayout = false,
   compactIosHud = false,
 }: GameHudProps) {
@@ -1792,6 +1794,15 @@ export function GameHud({
           >
             改键
           </button>
+          {onOpenGraphics && (
+            <button
+              type="button"
+              onClick={onOpenGraphics}
+              className="rounded-[6px] border border-[#83ebc1]/45 bg-[#0f3640] px-2.5 py-1.5 text-xs font-semibold text-[#c7fae5] hover:bg-[#164a56] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              画质
+            </button>
+          )}
           <button
             type="button"
             onClick={onRequestPointerLock}

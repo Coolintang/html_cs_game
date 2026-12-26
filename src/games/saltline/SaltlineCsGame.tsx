@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementModal } from '../../components/AnnouncementModal';
 import { BuyMenu } from '../../components/BuyMenu';
+import { DevDebugPanel } from '../../components/DevDebugPanel';
 import { GameHud } from '../../components/GameHud';
+import { GraphicsSettingsModal } from '../../components/GraphicsSettingsModal';
 import { IosFullscreenModal } from '../../components/IosFullscreenModal';
 import { KeybindModal } from '../../components/KeybindModal';
 import { LobbyOverlay } from '../../components/LobbyOverlay';
 import { MobileControls } from '../../components/MobileControls';
 import { CSGameEngine } from '../../game/engine';
 import { DEFAULT_KEYBINDINGS, type KeyBindings } from '../../game/keybindings';
+import {
+  DEFAULT_DEBUG_TOGGLES,
+  type BenchmarkResult,
+  type DebugRenderToggles,
+  type GraphicsSettings,
+  type PerformanceSnapshot,
+  type QualityTier,
+} from '../../game/rendering/types';
 import {
   loadMobileLayout,
   resetMobileLayoutOrientation,
@@ -174,6 +184,12 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
   const [muted, setMuted] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [keybindModalOpen, setKeybindModalOpen] = useState(false);
+  const [graphicsModalOpen, setGraphicsModalOpen] = useState(false);
+  const [debugPanelOpen, setDebugPanelOpen] = useState(false);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings | null>(null);
+  const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResult | null>(null);
+  const [debugToggles, setDebugToggles] = useState<DebugRenderToggles>({ ...DEFAULT_DEBUG_TOGGLES });
+  const [perfSnapshot, setPerfSnapshot] = useState<PerformanceSnapshot | null>(null);
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [fullMapOpen, setFullMapOpen] = useState(false);
   const [iosFullscreenOpen, setIosFullscreenOpen] = useState(false);
@@ -190,8 +206,12 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
       setHud(snapshot);
       setMapId(snapshot.mapId);
       setGameMode(snapshot.gameMode);
+      setQuality(snapshot.quality);
     });
     engineRef.current = engine;
+    setGraphicsSettings(engine.getGraphicsSettings());
+    setBenchmarkResult(engine.getBenchmarkResult());
+    setDebugToggles(engine.getDebugToggles());
     if (initialMapId && initialMapId !== 'dust2') {
       engine.setMap(initialMapId);
     }
@@ -201,11 +221,27 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
     };
   }, [initialMapId]);
 
+  // Poll developer performance telemetry only when F8 panel or Graphics Modal is open
+  useEffect(() => {
+    if (!debugPanelOpen && !graphicsModalOpen) return;
+    const sync = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      setPerfSnapshot(eng.getPerformanceSnapshot());
+    };
+    sync();
+    const id = window.setInterval(sync, 250);
+    return () => window.clearInterval(id);
+  }, [debugPanelOpen, graphicsModalOpen]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Tab') {
         e.preventDefault();
         setShowScoreboard(true);
+      } else if (e.code === 'F8' && !e.repeat) {
+        e.preventDefault();
+        setDebugPanelOpen((prev) => !prev);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -238,6 +274,48 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
   const handleQualityChange = (q: QualityPreset) => {
     setQuality(q);
     engineRef.current?.applyQuality(q);
+    setGraphicsSettings(engineRef.current?.getGraphicsSettings() ?? null);
+  };
+
+  const handleOpenGraphics = () => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    setGraphicsSettings(engineRef.current?.getGraphicsSettings() ?? null);
+    setBenchmarkResult(engineRef.current?.getBenchmarkResult() ?? null);
+    setGraphicsModalOpen(true);
+    engineRef.current?.setKeybindModalOpen(true);
+  };
+
+  const handleCloseGraphics = () => {
+    setGraphicsModalOpen(false);
+    engineRef.current?.setKeybindModalOpen(false);
+  };
+
+  const handleApplyGraphicsPreset = (tier: QualityTier) => {
+    const next = engineRef.current?.applyGraphicsPreset(tier) ?? null;
+    if (next) setGraphicsSettings(next);
+  };
+
+  const handleUpdateGraphicsSettings = (patch: Partial<GraphicsSettings>) => {
+    const next = engineRef.current?.updateGraphicsSettings(patch, true) ?? null;
+    if (next) setGraphicsSettings(next);
+  };
+
+  const handleResetGraphics = () => {
+    const next = engineRef.current?.resetGraphicsSettings() ?? null;
+    if (next) setGraphicsSettings(next);
+  };
+
+  const handleRunBenchmark = () => {
+    const res = engineRef.current?.runGraphicsBenchmark(true) ?? null;
+    if (res) setBenchmarkResult(res);
+    setGraphicsSettings(engineRef.current?.getGraphicsSettings() ?? null);
+  };
+
+  const handleToggleDebug = (patch: Partial<DebugRenderToggles>) => {
+    const next = engineRef.current?.setDebugToggles(patch);
+    if (next) setDebugToggles(next);
   };
 
   const handleSensitivityChange = (s: number) => {
@@ -422,6 +500,7 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
           onAddBot={() => engineRef.current?.addBot()}
           onClearBots={() => engineRef.current?.clearBots()}
           onOpenKeybinds={handleOpenKeybinds}
+          onOpenGraphics={handleOpenGraphics}
           onOpenAnnouncement={() => setAnnouncementOpen(true)}
           onExitToPlatform={onExitToPlatform}
           isIOS={isIOS}
@@ -447,6 +526,7 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
             onRequestPointerLock={() => void engineRef.current?.requestPointerLockSafe()}
             onReturnToLobby={handleReturnToLobby}
             onOpenKeybinds={handleOpenKeybinds}
+            onOpenGraphics={handleOpenGraphics}
             editingMobileLayout={editingMobileLayout}
             compactIosHud={compactHudPref}
           />
@@ -534,6 +614,36 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
           onChange={handleChangeKeybinds}
           onReset={handleResetKeybinds}
           onClose={handleCloseKeybinds}
+        />
+      )}
+
+      {graphicsModalOpen && graphicsSettings && (
+        <GraphicsSettingsModal
+          settings={graphicsSettings}
+          benchmark={benchmarkResult}
+          liveFps={perfSnapshot?.fps ?? hud.fps}
+          actualResolutionLabel={
+            perfSnapshot
+              ? `${perfSnapshot.actualWidth}×${perfSnapshot.actualHeight}`
+              : hud.resolutionLabel
+          }
+          debugPanelOpen={debugPanelOpen}
+          onApplyPreset={handleApplyGraphicsPreset}
+          onUpdateSettings={handleUpdateGraphicsSettings}
+          onReset={handleResetGraphics}
+          onRunBenchmark={handleRunBenchmark}
+          onToggleDebugPanel={() => setDebugPanelOpen((v) => !v)}
+          onClose={handleCloseGraphics}
+        />
+      )}
+
+      {debugPanelOpen && (
+        <DevDebugPanel
+          snapshot={perfSnapshot}
+          toggles={debugToggles}
+          onToggle={handleToggleDebug}
+          onOpenGraphics={handleOpenGraphics}
+          onClose={() => setDebugPanelOpen(false)}
         />
       )}
 

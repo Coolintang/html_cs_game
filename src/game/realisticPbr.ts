@@ -26,57 +26,57 @@ export interface AtmosphericSkyPreset {
 }
 
 export const MAP_SKY_PRESETS: Record<Exclude<MapId, 'berth4'> | 'range', AtmosphericSkyPreset> = {
-  // Crisp Mediterranean coastal afternoon (realistic, grounded, natural sun scattering)
+  // Salt Citadel: Luminous Japanese anime-film coastal summer sky (rich cobalt zenith, sunlit azure mid-sky, warm sea-mist horizon, cream cumulus towers)
   dust2: {
-    sunDir: new THREE.Vector3(0.62, 0.56, 0.55).normalize(),
+    sunDir: new THREE.Vector3(0.58, 0.58, 0.56).normalize(),
+    sunColor: new THREE.Color(1.0, 0.93, 0.78),
+    zenith: new THREE.Color(0.08, 0.34, 0.74),
+    horizon: new THREE.Color(0.84, 0.90, 0.92),
+    horizonAway: new THREE.Color(0.52, 0.76, 0.92),
+    cloudTint: new THREE.Color(1.0, 0.98, 0.92),
+    cloudShadow: new THREE.Color(0.46, 0.62, 0.80),
+    cloudCoverage: 0.48,
+    cloudSpeed: 0.0055,
+    hazeStrength: 0.34,
+  },
+  // Copper Quay: Crisp coastal harbor daylight with towering trade-wind cumulus and marine breeze clarity
+  warehouse: {
+    sunDir: new THREE.Vector3(0.68, 0.50, 0.54).normalize(),
     sunColor: new THREE.Color(1.0, 0.92, 0.80),
-    zenith: new THREE.Color(0.14, 0.30, 0.56),
-    horizon: new THREE.Color(0.76, 0.74, 0.68),
-    horizonAway: new THREE.Color(0.54, 0.63, 0.72),
-    cloudTint: new THREE.Color(0.96, 0.94, 0.90),
-    cloudShadow: new THREE.Color(0.42, 0.48, 0.56),
-    cloudCoverage: 0.44,
+    zenith: new THREE.Color(0.09, 0.32, 0.64),
+    horizon: new THREE.Color(0.80, 0.87, 0.90),
+    horizonAway: new THREE.Color(0.48, 0.70, 0.84),
+    cloudTint: new THREE.Color(0.98, 0.96, 0.92),
+    cloudShadow: new THREE.Color(0.40, 0.54, 0.68),
+    cloudCoverage: 0.56,
+    cloudSpeed: 0.0072,
+    hazeStrength: 0.40,
+  },
+  // Ember Court: Painterly Shinkai/Ghibli golden-hour sunset (deep indigo zenith, luminous amber-coral horizon, rose-gold cloud rims)
+  mirage: {
+    sunDir: new THREE.Vector3(-0.76, 0.28, 0.58).normalize(),
+    sunColor: new THREE.Color(1.0, 0.74, 0.44),
+    zenith: new THREE.Color(0.11, 0.18, 0.40),
+    horizon: new THREE.Color(0.98, 0.62, 0.36),
+    horizonAway: new THREE.Color(0.42, 0.44, 0.64),
+    cloudTint: new THREE.Color(1.0, 0.80, 0.58),
+    cloudShadow: new THREE.Color(0.32, 0.28, 0.46),
+    cloudCoverage: 0.52,
+    cloudSpeed: 0.0052,
+    hazeStrength: 0.46,
+  },
+  // Saltline Firing Range: Crisp late-afternoon sunlit coastal valley
+  range: {
+    sunDir: new THREE.Vector3(0.68, 0.44, -0.58).normalize(),
+    sunColor: new THREE.Color(1.0, 0.90, 0.72),
+    zenith: new THREE.Color(0.09, 0.31, 0.64),
+    horizon: new THREE.Color(0.86, 0.82, 0.72),
+    horizonAway: new THREE.Color(0.48, 0.68, 0.82),
+    cloudTint: new THREE.Color(0.99, 0.95, 0.88),
+    cloudShadow: new THREE.Color(0.42, 0.54, 0.68),
+    cloudCoverage: 0.46,
     cloudSpeed: 0.0045,
     hazeStrength: 0.38,
-  },
-  // Overcast-bright maritime industrial port morning
-  warehouse: {
-    sunDir: new THREE.Vector3(0.72, 0.46, 0.52).normalize(),
-    sunColor: new THREE.Color(0.98, 0.91, 0.82),
-    zenith: new THREE.Color(0.16, 0.27, 0.40),
-    horizon: new THREE.Color(0.68, 0.71, 0.74),
-    horizonAway: new THREE.Color(0.45, 0.53, 0.60),
-    cloudTint: new THREE.Color(0.88, 0.90, 0.92),
-    cloudShadow: new THREE.Color(0.32, 0.38, 0.45),
-    cloudCoverage: 0.62,
-    cloudSpeed: 0.0065,
-    hazeStrength: 0.48,
-  },
-  // Cinematic golden-hour sunset desert citadel (low sun, rich amber-violet horizon)
-  mirage: {
-    sunDir: new THREE.Vector3(-0.78, 0.26, 0.57).normalize(),
-    sunColor: new THREE.Color(1.0, 0.72, 0.44),
-    zenith: new THREE.Color(0.11, 0.14, 0.26),
-    horizon: new THREE.Color(0.94, 0.56, 0.32),
-    horizonAway: new THREE.Color(0.34, 0.32, 0.42),
-    cloudTint: new THREE.Color(0.98, 0.72, 0.52),
-    cloudShadow: new THREE.Color(0.24, 0.20, 0.30),
-    cloudCoverage: 0.52,
-    cloudSpeed: 0.005,
-    hazeStrength: 0.52,
-  },
-  // Saltline outdoor tactical shooting range: clear crisp late-afternoon coastal valley
-  range: {
-    sunDir: new THREE.Vector3(0.68, 0.42, -0.60).normalize(),
-    sunColor: new THREE.Color(1.0, 0.88, 0.70),
-    zenith: new THREE.Color(0.12, 0.25, 0.46),
-    horizon: new THREE.Color(0.82, 0.72, 0.58),
-    horizonAway: new THREE.Color(0.44, 0.54, 0.64),
-    cloudTint: new THREE.Color(0.95, 0.90, 0.82),
-    cloudShadow: new THREE.Color(0.34, 0.40, 0.48),
-    cloudCoverage: 0.46,
-    cloudSpeed: 0.004,
-    hazeStrength: 0.42,
   },
 };
 

@@ -5,6 +5,7 @@ import type { MapId } from './types';
 import { getPaint, type PaintId } from './paintedArt';
 import { createBerth4WetGroundMaterial } from './berth4Atmosphere';
 import { enhanceRealisticPbr } from './realisticPbr';
+import { buildPbrMapsFromCanvas, createSteampunkCopperMaterial } from './rendering/MaterialLibrary';
 
 export interface ArenaMaterials {
   toonGradient: THREE.DataTexture;
@@ -1018,99 +1019,249 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     createSurfaceTexture('gunWood', '#9b572b', '#5e2e12', 2, 1, maxAniso, 223, 'walnut')
   );
 
-  // Calibrated photorealistic PBR materials enhanced with resolution-independent world-space micro-relief & ground AO
+  // Calibrated painterly-PBR materials enhanced with real Sobel normalMap + roughnessMap + world-space micro-relief
+  const attachPbrRelief = (
+    mat: THREE.MeshStandardMaterial,
+    sourceTex: THREE.Texture | null | undefined,
+    opts: { normalStrength?: number; normalScale?: number; baseRoughness?: number; roughnessContrast?: number } = {},
+  ): THREE.MeshStandardMaterial => {
+    if (sourceTex instanceof THREE.CanvasTexture && sourceTex.image) {
+      const pbr = buildPbrMapsFromCanvas(sourceTex.image as HTMLCanvasElement, {
+        normalStrength: opts.normalStrength ?? 2.3,
+        baseRoughness: opts.baseRoughness ?? mat.roughness,
+        roughnessContrast: opts.roughnessContrast ?? 0.26,
+        repeatX: sourceTex.repeat.x,
+        repeatY: sourceTex.repeat.y,
+        maxAniso,
+      });
+      if (pbr) {
+        regTex(pbr.normalMap);
+        regTex(pbr.roughnessMap);
+        mat.normalMap = pbr.normalMap;
+        const ns = opts.normalScale ?? 0.72;
+        mat.normalScale = new THREE.Vector2(ns, ns);
+        mat.roughnessMap = pbr.roughnessMap;
+      }
+    }
+    return mat;
+  };
+
   const matte = (params: THREE.MeshStandardMaterialParameters) =>
     regMat(
       new THREE.MeshStandardMaterial({
         roughness: 0.84,
         metalness: 0.04,
-        envMapIntensity: 1.1,
+        envMapIntensity: 1.15,
         ...params,
       })
     );
 
-  const sandGround = enhanceRealisticPbr(matte({ map: sandTex, roughness: 0.88, metalness: 0.02 }), 'ground_desert');
-  const desertOuter = enhanceRealisticPbr(matte({ map: desertOuterTex, roughness: 0.92, metalness: 0.0 }), 'ground_desert');
-  const asphaltGround = enhanceRealisticPbr(matte({ map: asphaltTex, roughness: 0.72, metalness: 0.08, envMapIntensity: 1.25 }), 'ground_harbor');
-  const mirageGround = enhanceRealisticPbr(matte({ map: mirageGroundTex, roughness: 0.82, metalness: 0.03 }), 'ground_courtyard');
-  const berth4Ground = regMat(createBerth4WetGroundMaterial(berth4GroundTex, field('berth4').halfX));
-  const sandstoneWall = enhanceRealisticPbr(matte({ map: brickTex, roughness: 0.84 }), 'plaster_stone');
-  const sandstoneTrim = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.76 }), 'terracotta_roof');
-  const mirageWall = enhanceRealisticPbr(matte({ map: mirageWallTex, roughness: 0.82 }), 'plaster_stone');
-  const warehouseWall = enhanceRealisticPbr(matte({ map: warehouseWallTex, roughness: 0.74, metalness: 0.12 }), 'concrete_weathered');
-  const berth4Wall = enhanceRealisticPbr(
-    matte({
-      map: berth4WallTex,
-      color: 0xbcc4cc,
-      roughness: 0.44,
-      metalness: 0.34,
-      envMapIntensity: 1.35,
+  const sandGround = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: sandTex, roughness: 0.86, metalness: 0.02 }), sandTex, {
+      normalStrength: 1.8,
+      normalScale: 0.55,
+      baseRoughness: 0.85,
     }),
+    'ground_desert'
+  );
+  const desertOuter = enhanceRealisticPbr(
+    matte({ map: desertOuterTex, color: 0x90a870, roughness: 0.90, metalness: 0.0 }),
+    'ground_desert'
+  );
+  const asphaltGround = enhanceRealisticPbr(
+    attachPbrRelief(
+      matte({ map: asphaltTex, roughness: 0.72, metalness: 0.08, envMapIntensity: 1.28 }),
+      asphaltTex,
+      { normalStrength: 2.0, normalScale: 0.62, baseRoughness: 0.74 }
+    ),
+    'ground_harbor'
+  );
+  const mirageGround = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: mirageGroundTex, roughness: 0.80, metalness: 0.03 }), mirageGroundTex, {
+      normalStrength: 1.9,
+      normalScale: 0.58,
+      baseRoughness: 0.80,
+    }),
+    'ground_courtyard'
+  );
+  const berth4Ground = regMat(createBerth4WetGroundMaterial(berth4GroundTex, field('berth4').halfX));
+  const sandstoneWall = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: brickTex, color: 0xe6dac4, roughness: 0.82 }), brickTex, {
+      normalStrength: 2.8,
+      normalScale: 0.85,
+      baseRoughness: 0.82,
+    }),
+    'plaster_stone'
+  );
+  const sandstoneTrim = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: roofTileTex, color: 0xd98a64, roughness: 0.72 }), roofTileTex, {
+      normalStrength: 2.6,
+      normalScale: 0.82,
+      baseRoughness: 0.74,
+    }),
+    'terracotta_roof'
+  );
+  const mirageWall = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: mirageWallTex, color: 0xe2c7a8, roughness: 0.80 }), mirageWallTex, {
+      normalStrength: 2.7,
+      normalScale: 0.82,
+      baseRoughness: 0.80,
+    }),
+    'plaster_stone'
+  );
+  const warehouseWall = enhanceRealisticPbr(
+    attachPbrRelief(
+      matte({ map: warehouseWallTex, color: 0xb0bcc4, roughness: 0.72, metalness: 0.14 }),
+      warehouseWallTex,
+      { normalStrength: 2.6, normalScale: 0.78, baseRoughness: 0.74 }
+    ),
+    'concrete_weathered'
+  );
+  const berth4Wall = enhanceRealisticPbr(
+    attachPbrRelief(
+      matte({
+        map: berth4WallTex,
+        color: 0xbcc4cc,
+        roughness: 0.44,
+        metalness: 0.34,
+        envMapIntensity: 1.35,
+      }),
+      berth4WallTex,
+      { normalStrength: 3.0, normalScale: 0.88, baseRoughness: 0.46 }
+    ),
     'corrugated_metal'
   );
-  const concreteBarrier = enhanceRealisticPbr(matte({ map: concreteTex, roughness: 0.80, metalness: 0.06 }), 'concrete_weathered');
-  const crateWood = enhanceRealisticPbr(matte({ map: crateTex, roughness: 0.78 }), 'wood_crate');
-  const crateTrim = matte({ color: 0x4f3a28, roughness: 0.78 });
+  const concreteBarrier = enhanceRealisticPbr(
+    attachPbrRelief(
+      matte({ map: concreteTex, color: 0xb8bec0, roughness: 0.78, metalness: 0.06 }),
+      concreteTex,
+      { normalStrength: 2.4, normalScale: 0.76, baseRoughness: 0.78 }
+    ),
+    'concrete_weathered'
+  );
+  const crateWood = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: crateTex, color: 0xd4b288, roughness: 0.74 }), crateTex, {
+      normalStrength: 3.1,
+      normalScale: 0.88,
+      baseRoughness: 0.76,
+    }),
+    'wood_crate'
+  );
+  const crateTrim = matte({ color: 0x5c422c, roughness: 0.74 });
   const containerBlue = enhanceRealisticPbr(
-    matte({ map: containerBlueTex, color: 0xc2d4de, roughness: 0.48, metalness: 0.38, envMapIntensity: 1.3 }),
+    attachPbrRelief(
+      matte({ map: containerBlueTex, color: 0xc2d4de, roughness: 0.46, metalness: 0.38, envMapIntensity: 1.32 }),
+      containerBlueTex,
+      { normalStrength: 3.0, normalScale: 0.90, baseRoughness: 0.48 }
+    ),
     'corrugated_metal'
   );
   const containerRust = enhanceRealisticPbr(
-    matte({ map: containerRustTex, color: 0xd4b6a8, roughness: 0.52, metalness: 0.34, envMapIntensity: 1.25 }),
+    attachPbrRelief(
+      matte({ map: containerRustTex, color: 0xd8b4a4, roughness: 0.50, metalness: 0.34, envMapIntensity: 1.28 }),
+      containerRustTex,
+      { normalStrength: 3.0, normalScale: 0.90, baseRoughness: 0.52 }
+    ),
     'corrugated_metal'
   );
   const containerOlive = enhanceRealisticPbr(
-    matte({ map: containerOliveTex, color: 0xb8c8b6, roughness: 0.50, metalness: 0.36, envMapIntensity: 1.25 }),
+    attachPbrRelief(
+      matte({ map: containerOliveTex, color: 0xb8ccb4, roughness: 0.48, metalness: 0.36, envMapIntensity: 1.28 }),
+      containerOliveTex,
+      { normalStrength: 3.0, normalScale: 0.90, baseRoughness: 0.50 }
+    ),
     'corrugated_metal'
   );
   const mesaRock = enhanceRealisticPbr(
     matte({
-      map: regTex(createSurfaceTexture('concrete', '#787e78', '#525852', 2, 2, maxAniso, 73)),
-      color: 0x8f9488,
+      map: regTex(createSurfaceTexture('concrete', '#788476', '#525c54', 2, 2, maxAniso, 73)),
+      color: 0x7e9482,
       roughness: 0.92,
       metalness: 0,
     }),
     'concrete_weathered'
   );
 
-  const leafMap = regTex(createSurfaceTexture('meadowOuter', '#4c623d', '#34482a', 2.2, 2.2, maxAniso, 19));
-  const barkMap = regTex(createSurfaceTexture('gunWood', '#5d4736', '#3c2c1f', 1.4, 2.6, maxAniso, 223));
-  const plasterMap = regTex(createSurfaceTexture('brick', '#cfc4b0', '#847460', 1.5, 1.5, maxAniso, 23));
-  const warmMap = regTex(createSurfaceTexture('brick', '#c8b094', '#7e604a', 1.5, 1.5, maxAniso, 107));
+  const leafMap = regTex(createSurfaceTexture('meadowOuter', '#5a7e44', '#38582c', 2.2, 2.2, maxAniso, 19));
+  const barkMap = regTex(createSurfaceTexture('gunWood', '#6a4e38', '#3e2c1e', 1.4, 2.6, maxAniso, 223));
+  const plasterMap = regTex(createSurfaceTexture('brick', '#e2d7c2', '#94826a', 1.5, 1.5, maxAniso, 23));
+  const warmMap = regTex(createSurfaceTexture('brick', '#debda0', '#8c6950', 1.5, 1.5, maxAniso, 107));
 
-  // Realistic Mediterranean olive/cypress foliage & weathered architectural surfaces
-  const foliageLight = enhanceRealisticPbr(matte({ map: leafMap, color: 0x7b8c58, roughness: 0.84, metalness: 0 }), 'foliage_organic');
-  const foliageMid = enhanceRealisticPbr(matte({ map: leafMap, color: 0x526942, roughness: 0.86, metalness: 0 }), 'foliage_organic');
-  const foliageDark = enhanceRealisticPbr(matte({ map: leafMap, color: 0x334730, roughness: 0.88, metalness: 0 }), 'foliage_organic');
-  const treeTrunk = enhanceRealisticPbr(matte({ map: barkMap, color: 0x9c8c7c, roughness: 0.90, metalness: 0 }), 'wood_crate');
-  const roofTile = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.74 }), 'terracotta_roof');
+  // Sunlit coastal anime-film olive/cypress foliage & warm Mediterranean architectural plaster
+  const foliageLight = enhanceRealisticPbr(matte({ map: leafMap, color: 0x92b462, roughness: 0.80, metalness: 0 }), 'foliage_organic');
+  const foliageMid = enhanceRealisticPbr(matte({ map: leafMap, color: 0x5c844a, roughness: 0.84, metalness: 0 }), 'foliage_organic');
+  const foliageDark = enhanceRealisticPbr(matte({ map: leafMap, color: 0x385838, roughness: 0.88, metalness: 0 }), 'foliage_organic');
+  const treeTrunk = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: barkMap, color: 0x9a8470, roughness: 0.88, metalness: 0 }), barkMap, {
+      normalStrength: 2.8,
+      normalScale: 0.85,
+      baseRoughness: 0.88,
+    }),
+    'wood_crate'
+  );
+  const roofTile = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: roofTileTex, color: 0xd87b56, roughness: 0.72 }), roofTileTex, {
+      normalStrength: 2.8,
+      normalScale: 0.88,
+      baseRoughness: 0.74,
+    }),
+    'terracotta_roof'
+  );
 
-  const plasterCream = enhanceRealisticPbr(matte({ map: plasterMap, color: 0xded6c8, roughness: 0.84 }), 'plaster_stone');
-  const plasterWarm = enhanceRealisticPbr(matte({ map: warmMap, color: 0xd8c4aa, roughness: 0.84 }), 'plaster_stone');
-  const shutterSage = matte({ color: 0x4c5d54, roughness: 0.74 });
+  const plasterCream = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: plasterMap, color: 0xeee4d2, roughness: 0.82 }), plasterMap, {
+      normalStrength: 2.2,
+      normalScale: 0.72,
+      baseRoughness: 0.82,
+    }),
+    'plaster_stone'
+  );
+  const plasterWarm = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: warmMap, color: 0xe6cdb2, roughness: 0.82 }), warmMap, {
+      normalStrength: 2.2,
+      normalScale: 0.72,
+      baseRoughness: 0.82,
+    }),
+    'plaster_stone'
+  );
+  const shutterSage = matte({ color: 0x486e62, roughness: 0.68 });
   const windowGlass = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x223640,
-      emissive: 0x101d24,
-      emissiveIntensity: 0.18,
-      roughness: 0.12,
-      metalness: 0.62,
-      envMapIntensity: 1.55,
+      color: 0x264858,
+      emissive: 0x183848,
+      emissiveIntensity: 0.24,
+      roughness: 0.09,
+      metalness: 0.68,
+      envMapIntensity: 1.65,
     })
   );
-  const terracottaRoof = enhanceRealisticPbr(matte({ map: roofTileTex, roughness: 0.74 }), 'terracotta_roof');
-  const windmillSail = matte({ color: 0xd8ceb8, roughness: 0.88, side: THREE.DoubleSide });
-  const fenceWood = enhanceRealisticPbr(matte({ map: crateTex, color: 0xa68a6a, roughness: 0.84 }), 'wood_crate');
-  const chimneyBrick = enhanceRealisticPbr(matte({ map: roofTileTex, color: 0xb89684, roughness: 0.86 }), 'terracotta_roof');
+  const terracottaRoof = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: roofTileTex, color: 0xd8744e, roughness: 0.72 }), roofTileTex, {
+      normalStrength: 2.8,
+      normalScale: 0.88,
+      baseRoughness: 0.72,
+    }),
+    'terracotta_roof'
+  );
+  const windmillSail = matte({ color: 0xf0e4cc, roughness: 0.84, side: THREE.DoubleSide });
+  const fenceWood = enhanceRealisticPbr(
+    attachPbrRelief(matte({ map: crateTex, color: 0xb8946e, roughness: 0.82 }), crateTex, {
+      normalStrength: 2.4,
+      normalScale: 0.75,
+      baseRoughness: 0.82,
+    }),
+    'wood_crate'
+  );
+  const chimneyBrick = enhanceRealisticPbr(matte({ map: roofTileTex, color: 0xc28e78, roughness: 0.86 }), 'terracotta_roof');
   const lanternGlow = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffe4a8,
-      emissive: 0xffb347,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
+      color: 0xfff0be,
+      emissive: 0xffb84d,
+      emissiveIntensity: 2.2,
+      roughness: 0.18,
     })
   );
-  const flowerCoral = matte({ color: 0x9e5344, roughness: 0.82 });
+  const flowerCoral = matte({ color: 0xd4624c, roughness: 0.80 });
 
   const siteADecal = regMat(createSiteDecalMaterial('A', maxAniso));
   if (siteADecal.map) textures.push(siteADecal.map);
@@ -1219,15 +1370,15 @@ export function createArenaMaterials(maxAniso: number): ArenaMaterials {
     })
   );
 
-  // Interactive architecture materials
+  // Interactive architecture materials (riveted burnished steampunk copper pipes & weathered steel)
   const steelBridge = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x948066, roughness: 0.68, metalness: 0.26 })
+    new THREE.MeshStandardMaterial({ color: 0x8e7c64, roughness: 0.64, metalness: 0.34, envMapIntensity: 1.25 })
   );
-  const pipeMetal = regMat(
-    new THREE.MeshStandardMaterial({ color: 0xc27a46, roughness: 0.46, metalness: 0.58 })
-  );
+  const copperPack = createSteampunkCopperMaterial(maxAniso);
+  copperPack.textures.forEach((t) => regTex(t));
+  const pipeMetal = regMat(copperPack.material);
   const ventDark = regMat(
-    new THREE.MeshStandardMaterial({ color: 0x566862, roughness: 0.65, metalness: 0.35 })
+    new THREE.MeshStandardMaterial({ color: 0x4b5e5a, roughness: 0.58, metalness: 0.42, envMapIntensity: 1.2 })
   );
   const jumpPadGlow = regMat(
     new THREE.MeshStandardMaterial({

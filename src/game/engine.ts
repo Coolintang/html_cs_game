@@ -2,7 +2,6 @@
 import {field,callout,groundPlanner} from './SkyportMaps.mjs';
 import {Footwork} from './SkyportMotion.mjs';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildArenaMap,
   type AabbCollider,
@@ -20,8 +19,17 @@ import {
 import { audioEngine } from './audio';
 import { createCombatEntity, type CombatEntity } from './entities';
 import { createArenaMaterials, type ArenaMaterials } from './materials';
-import { buildBerth4PmremEnv } from './berth4Atmosphere';
-import { buildAtmosphericPmremEnv } from './realisticPbr';
+import { RenderPipeline } from './rendering/RenderPipeline';
+import { legacyPresetToPatch, QUALITY_TIER_LABELS } from './rendering/QualityManager';
+import type { EnvironmentBuildHandle } from './rendering/EnvironmentBuilder';
+import {
+  DEFAULT_DEBUG_TOGGLES,
+  type BenchmarkResult,
+  type DebugRenderToggles,
+  type GraphicsSettings,
+  type PerformanceSnapshot,
+  type QualityTier,
+} from './rendering/types';
 import {
   EXTRACTION_CONFIG,
   MAP_EXTRACTION_BLUEPRINTS,
@@ -274,14 +282,12 @@ export class CSGameEngine {
   private camera!: THREE.PerspectiveCamera;
   private viewmodelScene!: THREE.Scene;
   private viewmodelCamera!: THREE.PerspectiveCamera;
-  private vmSunLight!: THREE.DirectionalLight;
-  private vmHemiLight!: THREE.HemisphereLight;
-  private sunLight!: THREE.DirectionalLight;
-  private rimLight!: THREE.DirectionalLight;
-  private hemiLight!: THREE.HemisphereLight;
-  private envTexture: THREE.Texture | null = null;
-  private mapEnvTextures = new Map<string, THREE.Texture>();
+  private renderPipeline: RenderPipeline | null = null;
+  private envHandle: EnvironmentBuildHandle | null = null;
   private isSoftwareGl = false;
+  private weaponLagX = 0;
+  private weaponLagY = 0;
+  private lastRenderTimeMs = 0;
 
   private mats: ArenaMaterials | null = null;
   private arenaDispose: (() => void) | null = null;
@@ -736,53 +742,28 @@ export class CSGameEngine {
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(75, w / Math.max(1, h), 0.12, 360);
+    this.camera = new THREE.PerspectiveCamera(78, w / Math.max(1, h), 0.12, 520);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Dedicated viewmodel pass with 58deg natural FPS FOV & RoomEnvironment IBL for crisp PBR guns
+    // Dedicated viewmodel pass with 58deg natural FPS FOV & synced 3-point PBR lighting
     this.viewmodelScene = new THREE.Scene();
-    this.viewmodelCamera = new THREE.PerspectiveCamera(58, w / Math.max(1, h), 0.03, 10);
+    this.viewmodelCamera = new THREE.PerspectiveCamera(58, w / Math.max(1, h), 0.03, 12);
     this.viewmodelScene.add(this.viewmodelCamera);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
-    roomEnv.dispose();
-    this.scene.environment = this.envTexture;
-    this.viewmodelScene.environment = this.envTexture;
-    pmrem.dispose();
+    // Modular AAA RenderPipeline (HDR EffectComposer, LightingManager, QualityManager, GPU Benchmark, PerfMonitor)
+    this.renderPipeline = new RenderPipeline(
+      this.container,
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.viewmodelScene,
+      this.viewmodelCamera,
+      (settings, toggles) => this.handleGraphicsSettingsApplied(settings, toggles),
+    );
+    this.isSoftwareGl = this.renderPipeline.caps.isSoftwareGl;
 
-    // Saltline light: tide sky, copper rim, linen sun
-    this.hemiLight = new THREE.HemisphereLight(0xb7e4ea, 0x6e7a72, 0.95);
-    this.scene.add(this.hemiLight);
-
-    this.sunLight = new THREE.DirectionalLight(0xfff3e0, 1.72);
-    this.sunLight.position.set(48, 72, 34);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.camera.near = 12;
-    this.sunLight.shadow.camera.far = 170;
-    const d = 98;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.028;
-    this.scene.add(this.sunLight);
-
-    this.rimLight = new THREE.DirectionalLight(0xe08a4a, 0.42);
-    this.rimLight.position.set(-42, 34, -46);
-    this.scene.add(this.rimLight);
-
-    // Synced warm Windpost lighting for dedicated PBR viewmodel scene
-    this.vmHemiLight = new THREE.HemisphereLight(0xdcf2ff, 0x8d7b5e, 1.12);
-    this.viewmodelScene.add(this.vmHemiLight);
-    this.vmSunLight = new THREE.DirectionalLight(0xfff6dc, 1.85);
-    this.vmSunLight.position.set(2.2, 3.8, 2.4);
-    this.viewmodelScene.add(this.vmSunLight);
-
-    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.mats = createArenaMaterials(maxAniso);
 
     // Pre-allocate vivid 3D beaded grenade trajectory preview objects
@@ -825,7 +806,7 @@ export class CSGameEngine {
     this.weaponRig.setHeldItem('usps');
     this.weaponRig.pivot.visible = false;
 
-    this.applyQuality('auto');
+    this.renderPipeline.applyCurrentSettings();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -910,60 +891,33 @@ export class CSGameEngine {
     this.spawnPoints = arena.spawnPoints;
     this.footwork.reset(); this.planner08=groundPlanner(mapId,arena.colliders,arena.ramps);
     this.arenaDispose = arena.dispose;
+    this.envHandle = arena.environmentHandle ?? null;
 
-    this.scene.background = new THREE.Color(arena.skyColor);
-    this.scene.fog = new THREE.FogExp2(arena.fogColor, arena.fogDensity);
-    this.sunLight.color.setHex(arena.sunColor);
-    this.sunLight.intensity = arena.sunIntensity;
-    this.hemiLight.color.setHex(arena.hemiSky);
-    this.hemiLight.groundColor.setHex(arena.hemiGround);
-    this.hemiLight.intensity = arena.hemiIntensity ?? 0.95;
-
-    if (arena.useStormPmrem && this.renderer) {
-      let tex = this.mapEnvTextures.get('berth4');
-      if (!tex) {
-        tex = buildBerth4PmremEnv(this.renderer);
-        this.mapEnvTextures.set('berth4', tex);
-      }
-      this.scene.environment = tex;
-      this.viewmodelScene.environment = tex;
-      this.renderer.toneMappingExposure = 1.06;
-    } else if (arena.skyPresetKey && this.renderer) {
-      let tex = this.mapEnvTextures.get(arena.skyPresetKey);
-      if (!tex) {
-        tex = buildAtmosphericPmremEnv(this.renderer, arena.skyPresetKey);
-        this.mapEnvTextures.set(arena.skyPresetKey, tex);
-      }
-      this.scene.environment = tex;
-      this.viewmodelScene.environment = tex;
-      this.renderer.toneMappingExposure = arena.skyPresetKey === 'mirage' ? 1.04 : 1.0;
+    if (this.renderPipeline) {
+      this.renderPipeline.applyMapAtmosphere(
+        {
+          skyColor: arena.skyColor,
+          fogColor: arena.fogColor,
+          fogDensity: arena.fogDensity,
+          sunColor: arena.sunColor,
+          sunIntensity: arena.sunIntensity,
+          hemiSky: arena.hemiSky,
+          hemiGround: arena.hemiGround,
+          hemiIntensity: arena.hemiIntensity,
+          sunDir: arena.sunDir,
+          useStormPmrem: arena.useStormPmrem,
+          skyPresetKey: arena.skyPresetKey,
+        },
+        arena.mapWarmth ?? 0.06,
+      );
+      this.handleGraphicsSettingsApplied(
+        this.renderPipeline.getSettings(),
+        this.renderPipeline.getDebugToggles(),
+      );
     } else {
-      this.scene.environment = this.envTexture;
-      this.viewmodelScene.environment = this.envTexture;
-      if (this.renderer) this.renderer.toneMappingExposure = 0.96;
+      this.scene.background = new THREE.Color(arena.skyColor);
+      this.scene.fog = new THREE.FogExp2(arena.fogColor, arena.fogDensity);
     }
-
-    if (arena.sunDir) {
-      this.sunLight.position.copy(arena.sunDir).multiplyScalar(118);
-      this.sunLight.shadow.camera.near = 10;
-      this.sunLight.shadow.camera.far = 260;
-      this.sunLight.shadow.camera.updateProjectionMatrix();
-      this.rimLight.color.setHex(arena.useStormPmrem ? 0x4b6a8a : 0x8da6c2);
-      this.rimLight.intensity = arena.useStormPmrem ? 0.28 : 0.34;
-    } else {
-      this.sunLight.position.set(48, 72, 34);
-      this.sunLight.shadow.camera.near = 12;
-      this.sunLight.shadow.camera.far = 170;
-      this.sunLight.shadow.camera.updateProjectionMatrix();
-      this.rimLight.color.setHex(0xe08a4a);
-      this.rimLight.intensity = 0.42;
-    }
-
-    this.vmSunLight?.color.setHex(arena.sunColor);
-    this.vmHemiLight?.color.setHex(arena.hemiSky);
-    this.vmHemiLight?.groundColor.setHex(arena.hemiGround);
-    if (this.vmHemiLight) this.vmHemiLight.intensity = arena.useStormPmrem ? 0.92 : 1.05;
-    if (this.vmSunLight) this.vmSunLight.intensity = arena.useStormPmrem ? 2.15 : 1.95;
 
     const pSpawn = this.pickSpawnForTeam(this.player.team);
     this.player.pos.copy(this.findSafePosition(pSpawn.pos.x, pSpawn.pos.y, pSpawn.pos.z));
@@ -1898,64 +1852,144 @@ export class CSGameEngine {
     this.emitHud(true);
   }
 
-  public applyQuality(preset: QualityPreset) {
-    this.quality = preset;
-    if (!this.renderer || !this.camera || !this.sunLight) return;
+  private handleGraphicsSettingsApplied(settings: GraphicsSettings, toggles: DebugRenderToggles) {
+    this.envHandle?.applyQuality(settings, toggles);
 
-    const vw = this.container.clientWidth || window.innerWidth;
-    const vh = this.container.clientHeight || window.innerHeight;
-
-    if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
-      const swScale08 = preset === 'auto' ? Math.min(1,800/vw,480/vh) : 1;
-      this.renderer.setSize(Math.round(vw*swScale08),Math.round(vh*swScale08),false);
-    } else if (preset === 'auto') {
-      // Auto quality: memory-lean defaults (iOS <=960x600, touch <=1152x648, desktop <=1600x900)
-      const maxDpr = this.isIOS ? 1.0 : this.isTouchDevice ? 1.15 : 1.25;
-      const maxW = this.isIOS ? 960 : this.isTouchDevice ? 1152 : 1600;
-      const maxH = this.isIOS ? 600 : this.isTouchDevice ? 648 : 900;
-      const minW = this.isTouchDevice ? 420 : 640;
-      const minH = this.isTouchDevice ? 280 : 360;
-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-      const rawW = Math.round(vw * dpr);
-      const rawH = Math.round(vh * dpr);
-      const scale = Math.min(1, maxW / Math.max(1, rawW), maxH / Math.max(1, rawH));
-      this.renderer.setPixelRatio(1);
-      this.renderer.setSize(
-        Math.max(minW, Math.round(rawW * scale)),
-        Math.max(minH, Math.round(rawH * scale)),
-        false
+    // Sync texture anisotropy across shared arena materials based on textureResolution
+    if (this.mats && this.renderer) {
+      const capAniso = this.renderer.capabilities.getMaxAnisotropy();
+      const targetAniso = Math.min(
+        capAniso,
+        settings.textureResolution >= 4096
+          ? 16
+          : settings.textureResolution >= 2048
+            ? 8
+            : settings.textureResolution >= 1024
+              ? 4
+              : 1,
       );
-      const shadowRes = this.isTouchDevice ? 512 : 1024;
-      this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-    } else if (preset === '4k') {
-      this.renderer.setPixelRatio(1);
-      this.renderer.setSize(2560, 1440, false);
-      this.sunLight.shadow.mapSize.set(2048, 2048);
-    } else if (preset === '1080p') {
-      this.renderer.setPixelRatio(1);
-      this.renderer.setSize(1920, 1080, false);
-      this.sunLight.shadow.mapSize.set(1024, 1024);
-    } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      this.renderer.setSize(vw, vh, false);
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      for (const val of Object.values(this.mats)) {
+        if (val && typeof val === 'object' && 'isMaterial' in val) {
+          const mat = val as THREE.MeshStandardMaterial;
+          if (mat.map && mat.map.anisotropy !== targetAniso) {
+            mat.map.anisotropy = targetAniso;
+            mat.map.needsUpdate = true;
+          }
+          if (mat.normalMap && mat.normalMap.anisotropy !== targetAniso) {
+            mat.normalMap.anisotropy = targetAniso;
+            mat.normalMap.needsUpdate = true;
+          }
+        }
+      }
     }
 
-    const aspect = vw / Math.max(1, vh);
-    this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
-    if (this.viewmodelCamera) {
-      this.viewmodelCamera.aspect = aspect;
-      this.viewmodelCamera.updateProjectionMatrix();
+    // Apply F8 debug isolation to berth4 harbor water/rain & atmospheric motes
+    for (let i = 0; i < this.animatedProps.length; i++) {
+      const prop = this.animatedProps[i];
+      if (prop.userData.anim === 'berth4Sea') {
+        prop.visible = toggles.water;
+      } else if (prop.userData.anim === 'berth4Rain' || prop.userData.anim === 'rain' || prop.userData.anim === 'drift') {
+        prop.visible = toggles.particles;
+      }
     }
 
-    if (this.sunLight.shadow.map) {
-      this.sunLight.shadow.map.dispose();
-      this.sunLight.shadow.map = null;
+    if (this.camera && this.loadout.scopeLevel === 0) {
+      this.camera.fov = settings.fov;
+      this.camera.updateProjectionMatrix();
     }
 
     this.emitHud(true);
+  }
+
+  public applyQuality(preset: QualityPreset) {
+    this.quality = preset;
+    if (!this.renderPipeline) return;
+    if (preset === 'auto') {
+      this.renderPipeline.applyPreset('auto');
+    } else {
+      const patch = legacyPresetToPatch(preset);
+      this.renderPipeline.updateSettings(patch, false);
+    }
+    this.emitHud(true);
+  }
+
+  public getGraphicsSettings(): GraphicsSettings | null {
+    return this.renderPipeline ? this.renderPipeline.getSettings() : null;
+  }
+
+  public applyGraphicsPreset(tier: QualityTier): GraphicsSettings | null {
+    if (!this.renderPipeline) return null;
+    const s = this.renderPipeline.applyPreset(tier);
+    this.quality =
+      tier === 'auto'
+        ? 'auto'
+        : s.resolutionMode === '2160p'
+          ? '4k'
+          : s.resolutionMode === '1080p'
+            ? '1080p'
+            : 'native';
+    this.emitHud(true);
+    return s;
+  }
+
+  public updateGraphicsSettings(
+    patch: Partial<GraphicsSettings>,
+    markCustom = true,
+  ): GraphicsSettings | null {
+    if (!this.renderPipeline) return null;
+    const s = this.renderPipeline.updateSettings(patch, markCustom);
+    this.quality =
+      s.preset === 'auto'
+        ? 'auto'
+        : s.resolutionMode === '2160p'
+          ? '4k'
+          : s.resolutionMode === '1080p'
+            ? '1080p'
+            : 'native';
+    this.emitHud(true);
+    return s;
+  }
+
+  public resetGraphicsSettings(): GraphicsSettings | null {
+    if (!this.renderPipeline) return null;
+    const s = this.renderPipeline.resetSettings();
+    this.quality = 'auto';
+    this.emitHud(true);
+    return s;
+  }
+
+  public runGraphicsBenchmark(applyRecommended = true): BenchmarkResult | null {
+    if (!this.renderPipeline) return null;
+    const res = this.renderPipeline.runAutoBenchmark(applyRecommended);
+    this.emitHud(true);
+    return res;
+  }
+
+  public getBenchmarkResult(): BenchmarkResult | null {
+    return this.renderPipeline ? this.renderPipeline.getBenchmarkResult() : null;
+  }
+
+  public getDebugToggles(): DebugRenderToggles {
+    return this.renderPipeline ? this.renderPipeline.getDebugToggles() : { ...DEFAULT_DEBUG_TOGGLES };
+  }
+
+  public setDebugToggles(patch: Partial<DebugRenderToggles>): DebugRenderToggles {
+    if (!this.renderPipeline) return { ...DEFAULT_DEBUG_TOGGLES, ...patch };
+    return this.renderPipeline.setDebugToggles(patch);
+  }
+
+  public getPerformanceSnapshot(): PerformanceSnapshot | null {
+    if (!this.renderPipeline) return null;
+    const activeParticles =
+      this.impacts.length +
+      this.tracers.length +
+      this.shellCasings.length +
+      this.smokeClouds.length +
+      this.fireZones.length;
+    return this.renderPipeline.getPerformanceSnapshot({
+      activeParticles,
+      pingMs: this.pingMs,
+    });
   }
 
   public setSensitivity(val: number) {
@@ -2766,6 +2800,7 @@ export class CSGameEngine {
     };
 
     this.ws.onmessage = (event) => {
+      this.renderPipeline?.perf.recordNetRx();
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -3382,6 +3417,7 @@ export class CSGameEngine {
   private sendWs(payload: object) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
+      this.renderPipeline?.perf.recordNetTx();
     }
   }
 
@@ -3652,9 +3688,11 @@ export class CSGameEngine {
   }
 
   private updatePhysics(dt: number) {
-    // Animate portals, jump pads, pollen motes, and Berth 04 storm-dawn shaders
+    // Animate portals, jump pads, coastal steampunk vista, wind vegetation, and Berth 04 shaders
     const elapsedSec = performance.now() * 0.001;
     const animT = elapsedSec * 3;
+    const envAnimEnabled = this.renderPipeline ? this.renderPipeline.getSettings().environmentAnimation : true;
+    this.envHandle?.update(dt, elapsedSec, envAnimEnabled);
     if (this.mapId === 'berth4' && this.mats?.berth4Ground?.userData?.wetUniforms) {
       this.mats.berth4Ground.userData.wetUniforms.uTime.value = elapsedSec;
     }
@@ -3785,8 +3823,9 @@ export class CSGameEngine {
         Math.sin(this.lobbyAngle) * radius
       );
       this.camera.lookAt(0, 2.2, 0);
-      if (Math.abs(this.camera.fov - 75) > 0.1) {
-        this.camera.fov = 75;
+      const userFov = this.renderPipeline ? this.renderPipeline.getSettings().fov : 78;
+      if (Math.abs(this.camera.fov - userFov) > 0.1) {
+        this.camera.fov = userFov;
         this.camera.updateProjectionMatrix();
       }
       return;
@@ -3799,8 +3838,9 @@ export class CSGameEngine {
     if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
 
     this.fovImpulse = THREE.MathUtils.damp(this.fovImpulse, 0, 7.5, dt);
+    const userHipFov = this.renderPipeline ? this.renderPipeline.getSettings().fov : 78;
     const baseFov =
-      this.loadout.scopeLevel === 2 ? 16 : this.loadout.scopeLevel === 1 ? 32 : 75;
+      this.loadout.scopeLevel === 2 ? 16 : this.loadout.scopeLevel === 1 ? 32 : userHipFov;
     const targetFov = this.loadout.scopeLevel > 0 ? baseFov : baseFov + this.fovImpulse + this.footwork.fov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 20, dt);
@@ -4358,16 +4398,31 @@ export class CSGameEngine {
         }
       }
 
+      // Spring-damped weapon turn inertia + subtle breathing cadence
+      this.weaponLagX = THREE.MathUtils.damp(this.weaponLagX, 0, 12, dt);
+      this.weaponLagY = THREE.MathUtils.damp(this.weaponLagY, 0, 12, dt);
+      const breathIdleY = isMoving ? 0 : Math.sin(t * 0.28) * 0.0028;
+      const breathIdleX = isMoving ? 0 : Math.cos(t * 0.14) * 0.0016;
+
       // Keep weapon visibly aimed forward when firing mid-roll
       const rollAimBlend = fw.blocked && (this.mouseDown || sinceShotMs < 240) ? 0.36 : 1;
       // Counter-translate the camera-space pivot as the receiver turns toward the player.
       const inspectingGun = !isKnife && this.loadout.activeSlot !== 4 && !this.weaponCtrl.isReloading();
       const inspect = inspectingGun ? inspectPhase : 0;
-      const targetX = Math.cos(t) * swayAmt + reloadPosX - strafeInput * 0.012 + inspect * 0.205;
+      const targetX =
+        Math.cos(t) * swayAmt +
+        breathIdleX +
+        reloadPosX -
+        strafeInput * 0.012 +
+        this.weaponLagX * 0.018 +
+        inspect * 0.205;
       const targetY =
-        inspect * 0.02 + Math.abs(Math.sin(t)) * swayAmt +
+        inspect * 0.02 +
+        Math.abs(Math.sin(t)) * swayAmt +
+        breathIdleY +
         this.loadout.equipOffset -
         this.landingDip * 0.55 +
+        this.weaponLagY * 0.015 +
         reloadPosY -
         (this.loadout.grenadeCharging === 'low' ? 0.05 : 0);
       const targetZ = chargePull + reloadPosZ - inspect * 0.08;
@@ -4375,19 +4430,25 @@ export class CSGameEngine {
       this.weaponRig.pivot.position.y = THREE.MathUtils.damp(this.weaponRig.pivot.position.y, targetY + fw.drop * rollAimBlend, 15, dt);
       this.weaponRig.pivot.position.z = THREE.MathUtils.damp(this.weaponRig.pivot.position.z, targetZ + fw.pull * rollAimBlend, 16, dt);
 
-      const targetRotX = this.weaponCtrl.isReloading()
-        ? reloadRotX
-        : isKnife
-          ? 0
-          : inspectPhase * (inspectingGun ? 0.12 : 0.24);
-      const targetRotY = this.weaponCtrl.isReloading()
-        ? reloadRotY
-        : isKnife
-          ? 0
-          : inspectPhase * (inspectingGun ? 0.74 : -0.52);
-      const targetRotZ = this.weaponCtrl.isReloading()
-        ? reloadRotZ
-        : (isKnife ? 0 : inspectPhase * (inspectingGun ? -0.10 : 0.36)) - strafeInput * 0.04;
+      const targetRotX =
+        (this.weaponCtrl.isReloading()
+          ? reloadRotX
+          : isKnife
+            ? 0
+            : inspectPhase * (inspectingGun ? 0.12 : 0.24)) +
+        this.weaponLagY * 0.055;
+      const targetRotY =
+        (this.weaponCtrl.isReloading()
+          ? reloadRotY
+          : isKnife
+            ? 0
+            : inspectPhase * (inspectingGun ? 0.74 : -0.52)) +
+        this.weaponLagX * 0.075;
+      const targetRotZ =
+        (this.weaponCtrl.isReloading()
+          ? reloadRotZ
+          : (isKnife ? 0 : inspectPhase * (inspectingGun ? -0.10 : 0.36)) - strafeInput * 0.04) -
+        this.weaponLagX * 0.06;
       this.weaponRig.pivot.rotation.x = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.x, targetRotX + fw.pitch * rollAimBlend, 13, dt);
       this.weaponRig.pivot.rotation.y = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.y, targetRotY, 11, dt);
       this.weaponRig.pivot.rotation.z = THREE.MathUtils.damp(this.weaponRig.pivot.rotation.z, targetRotZ + fw.cant * rollAimBlend, 11, dt);
@@ -5464,6 +5525,12 @@ export class CSGameEngine {
       this.weaponRig.pivot.rotation.x =
         spec.kind === 'shotgun' || spec.kind === 'sniper' ? 0.2 : 0.13;
       this.weaponRig.triggerMuzzleFlash(Boolean(spec.silenced));
+      if (this.renderPipeline) {
+        const flashPos = this.camera.position
+          .clone()
+          .addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()), 0.9);
+        this.renderPipeline.lighting.triggerWorldMuzzleFlash(flashPos, Boolean(spec.silenced));
+      }
     }
 
     // 1. Compute deterministic angular spray offset from pre-shot pattern (aspect-ratio independent!)
@@ -6555,12 +6622,19 @@ export class CSGameEngine {
     kind: 'wall' | 'body' | 'head' = 'wall',
     surface: SurfaceMaterial = 'stone'
   ) {
+    if (this.renderPipeline && !this.renderPipeline.getDebugToggles().particles) {
+      return;
+    }
+    const particleTier = this.renderPipeline?.getSettings().particleQuality ?? 'high';
+    const particleScale =
+      particleTier === 'high' ? 1.15 : particleTier === 'medium' ? 0.78 : 0.45;
+
     const nrm = normal ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
     const isHead = kind === 'head';
     const isEntity = kind === 'body' || kind === 'head';
 
     // Separate transient particle quota vs persistent decal quota so decals NEVER starve new sparks
-    while (this.countImpacts(false) >= MAX_TRANSIENT_IMPACTS - 10) {
+    while (this.countImpacts(false) >= MAX_TRANSIENT_IMPACTS - 12) {
       this.evictOldestImpact(false);
     }
 
@@ -6606,19 +6680,20 @@ export class CSGameEngine {
     });
 
     // 2. Directional flying sparks / glass shards / wood splinters / stone chips along surface normal
-    const sparkCount = isHead
+    const baseSparkCount = isHead
       ? 9
       : isEntity
         ? 7
         : surface === 'glass'
           ? 8
           : surface === 'metal'
-            ? 7
+            ? 8
             : surface === 'wood'
-              ? 5
+              ? 6
               : surface === 'grass'
-                ? 3
-                : 4;
+                ? 4
+                : 5;
+    const sparkCount = Math.max(2, Math.round(baseSparkCount * particleScale));
     const sparkHex = isHead
       ? 0xff6e38
       : isEntity
@@ -7378,16 +7453,9 @@ export class CSGameEngine {
       ? 0
       : Math.max(0, Math.ceil((this.player.respawnEndsAt - now) / 1000));
 
-    const resLabel =
-      this.quality === 'auto'
-        ? this.isTouchDevice
-          ? '自动流畅 (≤720p 移动)'
-          : '自动流畅 (≤1080p)'
-        : this.quality === '4k'
-          ? '4K UHD (3840×2160)'
-          : this.quality === '1080p'
-            ? '1080p FHD'
-            : 'Native';
+    const resLabel = this.renderPipeline
+      ? `${QUALITY_TIER_LABELS[this.renderPipeline.getSettings().preset]} · ${this.renderPipeline.getResolutionLabel()}`
+      : 'Native';
 
     const activeWeaponKey = this.getActiveWeaponKey();
     const ammo = activeWeaponKey ? this.loadout.ammo[activeWeaponKey] : 0;
@@ -7549,6 +7617,15 @@ export class CSGameEngine {
     const tick = () => {
       if (this.disposed || !this.renderer) return;
       const now = performance.now();
+
+      // Optional FPS cap pacing (desktop / battery saver)
+      const fpsCap = this.renderPipeline ? this.renderPipeline.getSettings().fpsCap : 0;
+      if (!this.isSoftwareGl && fpsCap > 0 && now - this.lastRenderTimeMs < 1000 / fpsCap - 1.5) {
+        this.frameId = requestAnimationFrame(tick);
+        return;
+      }
+      this.lastRenderTimeMs = now;
+
       const rawDeltaMs = Math.max(1, now - this.lastTickMs);
       const dt = Math.min(0.05, rawDeltaMs / 1000);
       this.lastTickMs = now;
@@ -7559,18 +7636,25 @@ export class CSGameEngine {
       this.updateEntities(dt);
       this.updateEffects(dt);
 
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.camera);
-      if (this.weaponRig && this.weaponRig.pivot.visible) {
-        this.renderer.clearDepth();
-        this.renderer.render(this.viewmodelScene, this.viewmodelCamera);
-      }
-
-      this.fpsFrames += 1;
-      if (now - this.fpsWindowStart >= 500) {
-        this.currentFps = Math.round((this.fpsFrames * 1000) / (now - this.fpsWindowStart));
-        this.fpsFrames = 0;
-        this.fpsWindowStart = now;
+      const showVm = Boolean(this.weaponRig && this.weaponRig.pivot.visible);
+      if (this.renderPipeline) {
+        const focusX = this.playMode === 'playing' ? this.player.pos.x : 0;
+        const focusZ = this.playMode === 'playing' ? this.player.pos.z : 0;
+        this.renderPipeline.renderFrame(dt, rawDeltaMs, now * 0.001, focusX, focusZ, showVm);
+        this.currentFps = this.renderPipeline.perf.getFps();
+      } else {
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.camera);
+        if (showVm) {
+          this.renderer.clearDepth();
+          this.renderer.render(this.viewmodelScene, this.viewmodelCamera);
+        }
+        this.fpsFrames += 1;
+        if (now - this.fpsWindowStart >= 500) {
+          this.currentFps = Math.round((this.fpsFrames * 1000) / (now - this.fpsWindowStart));
+          this.fpsFrames = 0;
+          this.fpsWindowStart = now;
+        }
       }
 
       this.emitHud(false);
@@ -7621,6 +7705,8 @@ export class CSGameEngine {
     this.player.yaw -= e.movementX * sens;
     this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - e.movementY * sens, -1.48, 1.48);
     this.aimTurnRate = Math.min(4.5, this.aimTurnRate + Math.hypot(e.movementX, e.movementY) * sens * 14);
+    this.weaponLagX = THREE.MathUtils.clamp(this.weaponLagX - e.movementX * sens * 2.2, -1.2, 1.2);
+    this.weaponLagY = THREE.MathUtils.clamp(this.weaponLagY + e.movementY * sens * 2.2, -1.0, 1.0);
   };
 
   private handleMouseDown = (e: MouseEvent) => {
@@ -7853,6 +7939,10 @@ export class CSGameEngine {
 
   private handleResize = () => {
     if (!this.renderer || !this.camera) return;
+    if (this.renderPipeline) {
+      this.renderPipeline.resize();
+      return;
+    }
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     const aspect = w / Math.max(1, h);
@@ -7862,11 +7952,7 @@ export class CSGameEngine {
       this.viewmodelCamera.aspect = aspect;
       this.viewmodelCamera.updateProjectionMatrix();
     }
-    if (this.quality === 'auto') {
-      this.applyQuality('auto');
-    } else if (this.quality === 'native' || this.isSoftwareGl) {
-      this.renderer.setSize(w, h, false);
-    }
+    this.renderer.setSize(w, h, false);
   };
 
   private handleContextLost = (e: Event) => {
@@ -7877,6 +7963,7 @@ export class CSGameEngine {
 
   private handleContextRestored = () => {
     this.webglError = null;
+    this.renderPipeline?.applyCurrentSettings();
     this.emitHud(true);
   };
 
@@ -7999,10 +8086,10 @@ export class CSGameEngine {
     this.clearExtractionObjects();
     this.weaponRig?.dispose();
     this.arenaDispose?.();
+    this.envHandle = null;
     this.mats?.dispose();
-    this.envTexture?.dispose();
-    this.mapEnvTextures.forEach((t) => t.dispose());
-    this.mapEnvTextures.clear();
+    this.renderPipeline?.dispose();
+    this.renderPipeline = null;
 
     if (this.renderer) {
       const canvas = this.renderer.domElement;
