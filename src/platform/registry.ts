@@ -1,8 +1,10 @@
 import type { MapId } from '../game/types';
+import type { MobilePresetKind } from './mobile';
 
 export type GameCategory = 'fps' | 'training' | 'action' | 'fitness';
 export type GameStatus = 'playable' | 'coming_soon';
 export type GameLaunchMode = 'react' | 'iframe';
+export type GameMobileSupport = 'unified-pad' | 'touch-native' | 'iframe-pad';
 
 export interface GameModuleDef {
   id: string;
@@ -16,6 +18,10 @@ export interface GameModuleDef {
   playersLabel: string;
   launchMode: GameLaunchMode;
   iframeSrc?: string;
+  /** 手机端触屏适配方式：统一虚拟手柄 / 原生触控界面 / iframe 桥接手柄 */
+  mobileSupport: GameMobileSupport;
+  /** 可选预设：iframe 游戏声明后将自动挂载平台虚拟手柄并通过 postMessage 转发输入 */
+  mobilePreset?: MobilePresetKind;
   accentHex: string;
   artTheme: 'saltline' | 'range' | 'tank' | 'starlight' | 'glute';
   highlights: string[];
@@ -26,9 +32,13 @@ export interface GameModuleDef {
 /**
  * 盐线游戏平台 · 统一游戏注册中心
  *
- * 后续接入新游戏只需两步：
- * 1) 原生 React / Three.js / Canvas 游戏：在 `src/games/<id>/` 创建入口组件，在 `src/App.tsx` 挂载分支，并在下方注册；
- * 2) 独立 HTML5 / WebGL 单文件游戏：将构建产物放入 `public/assets/...`，设置 `launchMode: 'iframe'` 与 `iframeSrc` 即可接入。
+ * 后续接入新游戏（含手机端触屏适配）只需两步：
+ * 1) 原生 React / Three.js / Canvas 游戏：
+ *    在 `src/games/<id>/` 创建入口组件，引入 `UnifiedMobileControls` 传入声明式 `MobileControlProfile`
+ *    即可自动获得多点触控摇杆、划屏瞄准、拖拽自定义键位、横竖屏布局持久化与全局开关同步；
+ * 2) 独立 HTML5 / WebGL 单文件游戏：
+ *    设置 `launchMode: 'iframe'`、`iframeSrc` 与 `mobilePreset: 'fps' | 'flight' | 'vehicle' | 'arcade'`，
+ *    平台自动叠加统一虚拟手柄并通过 `window.addEventListener('message')` 发送 `source: 'saltline-mobile-pad'` 输入事件。
  */
 export const PLATFORM_GAMES: GameModuleDef[] = [
   {
@@ -43,13 +53,15 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     status: 'playable',
     playersLabel: '1–16 人联机 / AI 守卫',
     launchMode: 'react',
+    mobileSupport: 'unified-pad',
+    mobilePreset: 'fps',
     accentHex: '#ffcf6b',
     artTheme: 'saltline',
     featuredMapId: 'berth4',
     highlights: [
       '全 4 张地图升级写实大气光影与程序化微凹凸 PBR 画质',
       '暴雨晨光「暗雨四号泊位」· 东岸敞开海景与动态积水涟漪',
-      '开镜按住 Shift 3 秒屏息稳准 · 4 人小队搜打撤 · 木箱穿射',
+      '支持自定义手机触屏键位 · 开镜屏息 · 4 人小队搜打撤',
     ],
   },
   {
@@ -58,18 +70,20 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     englishTitle: 'SALTLINE AIM LAB',
     subtitle: '定位速射 · 移动跟枪 · 屏息狙击 · 18M 自由压枪墙',
     description:
-      '现已正式开放！完全复用写实 PBR 枪械模型、CS 弹道曲线与开镜 Shift 3 秒屏息物理，内置 4 大专项训练模式与 6 款主战武器，本地持久记录各模式最高分与爆头率。',
+      '现已正式开放！完全复用写实 PBR 枪械模型、CS 弹道曲线与开镜 Shift 3 秒屏息物理，内置 4 大专项训练模式与 6 款主战武器，支持手机划屏瞄准、开镜屏息与自定义键位布局。',
     category: 'training',
     categoryLabel: '技巧训练',
     status: 'playable',
     playersLabel: '单人 3D 靶场训练',
     launchMode: 'react',
+    mobileSupport: 'unified-pad',
+    mobilePreset: 'aim',
     accentHex: '#7ae8bd',
     artTheme: 'range',
     highlights: [
       '定位速射 / 移动跟枪 / 屏息狙击 / 自由压枪四大模式',
-      '支持 1–6 键秒切 AK-47、M4A1-S、AWP、SSG 08、沙鹰与 USP-S',
-      '18M 实弹弹道墙留痕（C 键清靶），退出自动回收 WebGL 显存',
+      '支持 1–6 键或触屏一键切枪 · 划屏跟枪 · 开镜屏息射击',
+      '18M 实弹弹道墙留痕（C 键/触屏清靶），退出自动回收 WebGL 显存',
     ],
   },
   {
@@ -78,17 +92,19 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     englishTitle: 'SALTLINE TANK BATTLE',
     subtitle: '第一/第三视角切换 · 写实99A主战坦克 · 大型三线复合战场',
     description:
-      '现已正式开放！驾驶 18+ 部件精雕写实主战坦克（楔形反应装甲、14 负重轮、动态滚动履带与 125mm 滑膛炮），在西侧城镇巷战、中路山脊卖头与东侧河谷包抄三线复合战场上展开 3 波装甲对抗，支持 WASD 驾驶、QE 掉转炮塔、R 装弹、V 键切换第一视角炮手瞄准镜与倾斜装甲跳弹机制。',
+      '现已正式开放！驾驶 18+ 部件精雕写实主战坦克（楔形反应装甲、14 负重轮、动态滚动履带与 125mm 滑膛炮），支持虚拟摇杆驾驶、右屏划动转炮塔、炮手光学瞄准镜与自定义触屏布局。',
     category: 'action',
     categoryLabel: '装甲对抗',
     status: 'playable',
     playersLabel: '3D 装甲战役对抗',
     launchMode: 'react',
+    mobileSupport: 'unified-pad',
+    mobilePreset: 'vehicle',
     accentHex: '#e8954f',
     artTheme: 'tank',
     highlights: [
       '支持第三视角车长跟拍与第一视角炮手光学瞄准镜（2×/4× 变倍与激光测距）',
-      'WASD 驾驶 · QE 独立掉转炮塔 · R 装弹换弹（APFSDS 穿甲弹 / HE 高爆弹）',
+      '虚拟摇杆驾驶 + 划屏精准转炮塔 · APFSDS 穿甲弹 / HE 高爆弹秒切',
       '参考大型网游三线复合地形：西镇巷战、中路卖头山脊、东谷石桥包抄与跳弹判定',
     ],
   },
@@ -98,18 +114,20 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     englishTitle: 'STARLIGHT GUARDIAN',
     subtitle: '失重太空推进 · 战甲/战舰双形态变形 · 红蓝3资源点阵营攻防',
     description:
-      '现已正式开放！置身未来感深空轨道战场，体验推进器预热、失重飘浮与高射速连射打击感；Q/右键无缝切换战甲/战舰双形态，F 键释放各机甲专属击杀充能技能，搭配脉冲炮、等离子光刀、聚焦激光、六管加特林与棱镜阵列，并可摧毁战场中的浮空防御设施与补给浮标。',
+      '现已正式开放！置身未来感深空轨道战场，体验服务器权威深空攻防、资源站开采护航与战甲/战舰双形态变形；现已接入平台统一触屏操控，支持模拟飞行摇杆、拉顶加力、划屏瞄准连射与自定义键位。',
     category: 'action',
     categoryLabel: '星际攻防',
     status: 'playable',
     playersLabel: '红蓝 3D 太空阵营战',
     launchMode: 'react',
+    mobileSupport: 'unified-pad',
+    mobilePreset: 'flight',
     accentHex: '#64c2ef',
     artTheme: 'starlight',
     highlights: [
-      '高射速全自动连射打击感：脉冲子弹炮、等离子光刀波、相控激光、六管加特林与棱镜炮',
-      'Q/右键切换战甲/战舰形态 · F 键释放击杀充能专属技能（群体恢复 / 暴走 / 干扰 / 防御 / 轨道炮）',
-      '红蓝 3 资源点攻防 + 16 座可摧毁浮空建筑（炮塔 / 中继舱 / 补给浮标）残骸爆破',
+      '模拟飞行摇杆 + 划屏瞄准连射 + 独立升降/变形/职能技能/紧急散热触屏按钮',
+      'Q/触屏无缝切换战甲/战舰形态 · F/触屏释放五大机甲专属职能技能',
+      '红蓝 3 资源站开采护航 + 运输艇拦截 + 四大动态星域事件多人同步',
     ],
   },
   {
@@ -118,12 +136,14 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     englishTitle: 'GLUTE & PELVIC RHYTHM TRAINER',
     subtitle: 'NHS / 梅奥权威节拍 · 夹/松文字与音频提示 · 0.5×–2.0× 实时调速',
     description:
-      '现已正式开放！依据 NHS、Mayo Clinic 与 MSKCC 临床康复指南设计，提供入门 3 秒、标准 5 秒、快慢复合、进阶 10 秒、臀桥提臀与自定义六大方案；超大「夹 / 松」动态视觉引导，支持实时调速、节拍声、中文语音播报与本地 7 天打卡记录。',
+      '现已正式开放！依据 NHS、Mayo Clinic 与 MSKCC 临床康复指南设计，提供入门 3 秒、标准 5 秒、快慢复合、进阶 10 秒、臀桥提臀与自定义六大方案；全面优化手机竖屏触控热区、安全区与全屏体验。',
     category: 'fitness',
     categoryLabel: '居家健身',
     status: 'playable',
     playersLabel: '单人每日训练',
     launchMode: 'react',
+    mobileSupport: 'touch-native',
+    mobilePreset: 'none',
     accentHex: '#f07ca8',
     artTheme: 'glute',
     highlights: [

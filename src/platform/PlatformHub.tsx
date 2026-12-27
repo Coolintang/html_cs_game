@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MegaphoneIcon, PlayIcon } from '../components/Icons';
 import type { MapId } from '../game/types';
+import { useGlobalTouchMode, type TouchControlMode } from './mobile';
 import { PLATFORM_GAMES, type GameCategory, type GameModuleDef } from './registry';
 
 interface PlatformHubProps {
@@ -221,6 +222,7 @@ function GameCardArtwork({ theme }: { theme: GameModuleDef['artTheme'] }) {
 export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubProps) {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [previewRoadmapId, setPreviewRoadmapId] = useState<string | null>(null);
+  const { touchMode, setTouchMode, isTouchDevice } = useGlobalTouchMode();
 
   const flagship = PLATFORM_GAMES[0];
   const visibleGames = PLATFORM_GAMES.filter((game) => {
@@ -230,6 +232,11 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
   });
 
   const playableCount = PLATFORM_GAMES.filter((g) => g.status === 'playable').length;
+  const touchModeOptions: Array<{ id: TouchControlMode; label: string }> = [
+    { id: 'auto', label: '自动' },
+    { id: 'on', label: '触屏开' },
+    { id: 'off', label: '触屏关' },
+  ];
 
   return (
     <div
@@ -280,6 +287,27 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="hidden sm:inline-flex items-center rounded-[8px] border border-[#f2ebd8]/16 bg-[#0d1c29] p-0.5"
+              role="group"
+              aria-label="全局触屏虚拟操控开关"
+              title={isTouchDevice ? '已检测到触屏设备，可随时切换全局虚拟手柄模式' : '切换全平台虚拟手柄开关（桌面端可强制开启调试）'}
+            >
+              {touchModeOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTouchMode(opt.id)}
+                  className={`rounded-[6px] px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    touchMode === opt.id
+                      ? 'bg-[#7ae8bd]/22 text-[#83ebc1]'
+                      : 'text-[#9cb1bf] hover:text-[#fff7dd]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={onOpenAnnouncement}
@@ -374,31 +402,52 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
           </div>
         </section>
 
-        {/* Mobile Category Filter Strip */}
-        <div className="flex md:hidden flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'all', label: '全部' },
-              { id: 'playable', label: '可玩' },
-              { id: 'fps', label: '射击' },
-              { id: 'training', label: '靶场' },
-              { id: 'action', label: '装甲/星际' },
-              { id: 'fitness', label: '健身' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`rounded-[7px] border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                filter === tab.id
-                  ? 'border-[#ffcf6b] bg-[#ffcf6b]/18 text-[#ffcf6b]'
-                  : 'border-[#f2ebd8]/15 bg-[#0f1d2a] text-[#b5c7d3]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Mobile Category Filter & Touch Control Mode Strip */}
+        <div className="flex md:hidden flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#f2ebd8]/14 bg-[#0d1b28] px-3 py-2 text-xs">
+            <span className="font-semibold text-[#dce6ec]">手机虚拟触控</span>
+            <div className="inline-flex items-center gap-1">
+              {touchModeOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTouchMode(opt.id)}
+                  className={`min-h-[34px] rounded-[6px] border px-2.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    touchMode === opt.id
+                      ? 'border-[#7ae8bd] bg-[#7ae8bd]/20 text-[#9cf5d2]'
+                      : 'border-[#f2ebd8]/15 bg-[#09131c] text-[#9cb1bf]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: '全部' },
+                { id: 'playable', label: '可玩' },
+                { id: 'fps', label: '射击' },
+                { id: 'training', label: '靶场' },
+                { id: 'action', label: '装甲/星际' },
+                { id: 'fitness', label: '健身' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-[36px] rounded-[7px] border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  filter === tab.id
+                    ? 'border-[#ffcf6b] bg-[#ffcf6b]/18 text-[#ffcf6b]'
+                    : 'border-[#f2ebd8]/15 bg-[#0f1d2a] text-[#b5c7d3]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Game Library Grid */}
@@ -455,12 +504,10 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
                         <span aria-hidden="true">·</span>
                         <span>{game.playersLabel}</span>
                         <span aria-hidden="true">·</span>
-                        <span>
-                          {game.launchMode === 'iframe'
-                            ? '独立 HTML5 沙箱'
-                            : game.category === 'fitness'
-                              ? '科学节拍引擎'
-                              : '原生 3D 引擎'}
+                        <span className="text-[#83ebc1]">
+                          {game.mobileSupport === 'touch-native'
+                            ? '手机触控原生适配'
+                            : '全平台触屏手柄'}
                         </span>
                       </div>
 
@@ -513,11 +560,11 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
               后续接入新作品只需注册清单条目，平台自动接管路由、全屏沙箱与退出内存回收
             </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
             <div className="rounded-[10px] border border-[#f2ebd8]/12 bg-[#0d1924] p-4">
               <div className="font-semibold text-[#ffcf6b]">01. 统一注册清单</div>
               <p className="mt-1.5 leading-relaxed text-[#b9cad6]">
-                所有游戏在注册表中声明元数据、分类、启动模式与默认入口，大厅自动渲染卡片并支持哈希直达链接。
+                所有游戏在注册表中声明元数据、分类、启动模式与触屏预设，大厅自动渲染卡片并支持哈希直达链接。
               </p>
             </div>
             <div className="rounded-[10px] border border-[#f2ebd8]/12 bg-[#0d1924] p-4">
@@ -529,7 +576,13 @@ export function PlatformHub({ onLaunchGame, onOpenAnnouncement }: PlatformHubPro
             <div className="rounded-[10px] border border-[#f2ebd8]/12 bg-[#0d1924] p-4">
               <div className="font-semibold text-[#64c2ef]">03. 按需卸载回收</div>
               <p className="mt-1.5 leading-relaxed text-[#b9cad6]">
-                返回大厅时自动销毁 WebGL 渲染上下文、几何体与纹理缓存，确保低配设备长时间切换游戏保持轻量内存。
+                返回大厅时自动销毁 WebGL 渲染上下文、几何体与纹理缓存，确保手机与低配设备切换游戏保持轻量内存。
+              </p>
+            </div>
+            <div className="rounded-[10px] border border-[#f2ebd8]/12 bg-[#0d1924] p-4">
+              <div className="font-semibold text-[#f07ca8]">04. 统一触屏操控协议</div>
+              <p className="mt-1.5 leading-relaxed text-[#b9cad6]">
+                原生游戏通过声明式配置、iframe 游戏通过预设与 postMessage 协议接入，即刻获得摇杆、划屏瞄准与自定义键位。
               </p>
             </div>
           </div>

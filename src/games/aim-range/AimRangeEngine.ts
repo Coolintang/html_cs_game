@@ -290,6 +290,9 @@ export class AimRangeEngine {
   private dragLooking = false;
   private lastDragX = 0;
   private lastDragY = 0;
+  private touchMoveX = 0;
+  private touchFiring = false;
+  private touchBreathHeld = false;
 
   // Recoil & scope breath-hold state
   private recoilPitch = 0;
@@ -919,6 +922,59 @@ export class AimRangeEngine {
     }
   }
 
+  public setTouchMoveX(x: number) {
+    this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
+  }
+
+  public addTouchLook(dx: number, dy: number) {
+    if (this.finished) return;
+    audioEngine.unlock();
+    const zoomScale = this.scopeLevel === 2 ? 0.34 : this.scopeLevel === 1 ? 0.58 : 1.0;
+    const scale = this.sensitivity * 1.45 * zoomScale;
+    this.yaw = THREE.MathUtils.clamp(this.yaw - dx * scale, -1.05, 1.05);
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * scale, -0.78, 0.78);
+  }
+
+  public setTouchFire(down: boolean) {
+    audioEngine.unlock();
+    this.touchFiring = down;
+    if (down) {
+      this.fireShot();
+    }
+  }
+
+  public toggleTouchScope() {
+    audioEngine.unlock();
+    const w = WEAPONS[this.weaponKey];
+    if (w.canScope) {
+      this.scopeLevel = this.scopeLevel === 0 ? 1 : this.scopeLevel === 1 ? 2 : 0;
+    } else {
+      this.scopeLevel = this.scopeLevel === 0 ? 1 : 0;
+    }
+    if (this.scopeLevel === 0) {
+      this.breathActive = false;
+      this.touchBreathHeld = false;
+    }
+    audioEngine.playScopeZoom(this.scopeLevel);
+    this.emitHud(true);
+  }
+
+  public setTouchBreathHold(down: boolean) {
+    audioEngine.unlock();
+    this.touchBreathHeld = down;
+  }
+
+  public triggerTouchReload() {
+    audioEngine.unlock();
+    this.startReload();
+  }
+
+  public resetTouchInputs() {
+    this.touchMoveX = 0;
+    this.touchFiring = false;
+    this.touchBreathHeld = false;
+  }
+
   private startReload() {
     const w = WEAPONS[this.weaponKey];
     if (this.reloading || this.ammo >= w.magSize) return;
@@ -1154,8 +1210,12 @@ export class AimRangeEngine {
       }
     }
 
-    // Subtle lateral lane strafing (A/D) inside the firing bay
-    const moveDir = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    // Subtle lateral lane strafing (A/D + touch joystick) inside the firing bay
+    const moveDir = THREE.MathUtils.clamp(
+      (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + this.touchMoveX,
+      -1,
+      1,
+    );
     if (moveDir !== 0) {
       this.posX = THREE.MathUtils.clamp(this.posX + moveDir * dt * 4.4, -6.2, 6.2);
     }
@@ -1173,19 +1233,23 @@ export class AimRangeEngine {
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     }
-    if (this.mouseDown && WEAPONS[this.weaponKey].auto && (this.pointerLocked || this.dragLooking)) {
+    if (
+      WEAPONS[this.weaponKey].auto &&
+      ((this.mouseDown && (this.pointerLocked || this.dragLooking)) || this.touchFiring)
+    ) {
       this.fireShot();
     }
 
     // Recoil recovery
     this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, 12, dt);
     this.recoilYaw = THREE.MathUtils.damp(this.recoilYaw, 0, 12, dt);
-    if (!this.mouseDown && this.sprayShots > 0) {
+    if (!this.mouseDown && !this.touchFiring && this.sprayShots > 0) {
       this.sprayShots = Math.max(0, this.sprayShots - dt * 14);
     }
 
-    // Shift 3-second breath-hold stabilization while scoped
-    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    // Shift / Touch 3-second breath-hold stabilization while scoped
+    const shiftHeld =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBreathHeld;
     const wasBreath = this.breathActive;
     if (this.scopeLevel > 0 && shiftHeld && !this.breathCooldown && this.breathRemaining > 0.02) {
       this.breathActive = true;

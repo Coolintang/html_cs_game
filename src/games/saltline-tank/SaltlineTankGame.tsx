@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  UnifiedMobileControls,
+  useGlobalTouchMode,
+  type MobileControlProfile,
+} from '../../platform/mobile';
 import { MAP_HALF_SIZE } from './tankMap';
 import { SaltlineTankEngine, type TankHudSnapshot } from './TankEngine';
 
@@ -31,8 +36,15 @@ export function SaltlineTankGame({ onExitToPlatform }: SaltlineTankGameProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SaltlineTankEngine | null>(null);
   const [hud, setHud] = useState<TankHudSnapshot | null>(null);
-  const [dockOpen, setDockOpen] = useState(true);
+  const { touchControlsActive } = useGlobalTouchMode();
+  const [dockOpen, setDockOpen] = useState(() => !touchControlsActive);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
+
+  useEffect(() => {
+    if (touchControlsActive) {
+      setDockOpen(false);
+    }
+  }, [touchControlsActive]);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -72,9 +84,119 @@ export function SaltlineTankGame({ onExitToPlatform }: SaltlineTankGameProps) {
   // Helper to map world [-MAP_HALF_SIZE, +MAP_HALF_SIZE] to minimap [0..136]
   const mapToRadar = (val: number) => ((val + MAP_HALF_SIZE) / (MAP_HALF_SIZE * 2)) * 136;
 
+  const mobileProfile = useMemo<MobileControlProfile>(
+    () => ({
+      gameId: 'saltline-tank',
+      title: '盐线坦克战',
+      preferLandscape: true,
+      showLookSurface: true,
+      lookSurfaceStartPct: 40,
+      onLook: (dx, dy) => engineRef.current?.addTouchLook(dx, dy),
+      onReleaseAll: () => engineRef.current?.resetTouchInputs(),
+      joysticks: [
+        {
+          id: 'drive',
+          label: '驾驶',
+          defaultLandscape: { xPct: 14, yPct: 72, scale: 1 },
+          defaultPortrait: { xPct: 21, yPct: 82, scale: 0.95 },
+          onChange: (x, y) => engineRef.current?.setTouchDrive(x, y),
+        },
+      ],
+      actions: [
+        {
+          id: 'fire',
+          label: '开炮',
+          subLabel: hud?.chamberReady
+            ? '就绪'
+            : hud
+              ? `${Math.round(hud.reloadProgress * 100)}%`
+              : undefined,
+          kind: 'hold',
+          variant: 'danger',
+          size: 'hero',
+          dragToAim: true,
+          chargeRatio: hud?.reloadProgress ?? 1,
+          defaultLandscape: { xPct: 88, yPct: 70, scale: 1 },
+          defaultPortrait: { xPct: 82, yPct: 81, scale: 0.96 },
+          onPress: () => engineRef.current?.triggerFire(),
+        },
+        {
+          id: 'camera',
+          label: isFirstPerson ? '车长视' : '炮手镜',
+          kind: 'tap',
+          variant: 'primary',
+          size: 'lg',
+          active: isFirstPerson,
+          defaultLandscape: { xPct: 76, yPct: 76, scale: 0.95 },
+          defaultPortrait: { xPct: 63, yPct: 84, scale: 0.9 },
+          onTap: () => engineRef.current?.toggleCameraMode(),
+        },
+        {
+          id: 'zoom',
+          label: `${hud?.firstPersonZoom ?? 2}×倍率`,
+          kind: 'tap',
+          variant: 'primary',
+          size: 'sm',
+          visible: isFirstPerson,
+          defaultLandscape: { xPct: 76, yPct: 58, scale: 0.95 },
+          defaultPortrait: { xPct: 84, yPct: 65, scale: 0.9 },
+          onTap: () => engineRef.current?.toggleFirstPersonZoom(),
+        },
+        {
+          id: 'ammo',
+          label: hud?.ammoType === 'APFSDS' ? '穿甲弹' : '高爆弹',
+          subLabel: '切换',
+          kind: 'tap',
+          variant: 'amber',
+          size: 'md',
+          defaultLandscape: { xPct: 89, yPct: 48, scale: 0.94 },
+          defaultPortrait: { xPct: 64, yPct: 70, scale: 0.9 },
+          onTap: () =>
+            engineRef.current?.selectAmmo(hud?.ammoType === 'APFSDS' ? 'HE' : 'APFSDS'),
+        },
+        {
+          id: 'smoke',
+          label: '烟幕',
+          subLabel: hud && hud.smokeCooldownSec > 0 ? `${hud.smokeCooldownSec}s` : undefined,
+          kind: 'tap',
+          variant: 'accent',
+          size: 'md',
+          disabled: Boolean(hud && hud.smokeCooldownSec > 0),
+          defaultLandscape: { xPct: 65, yPct: 78, scale: 0.92 },
+          defaultPortrait: { xPct: 44, yPct: 84, scale: 0.88 },
+          onTap: () => engineRef.current?.triggerSmokeScreen(),
+        },
+        {
+          id: 'reload',
+          label: '装弹',
+          kind: 'tap',
+          variant: 'neutral',
+          size: 'sm',
+          defaultLandscape: { xPct: 26, yPct: 82, scale: 0.92 },
+          defaultPortrait: { xPct: 44, yPct: 72, scale: 0.86 },
+          onTap: () => engineRef.current?.triggerReload(true),
+        },
+      ],
+      utilities: [
+        {
+          id: 'dock',
+          label: dockOpen ? '藏仪表' : '仪表',
+          active: dockOpen,
+          onClick: () => setDockOpen((v) => !v),
+        },
+        {
+          id: 'mute',
+          label: hud?.muted ? '静音' : '音效',
+          onClick: () => engineRef.current?.toggleMute(),
+        },
+      ],
+    }),
+    [hud, isFirstPerson, dockOpen],
+  );
+
   return (
     <div
-      className="relative w-screen overflow-hidden bg-[#09131c] text-[#f2ebd8] select-none"
+      className="touch-game-surface relative w-screen overflow-hidden bg-[#09131c] text-[#f2ebd8] select-none"
       style={{ height: 'var(--app-h, 100dvh)' }}
     >
       {/* Isolated WebGL Canvas Mount */}
@@ -374,83 +496,11 @@ export function SaltlineTankGame({ onExitToPlatform }: SaltlineTankGameProps) {
         </div>
       )}
 
-      {/* MOBILE / TOUCH QUICK CONTROLS (Visible only on small screens < lg) */}
-      {hud && hud.status === 'playing' && (
-        <div className="pointer-events-auto lg:hidden absolute bottom-24 inset-x-3 z-20 flex items-end justify-between gap-2">
-          {/* Drive D-Pad */}
-          <div className="grid grid-cols-3 gap-1 w-32">
-            <div />
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setVirtualInput('forward', 1)}
-              onPointerUp={() => engineRef.current?.setVirtualInput('forward', 0)}
-              onPointerLeave={() => engineRef.current?.setVirtualInput('forward', 0)}
-              className="h-10 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-            >
-              W
-            </button>
-            <div />
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setVirtualInput('turn', 1)}
-              onPointerUp={() => engineRef.current?.setVirtualInput('turn', 0)}
-              onPointerLeave={() => engineRef.current?.setVirtualInput('turn', 0)}
-              className="h-10 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-            >
-              A
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setVirtualInput('forward', -1)}
-              onPointerUp={() => engineRef.current?.setVirtualInput('forward', 0)}
-              onPointerLeave={() => engineRef.current?.setVirtualInput('forward', 0)}
-              className="h-10 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-            >
-              S
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setVirtualInput('turn', -1)}
-              onPointerUp={() => engineRef.current?.setVirtualInput('turn', 0)}
-              onPointerLeave={() => engineRef.current?.setVirtualInput('turn', 0)}
-              className="h-10 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-            >
-              D
-            </button>
-          </div>
-
-          {/* Turret QE + Fire */}
-          <div className="flex flex-col items-end gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onPointerDown={() => engineRef.current?.setVirtualInput('turret', 1)}
-                onPointerUp={() => engineRef.current?.setVirtualInput('turret', 0)}
-                onPointerLeave={() => engineRef.current?.setVirtualInput('turret', 0)}
-                className="h-10 px-3 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-              >
-                Q 炮左
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => engineRef.current?.setVirtualInput('turret', -1)}
-                onPointerUp={() => engineRef.current?.setVirtualInput('turret', 0)}
-                onPointerLeave={() => engineRef.current?.setVirtualInput('turret', 0)}
-                className="h-10 px-3 rounded-[7px] border border-[#f2ebd8]/22 bg-[#09131c]/82 text-xs font-bold"
-              >
-                E 炮右
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.triggerFire()}
-              className="h-12 px-6 rounded-[9px] border-b-2 border-[#a84d22] bg-[#e88446] text-sm font-black text-[#140d09]"
-            >
-              开炮发射
-            </button>
-          </div>
-        </div>
-      )}
+      {/* UNIFIED PLATFORM MOBILE TOUCH CONTROLS */}
+      <UnifiedMobileControls
+        profile={mobileProfile}
+        enabled={Boolean(hud && hud.status === 'playing')}
+      />
 
       {/* COLLAPSIBLE UNIFIED BOTTOM CONTROL DOCK (Zero Viewport Occlusion) */}
       {hud && (

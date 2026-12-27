@@ -1199,7 +1199,7 @@ export function buildTransformableUnit(
     descentJet.visible = descend;
     if (descend) descentJet.scale.set(1, 0.8 + flicker * 0.55, 1);
     if (hitTime > elapsed) hitTime = -10;
-    if (shieldRatio < lastShield) hitTime = elapsed;
+    if (shieldRatio < lastShield - 0.015) hitTime = elapsed;
     lastShield = shieldRatio;
     const pulse = Math.exp(-Math.max(0, elapsed - hitTime) * 10);
     if (skillAuraColor) {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFullscreenHelper } from '../../platform/mobile';
 import { TrainerCueAudio } from './audio';
 import {
   clampCadenceConfig,
@@ -77,6 +78,7 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
   const [vibrateEnabled, setVibrateEnabled] = useState<boolean>(() => persisted.vibrateEnabled);
   const [showGuide, setShowGuide] = useState<boolean>(true);
   const [session, setSession] = useState<SessionSnapshot>(INITIAL_SNAPSHOT);
+  const { isFullscreen, iosHintOpen, setIosHintOpen, toggleFullscreen } = useFullscreenHelper();
 
   const audioRef = useRef<TrainerCueAudio | null>(null);
   const sessionRef = useRef<SessionSnapshot>(session);
@@ -536,18 +538,18 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
       style={{ height: 'var(--app-h, 100dvh)' }}
     >
       {/* Clean 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#f2ebd8]/10 bg-[#09131c]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-[#f2ebd8]/10 bg-[#09131c]/95 backdrop-blur-md safe-top">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between gap-2.5 sm:gap-8 px-3 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onExitToPlatform}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] border border-[#f2ebd8]/18 px-3 text-xs font-semibold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-[#f2ebd8]/18 px-3 text-xs font-semibold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <span aria-hidden="true">←</span>
               <span>返回大厅</span>
             </button>
-            <span className="font-serif-display text-base sm:text-lg font-black tracking-wide text-[#fff7dd] truncate">
+            <span className="font-serif-display text-sm sm:text-lg font-black tracking-wide text-[#fff7dd] truncate">
               提臀训练 · 科学节拍引导
             </span>
           </div>
@@ -560,21 +562,30 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
             <span className="font-mono-num">预计 {formatDurationCompact(estimatedTotalSec)}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] border px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              soundEnabled
-                ? 'border-[#5fd3bc]/45 bg-[#102930] text-[#9cf5d2]'
-                : 'border-[#f2ebd8]/18 bg-[#0f1d2a] text-[#9cb1bf]'
-            }`}
-          >
-            <span>{soundEnabled ? '提示音：开' : '提示音：静音'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="inline-flex min-h-[44px] items-center rounded-[8px] border border-[#f2ebd8]/18 bg-[#0f1d2a] px-2.5 text-xs font-semibold text-[#dce6ec] hover:border-[#ffcf6b]/55 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {isFullscreen ? '退全屏' : '全屏'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                soundEnabled
+                  ? 'border-[#5fd3bc]/45 bg-[#102930] text-[#9cf5d2]'
+                  : 'border-[#f2ebd8]/18 bg-[#0f1d2a] text-[#9cb1bf]'
+              }`}
+            >
+              <span>{soundEnabled ? '提示音：开' : '提示音：静音'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-8 pb-12">
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-8 pb-16 safe-bottom">
         {/* Main 2-Column Workspace: Left 7 cols Focal Rhythm Stage | Right 5 cols Controls & Presets */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* LEFT: Dominant Focal Anchor — Giant Squeeze/Relax Dial + Controls */}
@@ -908,13 +919,13 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
                   className="mt-3 w-full accent-[#f07ca8] cursor-pointer"
                 />
 
-                <div className="mt-2.5 grid grid-cols-6 gap-1.5">
+                <div className="mt-2.5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {SPEED_PRESETS.map((sp) => (
                     <button
                       key={sp}
                       type="button"
                       onClick={() => setSpeedMultiplier(sp)}
-                      className={`min-h-[34px] rounded-[6px] border font-mono-num text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`min-h-[44px] rounded-[6px] border font-mono-num text-xs font-semibold transition-colors cursor-pointer ${
                         Math.abs(speedMultiplier - sp) < 0.01
                           ? 'border-[#f07ca8] bg-[#f07ca8]/20 text-[#ffd6e6]'
                           : 'border-[#f2ebd8]/12 bg-[#0b1620] text-[#9cb1bf] hover:text-[#fff7dd]'
@@ -1020,7 +1031,7 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
                           type="button"
                           onClick={item.onDec}
                           aria-label={`减少${item.label}`}
-                          className="h-7 w-7 rounded-[6px] border border-[#f2ebd8]/16 text-xs font-bold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] cursor-pointer"
+                          className="h-10 w-10 rounded-[6px] border border-[#f2ebd8]/16 text-sm font-bold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] cursor-pointer shrink-0"
                         >
                           −
                         </button>
@@ -1032,7 +1043,7 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
                           type="button"
                           onClick={item.onInc}
                           aria-label={`增加${item.label}`}
-                          className="h-7 w-7 rounded-[6px] border border-[#f2ebd8]/16 text-xs font-bold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] cursor-pointer"
+                          className="h-10 w-10 rounded-[6px] border border-[#f2ebd8]/16 text-sm font-bold text-[#dce6ec] hover:border-[#ffcf6b]/60 hover:text-[#ffcf6b] cursor-pointer shrink-0"
                         >
                           +
                         </button>
@@ -1168,6 +1179,26 @@ export function GluteTrainerGame({ onExitToPlatform }: GluteTrainerGameProps) {
           )}
         </section>
       </main>
+
+      {iosHintOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm rounded-[12px] border border-[#f07ca8]/45 bg-[#0a1826] p-5 text-sm text-[#e8f0f6]">
+            <div className="font-bold text-[#f07ca8]">iOS Safari 全屏提示</div>
+            <p className="mt-2 text-xs leading-relaxed text-[#c6d4de]">
+              点击浏览器底部的「分享」按钮，选择「添加到主屏幕」，再从桌面打开即可获得沉浸式全屏训练界面。
+            </p>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIosHintOpen(false)}
+                className="min-h-[44px] rounded-[8px] bg-[#f07ca8] px-4 text-xs font-extrabold text-[#160b12] cursor-pointer"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

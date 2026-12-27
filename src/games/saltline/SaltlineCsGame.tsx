@@ -38,6 +38,7 @@ import type {
   TouchControlMode,
   WeaponSlot,
 } from '../../game/types';
+import { setGlobalTouchMode, useGlobalTouchMode } from '../../platform/mobile';
 
 function detectIsIOS(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -221,6 +222,12 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
     };
   }, [initialMapId]);
 
+  // Keep Saltline CS touchMode synchronized with global platform touch preference
+  const { touchMode: globalTouchMode } = useGlobalTouchMode();
+  useEffect(() => {
+    engineRef.current?.setTouchMode(globalTouchMode);
+  }, [globalTouchMode]);
+
   // Poll developer performance telemetry only when F8 panel or Graphics Modal is open
   useEffect(() => {
     if (!debugPanelOpen && !graphicsModalOpen) return;
@@ -336,6 +343,7 @@ export function SaltlineCsGame({ initialMapId, onExitToPlatform }: SaltlineCsGam
   };
 
   const handleChangeTouchMode = (mode: TouchControlMode) => {
+    setGlobalTouchMode(mode);
     engineRef.current?.setTouchMode(mode);
   };
 

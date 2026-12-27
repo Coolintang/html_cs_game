@@ -327,6 +327,7 @@ export interface ProjectedMarker {
     | 'base'
     | 'enemy_ace'
     | 'enemy_trooper'
+    | 'ai_unit'
     | 'structure'
     | 'shuttle'
     | 'crate'
@@ -334,6 +335,7 @@ export interface ProjectedMarker {
     | 'ping'
     | 'remote_player';
   owner?: TeamId | 'neutral';
+  archetype?: import('../../shared/starlightProtocol').AiArchetypeId;
   contested?: boolean;
   lockTimer?: number;
   hpRatio?: number;
@@ -359,9 +361,11 @@ export interface RadarBlip {
     | 'shuttle_red'
     | 'crate'
     | 'event'
+    | 'emp_zone'
     | 'ping';
   label?: string;
   owner?: TeamId | 'neutral';
+  radius?: number;
 }
 
 export interface KillFeedItem {
@@ -375,10 +379,13 @@ export interface StarlightHudSnapshot {
   playerTeam: TeamId;
   playerName: string;
   roomId: string;
+  isHost: boolean;
   connectionStatus: 'connecting' | 'online' | 'reconnecting' | 'local_fallback';
   onlinePlayers: number;
   latencyMs: number;
   qualityTier: import('../../shared/starlightProtocol').QualityTier;
+  aiDifficulty: import('../../shared/starlightProtocol').AiDifficulty;
+  moduleId: import('../../shared/starlightProtocol').MechaModuleId;
   fps: number;
   elapsedSec: number;
   timeRemainingSec: number;
@@ -400,6 +407,10 @@ export interface StarlightHudSnapshot {
   maxHp: number;
   shield: number;
   maxShield: number;
+  ammo: number;
+  maxAmmo: number;
+  reloading: boolean;
+  reloadRemaining: number;
   energy: number;
   maxEnergy: number;
   // Thermal visuals normalised 0..1 driven by authoritative dual heat
@@ -425,16 +436,21 @@ export interface StarlightHudSnapshot {
   skillAccentCss: string;
   skillKills: number;
   skillKillsRequired: number;
+  skillCharge: number; // 0..100 authoritative
+  skillCooldown: number;
   skillReady: boolean;
   skillActiveTimer: number;
   skillDuration: number;
-  // Resource war & multiplayer systems
+  // Resource war, command comms, missions & multiplayer systems
   shuttles: import('../../shared/starlightProtocol').TransportShuttleNet[];
   crates: import('../../shared/starlightProtocol').CargoCrateNet[];
   activeEvent: import('../../shared/starlightProtocol').DynamicEventNet | null;
   nextEventCountdown: number;
   factionUpgrades: import('../../shared/starlightProtocol').FactionUpgradeStatusNet[];
   pings: import('../../shared/starlightProtocol').TacticalPingNet[];
+  broadcasts: import('../../shared/starlightProtocol').CommandBroadcastNet[];
+  activeMission: import('../../shared/starlightProtocol').TacticalMissionNet | null;
+  spottedEnemyCount: number;
   playersContribution: import('../../shared/starlightProtocol').RemotePlayerNet[];
   localPlayerId: string;
   // Scoring & stats

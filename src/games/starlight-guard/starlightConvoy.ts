@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  AiUnitNet,
   CargoCrateNet,
   DeployableRelayNet,
   DynamicEventNet,
@@ -10,7 +11,9 @@ import type {
 } from '../../shared/starlightProtocol';
 import { buildConvoyRoute } from '../../shared/starlightSim';
 import {
+  buildSpaceTrooperModel,
   buildTransformableUnit,
+  type SpaceTrooperRig,
   type StarlightTexturePack,
   type TransformableUnitRig,
 } from './starlightModels';
@@ -55,6 +58,21 @@ interface RemotePilotVisual {
   markRing: THREE.Mesh;
 }
 
+interface AiUnitVisual {
+  id: string;
+  archetype: AiUnitNet['archetype'];
+  unitId: AiUnitNet['unitId'];
+  team: 'blue' | 'red';
+  root: THREE.Group;
+  rigAce?: TransformableUnitRig;
+  rigTrooper?: SpaceTrooperRig;
+  targetPos: THREE.Vector3;
+  targetYaw: number;
+  targetPitch: number;
+  morphT: number;
+  markRing: THREE.Mesh;
+}
+
 const BLUE_HEX = 0x38bdf8;
 const RED_HEX = 0xf43f5e;
 const GOLD_HEX = 0xfbbf24;
@@ -70,12 +88,14 @@ export class StarlightConvoyVisuals {
   private crateGroup = new THREE.Group();
   private relayGroup = new THREE.Group();
   private remoteGroup = new THREE.Group();
+  private aiGroup = new THREE.Group();
   private eventGroup = new THREE.Group();
 
   private shuttles = new Map<string, ShuttleVisual>();
   private crates = new Map<string, CrateVisual>();
   private relays = new Map<string, RelayVisual>();
   private remotes = new Map<string, RemotePilotVisual>();
+  private aiVisuals = new Map<string, AiUnitVisual>();
 
   // Shared materials & geometries
   private hullMat: THREE.MeshStandardMaterial;
@@ -103,6 +123,7 @@ export class StarlightConvoyVisuals {
     this.root.add(this.crateGroup);
     this.root.add(this.relayGroup);
     this.root.add(this.remoteGroup);
+    this.root.add(this.aiGroup);
     this.root.add(this.eventGroup);
 
     this.hullMat = new THREE.MeshStandardMaterial({
@@ -621,6 +642,50 @@ export class StarlightConvoyVisuals {
     };
   }
 
+  private createAiUnitVisual(ai: AiUnitNet): AiUnitVisual {
+    const isPatrol = ai.archetype === 'patrol';
+    let root: THREE.Group;
+    let rigAce: TransformableUnitRig | undefined;
+    let rigTrooper: SpaceTrooperRig | undefined;
+
+    if (isPatrol) {
+      rigTrooper = buildSpaceTrooperModel(ai.team, this.textures);
+      root = rigTrooper.root;
+      root.scale.setScalar(1.32);
+    } else {
+      const spec = getUnitSpec(ai.unitId);
+      rigAce = buildTransformableUnit(spec, ai.team, this.textures);
+      root = rigAce.root;
+    }
+
+    root.position.set(ai.position.x, ai.position.y, ai.position.z);
+
+    const markRing = new THREE.Mesh(
+      new THREE.TorusGeometry(isPatrol ? 2.6 : 4.1, 0.16, 6, 24),
+      new THREE.MeshBasicMaterial({ color: VIOLET_HEX }),
+    );
+    markRing.rotation.x = Math.PI / 2;
+    markRing.position.y = isPatrol ? 2.8 : 4.4;
+    markRing.visible = false;
+    root.add(markRing);
+
+    this.aiGroup.add(root);
+    return {
+      id: ai.id,
+      archetype: ai.archetype,
+      unitId: ai.unitId,
+      team: ai.team,
+      root,
+      rigAce,
+      rigTrooper,
+      targetPos: new THREE.Vector3(ai.position.x, ai.position.y, ai.position.z),
+      targetYaw: ai.yaw,
+      targetPitch: 0,
+      morphT: ai.state === 'retreat' || ai.state === 'regroup' ? 1 : 0,
+      markRing,
+    };
+  }
+
   syncAndAnimate(
     dt: number,
     elapsed: number,
@@ -751,7 +816,57 @@ export class StarlightConvoyVisuals {
       }
     });
 
-    // 5. Dynamic Space Events
+    // 5. Server-Authoritative Tactical AI Squads
+    const activeAiIds = new Set<string>();
+    for (const ai of snap.aiUnits ?? []) {
+      activeAiIds.add(ai.id);
+      let vis = this.aiVisuals.get(ai.id);
+      if (!vis || vis.unitId !== ai.unitId || vis.team !== ai.team || vis.archetype !== ai.archetype) {
+        if (vis) this.aiGroup.remove(vis.root);
+        vis = this.createAiUnitVisual(ai);
+        this.aiVisuals.set(ai.id, vis);
+      }
+      vis.root.visible = ai.alive;
+      if (!ai.alive) continue;
+      vis.targetPos.set(ai.position.x, ai.position.y, ai.position.z);
+      if (vis.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
+        vis.root.position.copy(vis.targetPos);
+      } else {
+        vis.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+      }
+      vis.root.rotation.set(0, ai.yaw, 0, 'YXZ');
+      if (vis.rigAce) {
+        const isCruising = ai.state === 'retreat' || ai.state === 'regroup' || ai.state === 'escort';
+        const targetMorph = isCruising ? 1 : 0;
+        vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
+        vis.rigAce.applyMorph(
+          vis.morphT,
+          elapsed,
+          isCruising ? 0.9 : 0.48,
+          isCruising ? 0.65 : 0,
+          0,
+          ai.state === 'attack' || ai.state === 'defend' ? 0.25 : 0,
+          false,
+          false,
+          ai.shield / Math.max(1, ai.maxShield),
+          ai.markedUntil > snap.matchTime ? VIOLET_HEX : null,
+        );
+      } else if (vis.rigTrooper) {
+        const fl = 0.78 + Math.sin(elapsed * 26 + ai.position.x) * 0.22;
+        vis.rigTrooper.plumeL.scale.set(1, fl, 1);
+        vis.rigTrooper.plumeR.scale.set(1, fl, 1);
+      }
+      vis.markRing.visible = ai.markedUntil > snap.matchTime;
+      if (vis.markRing.visible) vis.markRing.rotation.z += dt * 3;
+    }
+    this.aiVisuals.forEach((vis, id) => {
+      if (!activeAiIds.has(id)) {
+        this.aiGroup.remove(vis.root);
+        this.aiVisuals.delete(id);
+      }
+    });
+
+    // 6. Dynamic Space Events
     this.updateDynamicEventVisual(dt, elapsed, snap.activeEvent);
   }
 
@@ -819,7 +934,21 @@ export class StarlightConvoyVisuals {
     const out: Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> = [];
     this.remotes.forEach((v) => {
       if (!v.rig.root.visible) return;
-      out.push({ id: v.id, team: v.team, pos: v.rig.root.position, radius: 4.5 });
+      out.push({ id: v.id, team: v.team, pos: v.rig.root.position, radius: 5.5 });
+    });
+    return out;
+  }
+
+  getAiHitTargets(): Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> {
+    const out: Array<{ id: string; team: 'blue' | 'red'; pos: THREE.Vector3; radius: number }> = [];
+    this.aiVisuals.forEach((v) => {
+      if (!v.root.visible) return;
+      out.push({
+        id: v.id,
+        team: v.team,
+        pos: v.root.position,
+        radius: v.archetype === 'patrol' ? 4.2 : 5.5,
+      });
     });
     return out;
   }

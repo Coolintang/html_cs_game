@@ -14,6 +14,27 @@ export type StarlightRoleId =
   | 'heavy_guard'
   | 'energy_assault';
 
+export type AiArchetypeId = 'patrol' | 'escort' | 'assault' | 'recon';
+export type AiDifficulty = 'normal' | 'elite' | 'ace';
+export type AiFsmState =
+  | 'idle'
+  | 'patrol'
+  | 'investigate'
+  | 'escort'
+  | 'attack'
+  | 'capture'
+  | 'defend'
+  | 'retreat'
+  | 'regroup'
+  | 'destroyed';
+
+export type MechaModuleId =
+  | 'thermal_sink'
+  | 'thruster_tune'
+  | 'shield_matrix'
+  | 'sensor_array'
+  | 'field_nanites';
+
 export type TransformPhase = 'idle' | 'entering' | 'active' | 'exiting';
 
 export type StationModuleKind = 'refinery_relay' | 'core_port' | 'extractor_dock';
@@ -54,6 +75,14 @@ export type TacticalPingKind = 'attack' | 'defend' | 'escort' | 'repair' | 'rall
 
 export type QualityTier = 'low' | 'medium' | 'high';
 
+export type TacticalMissionKind =
+  | 'escort_shuttle'
+  | 'intercept_shuttle'
+  | 'repair_station'
+  | 'recapture_station'
+  | 'contest_meteor'
+  | 'defend_relic';
+
 export interface Vec3Net {
   x: number;
   y: number;
@@ -70,6 +99,35 @@ export interface ContributionStats {
   kills: number;
   deaths: number;
   damageDealt: number;
+  missionsCompleted: number;
+}
+
+export interface WeaponSpecServer {
+  weaponId: string;
+  unitId: StarlightUnitId;
+  damage: number;
+  fireIntervalSec: number; // minimum time between shots
+  heatPerShot: number;
+  maxRange: number;
+  projectileRadius: number;
+  ammoCapacity: number;
+  reloadSec: number;
+  critMultiplier: number;
+  shieldMultiplier: number;
+}
+
+export interface MechaModuleSpec {
+  id: MechaModuleId;
+  name: string;
+  tag: string;
+  benefit: string;
+  tradeoff: string;
+  coolingMult: number;
+  speedMult: number;
+  shieldMult: number;
+  radarRangeMult: number;
+  repairMult: number;
+  heatGenMult: number;
 }
 
 export interface ResourceStationNet {
@@ -192,22 +250,74 @@ export interface TacticalPingNet {
   maxTtl: number;
 }
 
+export interface CommandBroadcastNet {
+  id: number;
+  code: string;
+  text: string;
+  priority: 'info' | 'warning' | 'critical';
+  tone: 'blue' | 'red' | 'gold' | 'cyan' | 'warn';
+  teamScope: StarlightTeam | 'all';
+  directionPos?: Vec3Net;
+  time: number;
+  ttl: number;
+}
+
+export interface TacticalMissionNet {
+  id: string;
+  team: StarlightTeam;
+  kind: TacticalMissionKind;
+  title: string;
+  subtitle: string;
+  targetId: string;
+  targetPos: Vec3Net;
+  rewardCredits: number;
+  progress: number; // 0..1
+  timeRemaining: number;
+  completed: boolean;
+}
+
+export interface AiUnitNet {
+  id: string;
+  name: string;
+  team: StarlightTeam;
+  archetype: AiArchetypeId;
+  unitId: StarlightUnitId;
+  difficulty: AiDifficulty;
+  state: AiFsmState;
+  position: Vec3Net;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  alive: boolean;
+  markedUntil: number;
+  spottedByBlueUntil: number;
+  spottedByRedUntil: number;
+}
+
 export interface RemotePlayerNet {
   id: string;
   name: string;
   team: StarlightTeam;
   unitId: StarlightUnitId;
   role: StarlightRoleId;
+  moduleId: MechaModuleId;
   form: StarlightForm;
   transformPhase: TransformPhase;
   transformCooldown: number;
   position: Vec3Net;
+  velocity: Vec3Net;
   yaw: number;
   pitch: number;
+  lastProcessedSeq: number;
   hp: number;
   maxHp: number;
   shield: number;
   maxShield: number;
+  ammo: number;
+  maxAmmo: number;
+  reloadingUntil: number;
   alive: boolean;
   respawnTimer: number;
   weaponHeat: number;
@@ -215,10 +325,12 @@ export interface RemotePlayerNet {
   weaponOverheated: boolean;
   chassisOverheated: boolean;
   markedUntil: number;
+  spottedByEnemyUntil: number;
   shieldDomeUntil: number;
   overdriveUntil: number;
   credits: number;
   skillCharge: number;
+  skillCooldown: number;
   skillActiveUntil: number;
   connected: boolean;
   stats: ContributionStats;
@@ -231,6 +343,18 @@ export interface StarlightEventLogEntry {
   time: number;
 }
 
+export interface CombatShotNet {
+  id: number;
+  team: StarlightTeam;
+  shooterKind: 'ai' | 'player';
+  shooterId: string;
+  from: Vec3Net;
+  to: Vec3Net;
+  hit: boolean;
+  targetKind?: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node';
+  targetId?: string;
+}
+
 export interface StarlightSimSnapshot {
   roomId: string;
   tick: number;
@@ -238,6 +362,7 @@ export interface StarlightSimSnapshot {
   matchDuration: number;
   timeRemaining: number;
   targetEnergy: number;
+  aiDifficulty: AiDifficulty;
   winner: StarlightTeam | 'draw' | null;
   winReason: 'energy_target' | 'time_limit' | null;
   factions: {
@@ -248,23 +373,29 @@ export interface StarlightSimSnapshot {
   shuttles: TransportShuttleNet[];
   crates: CargoCrateNet[];
   relays: DeployableRelayNet[];
+  aiUnits: AiUnitNet[];
   activeEvent: DynamicEventNet | null;
   nextEventCountdown: number;
   pings: TacticalPingNet[];
+  broadcasts: CommandBroadcastNet[];
+  missions: TacticalMissionNet[];
   players: RemotePlayerNet[];
   recentLogs: StarlightEventLogEntry[];
+  recentShots?: CombatShotNet[];
 }
 
 export interface StarlightRoomSummary {
   roomId: string;
   players: number;
+  maxPlayers: number;
+  aiDifficulty: AiDifficulty;
   blueEnergy: number;
   redEnergy: number;
   timeRemaining: number;
   winner: StarlightTeam | 'draw' | null;
 }
 
-// Client -> Server WebSocket messages
+// Client -> Server Authoritative Intent Messages (Starlight Guard 2.0)
 export type StarlightClientMessage =
   | {
       type: 'join';
@@ -273,46 +404,51 @@ export type StarlightClientMessage =
       name: string;
       team: StarlightTeam;
       unitId: StarlightUnitId;
+      moduleId?: MechaModuleId;
+      aiDifficulty?: AiDifficulty;
     }
   | {
-      type: 'state';
-      position: Vec3Net;
+      type: 'input';
+      seq: number;
+      dt: number;
+      moveX: number; // -1..1 strafe right/left
+      moveY: number; // -1..1 ascend/descend
+      moveZ: number; // -1..1 forward/back
       yaw: number;
       pitch: number;
-      form: StarlightForm;
-      boosting: boolean;
-      firing: boolean;
-      weaponHeat: number;
-      chassisHeat: number;
-      weaponOverheated: boolean;
-      chassisOverheated: boolean;
-      hp: number;
-      shield: number;
-      alive: boolean;
+      boost: boolean;
+      fire: boolean;
+      vent?: boolean;
+    }
+  | {
+      type: 'fire_shot';
+      shotSeq: number;
+      weaponId: string;
+      inputSeq: number;
+      aimDir: Vec3Net;
+      targetHintId?: string;
+      targetHintKind?: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node';
     }
   | {
       type: 'select_unit';
       unitId: StarlightUnitId;
+      moduleId?: MechaModuleId;
+    }
+  | {
+      type: 'select_module';
+      moduleId: MechaModuleId;
     }
   | {
       type: 'transform';
       targetForm: StarlightForm;
     }
   | {
-      type: 'damage_entity';
-      targetKind: 'station' | 'shuttle' | 'player' | 'relay' | 'event_node';
-      targetId: string;
-      amount: number;
-    }
-  | {
       type: 'repair_entity';
       targetKind: 'station' | 'shuttle';
       targetId: string;
-      amount: number;
     }
   | {
       type: 'use_skill';
-      position: Vec3Net;
     }
   | {
       type: 'faction_upgrade';
@@ -324,22 +460,25 @@ export type StarlightClientMessage =
       position: Vec3Net;
     }
   | {
-      type: 'bot_presence';
-      stations: Record<'A' | 'B' | 'C', { blue: number; red: number }>;
-    }
-  | {
-      type: 'report_kill';
-      victimKind: 'bot' | 'player';
-      creditReward: number;
-      damageDealt?: number;
-    }
-  | {
       type: 'request_reset';
     }
   | {
       type: 'heartbeat';
       ts: number;
     };
+
+export interface HitConfirmNet {
+  shotSeq: number;
+  hit: boolean;
+  targetKind?: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node';
+  targetId?: string;
+  damageApplied: number;
+  shieldAbsorbed: number;
+  critical: boolean;
+  destroyed: boolean;
+  creditsAwarded: number;
+  reason?: string;
+}
 
 // Server -> Client WebSocket messages
 export type StarlightServerMessage =
@@ -349,11 +488,16 @@ export type StarlightServerMessage =
       sessionToken: string;
       roomId: string;
       reconnected: boolean;
+      isHost: boolean;
       snapshot: StarlightSimSnapshot;
     }
   | {
       type: 'snapshot';
       snapshot: StarlightSimSnapshot;
+    }
+  | {
+      type: 'hit_confirm';
+      receipt: HitConfirmNet;
     }
   | {
       type: 'action_result';
@@ -366,6 +510,142 @@ export type StarlightServerMessage =
       ts: number;
       serverTime: number;
     };
+
+export const STARLIGHT_WEAPONS: Record<StarlightUnitId, WeaponSpecServer> = {
+  'aegis-mk1': {
+    weaponId: 'wpn_aegis_pulse',
+    unitId: 'aegis-mk1',
+    damage: 20,
+    fireIntervalSec: 0.115,
+    heatPerShot: 3.1,
+    maxRange: 340,
+    projectileRadius: 6.5,
+    ammoCapacity: 36,
+    reloadSec: 1.55,
+    critMultiplier: 1.35,
+    shieldMultiplier: 1.0,
+  },
+  'zephyr-rx07': {
+    weaponId: 'wpn_zephyr_twin',
+    unitId: 'zephyr-rx07',
+    damage: 17,
+    fireIntervalSec: 0.085,
+    heatPerShot: 2.8,
+    maxRange: 310,
+    projectileRadius: 6.0,
+    ammoCapacity: 44,
+    reloadSec: 1.35,
+    critMultiplier: 1.3,
+    shieldMultiplier: 1.05,
+  },
+  'valkyrie-vx42': {
+    weaponId: 'wpn_valkyrie_rail',
+    unitId: 'valkyrie-vx42',
+    damage: 34,
+    fireIntervalSec: 0.22,
+    heatPerShot: 5.2,
+    maxRange: 440,
+    projectileRadius: 5.5,
+    ammoCapacity: 20,
+    reloadSec: 1.65,
+    critMultiplier: 1.5,
+    shieldMultiplier: 1.15,
+  },
+  'titan-tn99': {
+    weaponId: 'wpn_titan_gatling',
+    unitId: 'titan-tn99',
+    damage: 22,
+    fireIntervalSec: 0.1,
+    heatPerShot: 2.5,
+    maxRange: 330,
+    projectileRadius: 7.0,
+    ammoCapacity: 52,
+    reloadSec: 1.9,
+    critMultiplier: 1.25,
+    shieldMultiplier: 0.95,
+  },
+  'solaris-omega': {
+    weaponId: 'wpn_solaris_prism',
+    unitId: 'solaris-omega',
+    damage: 26,
+    fireIntervalSec: 0.095,
+    heatPerShot: 2.9,
+    maxRange: 390,
+    projectileRadius: 6.8,
+    ammoCapacity: 42,
+    reloadSec: 1.6,
+    critMultiplier: 1.4,
+    shieldMultiplier: 1.2,
+  },
+};
+
+export const STARLIGHT_MECHA_MODULES: Record<MechaModuleId, MechaModuleSpec> = {
+  thermal_sink: {
+    id: 'thermal_sink',
+    name: '低温液氦散热舱',
+    tag: '散热强化',
+    benefit: '双热量冷却 +28%',
+    tradeoff: '最大护盾 -6%',
+    coolingMult: 1.28,
+    speedMult: 1.0,
+    shieldMult: 0.94,
+    radarRangeMult: 1.0,
+    repairMult: 1.0,
+    heatGenMult: 0.9,
+  },
+  thruster_tune: {
+    id: 'thruster_tune',
+    name: '矢量离子推进组',
+    tag: '推进强化',
+    benefit: '巡航与加力移速 +12%',
+    tradeoff: '推进产热 +12%',
+    coolingMult: 1.0,
+    speedMult: 1.12,
+    shieldMult: 0.96,
+    radarRangeMult: 1.0,
+    repairMult: 1.0,
+    heatGenMult: 1.12,
+  },
+  shield_matrix: {
+    id: 'shield_matrix',
+    name: '相位偏导护盾矩阵',
+    tag: '护盾强化',
+    benefit: '最大护盾 +16%',
+    tradeoff: '巡航移速 -5%',
+    coolingMult: 1.0,
+    speedMult: 0.95,
+    shieldMult: 1.16,
+    radarRangeMult: 1.0,
+    repairMult: 1.0,
+    heatGenMult: 1.0,
+  },
+  sensor_array: {
+    id: 'sensor_array',
+    name: '量子深空相控雷达',
+    tag: '雷达强化',
+    benefit: '敌机探测半径 +35%',
+    tradeoff: '护盾恢复略减',
+    coolingMult: 1.02,
+    speedMult: 1.0,
+    shieldMult: 0.97,
+    radarRangeMult: 1.35,
+    repairMult: 1.0,
+    heatGenMult: 1.0,
+  },
+  field_nanites: {
+    id: 'field_nanites',
+    name: '纳米战地维修阵列',
+    tag: '维修强化',
+    benefit: '抢修站点/运输艇效率 +30%',
+    tradeoff: '巡航移速 -4%',
+    coolingMult: 1.04,
+    speedMult: 0.96,
+    shieldMult: 1.0,
+    radarRangeMult: 1.0,
+    repairMult: 1.3,
+    heatGenMult: 1.0,
+  },
+};
 
 export const STARLIGHT_FACTION_UPGRADE_CONFIG: Record<
   FactionUpgradeId,
@@ -421,9 +701,16 @@ export const STARLIGHT_MATCH_DEFAULTS = {
   matchDurationSec: 480, // 8 minutes
   tickHz: 20,
   pingRateLimitSec: 2.5,
+  pingMaxRange: 650,
   pingTtlSec: 14,
   shuttleDispatchThreshold: 120,
   shuttleCargoAmount: 120,
   crateTtlSec: 45,
   crateClaimSec: 2.4,
+  baseRadarRange: 250,
+  respawnSec: 5.0,
+  repairCooldownSec: 1.8,
+  worldBoundXZ: 840,
+  worldBoundYMin: -240,
+  worldBoundYMax: 270,
 };

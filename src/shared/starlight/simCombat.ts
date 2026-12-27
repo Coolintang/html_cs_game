@@ -1,0 +1,792 @@
+import {
+  STARLIGHT_MATCH_DEFAULTS,
+  STARLIGHT_MECHA_MODULES,
+  STARLIGHT_WEAPONS,
+  type HitConfirmNet,
+  type StarlightTeam,
+  type Vec3Net,
+} from '../starlightProtocol.ts';
+import {
+  BLUE_CARRIER_POS,
+  RED_CARRIER_POS,
+  UNIT_STATS_BASE,
+  type FireShotIntent,
+  type InternalPlayer,
+  type PlayerInputIntent,
+  type StarlightSimContext,
+} from './simConfig.ts';
+import { clamp, dist3, intersectRaySphere, normalizeVec3 } from './simMath.ts';
+import { destroyShuttleAndDropCrateAction } from './simEconomy.ts';
+import { checkMissionProgressOnRepair } from './simEvents.ts';
+
+/**
+ * Authoritative movement, dual heat, cooling vent, and boundary integration from player intent.
+ */
+export function applyPlayerInputAction(
+  ctx: StarlightSimContext,
+  playerId: string,
+  intent: PlayerInputIntent,
+): { ok: boolean; seq: number } {
+  const p = ctx.players.get(playerId);
+  if (!p || !p.connected) return { ok: false, seq: 0 };
+  const seq = Math.floor(intent.seq);
+  if (!Number.isFinite(seq) || seq <= p.lastProcessedSeq) {
+    return { ok: false, seq: p.lastProcessedSeq };
+  }
+  p.lastProcessedSeq = seq;
+
+  if (!p.alive || ctx.winner) {
+    p.boosting = false;
+    p.firing = false;
+    return { ok: true, seq };
+  }
+
+  const dt = clamp(Number.isFinite(intent.dt) ? intent.dt : 0.05, 0.008, 0.12);
+  const moveX = clamp(Number.isFinite(intent.moveX) ? intent.moveX : 0, -1, 1);
+  const moveY = clamp(Number.isFinite(intent.moveY) ? intent.moveY : 0, -1, 1);
+  const moveZ = clamp(Number.isFinite(intent.moveZ) ? intent.moveZ : 0, -1, 1);
+
+  p.yaw = clamp(Number.isFinite(intent.yaw) ? intent.yaw : p.yaw, -1000, 1000);
+  p.pitch = clamp(Number.isFinite(intent.pitch) ? intent.pitch : p.pitch, -1.5, 1.5);
+  p.firing = Boolean(intent.fire);
+
+  const spec = UNIT_STATS_BASE[p.unitId];
+  const mod = STARLIGHT_MECHA_MODULES[p.moduleId];
+  const canBoost = Boolean(intent.boost) && !p.chassisOverheated;
+  p.boosting = canBoost;
+
+  // Authoritative emergency cooling vent (R key)
+  if (intent.vent && ctx.matchTime - p.lastVentAt >= 6.5) {
+    p.lastVentAt = ctx.matchTime;
+    const inEmp = ctx.isInsideEmpStorm(p.position);
+    const ventDrop = inEmp ? 24 : 42;
+    p.weaponHeat = Math.max(0, p.weaponHeat - ventDrop);
+    p.chassisHeat = Math.max(0, p.chassisHeat - ventDrop * 0.85);
+    if (p.weaponHeat < 38) p.weaponOverheated = false;
+    if (p.chassisHeat < 38) p.chassisOverheated = false;
+  }
+
+  p.lastInputAt = ctx.matchTime;
+
+  // Compute camera-aligned 3D basis vectors matching client Three.js Euler(pitch, yaw, 0, 'YXZ')
+  const sinY = Math.sin(p.yaw);
+  const cosY = Math.cos(p.yaw);
+  const sinP = Math.sin(p.pitch);
+  const cosP = Math.cos(p.pitch);
+  const fwdX = -sinY * cosP;
+  const fwdY = sinP;
+  const fwdZ = -cosY * cosP;
+  const rightX = cosY;
+  const rightZ = -sinY;
+
+  let wishX = fwdX * moveZ + rightX * moveX;
+  let wishY = fwdY * moveZ + moveY * 0.92;
+  let wishZ = fwdZ * moveZ + rightZ * moveX;
+  let wishSq = wishX * wishX + wishY * wishY + wishZ * wishZ;
+
+  if (canBoost && wishSq < 0.001) {
+    wishX = fwdX;
+    wishY = fwdY;
+    wishZ = fwdZ;
+    wishSq = wishX * wishX + wishY * wishY + wishZ * wishZ;
+  }
+  if (wishSq > 0.001) {
+    const invLen = 1 / Math.sqrt(wishSq);
+    wishX *= invLen;
+    wishY *= invLen;
+    wishZ *= invLen;
+  }
+
+  const isThrusting = wishSq > 0.001 || canBoost;
+  const formSpeedMult = p.form === 'ship' ? 2.05 : 1.08;
+  const overdriveMult = p.overdriveUntil > ctx.matchTime ? 1.38 : 1.0;
+  const maxSpeed =
+    (canBoost ? spec.boostSpeed : spec.baseSpeed) * formSpeedMult * mod.speedMult * overdriveMult;
+  const accel = (canBoost ? 118 : 66) * (p.form === 'ship' ? 1.32 : 1.0) * overdriveMult;
+
+  if (wishSq > 0.001) {
+    p.velocity.x += wishX * accel * dt;
+    p.velocity.y += wishY * accel * dt;
+    p.velocity.z += wishZ * accel * dt;
+  }
+
+  const dragRate = isThrusting ? 1.45 : 0.72;
+  const dragMult = Math.exp(-dragRate * dt);
+  p.velocity.x *= dragMult;
+  p.velocity.y *= dragMult;
+  p.velocity.z *= dragMult;
+
+  const curSpd = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
+  if (curSpd > maxSpeed) {
+    const dampedSpd = maxSpeed + (curSpd - maxSpeed) * Math.exp(-5.5 * dt);
+    const clampedSpd = Math.min(dampedSpd, maxSpeed * 1.15);
+    const s = clampedSpd / curSpd;
+    p.velocity.x *= s;
+    p.velocity.y *= s;
+    p.velocity.z *= s;
+  }
+
+  p.position.x = clamp(
+    p.position.x + p.velocity.x * dt,
+    -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
+    STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
+  );
+  p.position.y = clamp(
+    p.position.y + p.velocity.y * dt,
+    STARLIGHT_MATCH_DEFAULTS.worldBoundYMin,
+    STARLIGHT_MATCH_DEFAULTS.worldBoundYMax,
+  );
+  p.position.z = clamp(
+    p.position.z + p.velocity.z * dt,
+    -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
+    STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
+  );
+
+  if (canBoost) {
+    p.chassisHeat = clamp(p.chassisHeat + 23 * mod.heatGenMult * dt, 0, 100);
+    if (p.chassisHeat >= 100) {
+      p.chassisOverheated = true;
+      p.boosting = false;
+    }
+  } else if (p.form === 'ship' && curSpd > spec.baseSpeed * 1.35) {
+    p.chassisHeat = clamp(p.chassisHeat + 4.5 * mod.heatGenMult * dt, 0, 100);
+  }
+
+  return { ok: true, seq };
+}
+
+/**
+ * Server-authoritative weapon fire validation, deduplication, ray-sphere hit detection, and damage settlement.
+ */
+export function processFireShotAction(
+  ctx: StarlightSimContext,
+  attackerId: string,
+  intent: FireShotIntent,
+): HitConfirmNet {
+  const reject = (reason: string): HitConfirmNet => ({
+    shotSeq: intent.shotSeq,
+    hit: false,
+    damageApplied: 0,
+    shieldAbsorbed: 0,
+    critical: false,
+    destroyed: false,
+    creditsAwarded: 0,
+    reason,
+  });
+
+  if (ctx.winner) return reject('match_ended');
+  const attacker = ctx.players.get(attackerId);
+  if (!attacker || !attacker.connected || !attacker.alive) return reject('attacker_unavailable');
+
+  const shotSeq = Math.floor(intent.shotSeq);
+  if (!Number.isFinite(shotSeq) || shotSeq <= 0) return reject('invalid_shot_seq');
+  if (attacker.seenShotSeqs.has(shotSeq) || shotSeq <= attacker.lastShotSeq) {
+    return reject('duplicate_shot_seq');
+  }
+
+  const wpn = STARLIGHT_WEAPONS[attacker.unitId];
+  if (intent.weaponId !== wpn.weaponId) return reject('weapon_mismatch');
+  if (attacker.weaponOverheated) return reject('weapon_overheated');
+  if (attacker.reloadingUntil > ctx.matchTime) return reject('reloading');
+
+  const formRateMult = attacker.form === 'ship' ? 0.78 : 1.0;
+  const overdriveRateMult = attacker.overdriveUntil > ctx.matchTime ? 0.75 : 1.0;
+  const minInterval = Math.max(0.025, wpn.fireIntervalSec * formRateMult * overdriveRateMult * 0.72 - 0.015);
+  if (ctx.matchTime - attacker.lastFireAt < minInterval) {
+    return reject('fire_rate_exceeded');
+  }
+
+  const dir = normalizeVec3(intent.aimDir);
+  if (!dir) return reject('invalid_aim_dir');
+
+  attacker.lastShotSeq = shotSeq;
+  attacker.seenShotSeqs.add(shotSeq);
+  if (attacker.seenShotSeqs.size > 64) {
+    const oldest = attacker.seenShotSeqs.values().next().value;
+    if (oldest !== undefined) attacker.seenShotSeqs.delete(oldest);
+  }
+  attacker.lastFireAt = ctx.matchTime;
+  attacker.ammo = Math.max(0, attacker.ammo - 1);
+  if (attacker.ammo <= 0) {
+    attacker.reloadingUntil = ctx.matchTime + wpn.reloadSec;
+  }
+
+  const mod = STARLIGHT_MECHA_MODULES[attacker.moduleId];
+  attacker.weaponHeat = clamp(attacker.weaponHeat + wpn.heatPerShot * mod.heatGenMult, 0, 100);
+  if (attacker.weaponHeat >= 100) {
+    attacker.weaponOverheated = true;
+  }
+
+  attacker.spottedByEnemyUntil = Math.max(attacker.spottedByEnemyUntil, ctx.matchTime + 3.2);
+
+  type HitCandidate = {
+    kind: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node';
+    id: string;
+    dist: number;
+    centerRatio: number;
+    pos: Vec3Net;
+  };
+  let best: HitCandidate | null = null;
+  const consider = (
+    kind: HitCandidate['kind'],
+    id: string,
+    center: Vec3Net,
+    radius: number,
+  ) => {
+    const hit = intersectRaySphere(attacker.position, dir, center, radius + wpn.projectileRadius * 0.65, wpn.maxRange);
+    if (hit && (!best || hit.dist < best.dist)) {
+      best = { kind, id, dist: hit.dist, centerRatio: hit.centerRatio, pos: center };
+    }
+  };
+
+  ctx.players.forEach((other) => {
+    if (other.id === attacker.id || other.team === attacker.team || !other.alive || !other.connected) return;
+    consider('player', other.id, other.position, 7.5);
+  });
+
+  for (const ai of ctx.aiDirector.units) {
+    if (!ai.alive || ai.team === attacker.team) continue;
+    consider('ai', ai.id, ai.position, 8.5);
+  }
+
+  for (const sh of ctx.shuttles) {
+    if (sh.team === attacker.team || sh.status === 'destroyed' || sh.status === 'delivered') continue;
+    consider('shuttle', sh.id, sh.position, 16.5);
+  }
+
+  for (const st of ctx.stations) {
+    if (!st.owner || st.owner === attacker.team) continue;
+    consider('station', st.id, st.position, 28);
+  }
+
+  for (const rl of ctx.relays) {
+    if (rl.team === attacker.team) continue;
+    consider('relay', rl.id, rl.position, 11);
+  }
+
+  if (ctx.activeEvent && ctx.activeEvent.kind === 'meteor_fall' && ctx.activeEvent.phase === 'active') {
+    consider('event_node', ctx.activeEvent.id, ctx.activeEvent.position, 22);
+  }
+
+  // Lag-compensated narrow aim-cone fallback for verified targetHint
+  if (!best && intent.targetHintId && intent.targetHintKind) {
+    let hintCenter: Vec3Net | null = null;
+    if (intent.targetHintKind === 'player') {
+      const other = ctx.players.get(intent.targetHintId);
+      if (other && other.id !== attacker.id && other.team !== attacker.team && other.alive && other.connected) {
+        hintCenter = other.position;
+      }
+    } else if (intent.targetHintKind === 'ai') {
+      const ai = ctx.aiDirector.getUnitById(intent.targetHintId);
+      if (ai && ai.alive && ai.team !== attacker.team) hintCenter = ai.position;
+    } else if (intent.targetHintKind === 'shuttle') {
+      const sh = ctx.shuttles.find(
+        (s) => s.id === intent.targetHintId && s.team !== attacker.team && s.status !== 'destroyed' && s.status !== 'delivered',
+      );
+      if (sh) hintCenter = sh.position;
+    } else if (intent.targetHintKind === 'station') {
+      const st = ctx.stations.find((s) => s.id === intent.targetHintId && s.owner && s.owner !== attacker.team);
+      if (st) hintCenter = st.position;
+    } else if (intent.targetHintKind === 'relay') {
+      const rl = ctx.relays.find((r) => r.id === intent.targetHintId && r.team !== attacker.team);
+      if (rl) hintCenter = rl.position;
+    } else if (
+      intent.targetHintKind === 'event_node' &&
+      ctx.activeEvent &&
+      ctx.activeEvent.id === intent.targetHintId &&
+      ctx.activeEvent.kind === 'meteor_fall' &&
+      ctx.activeEvent.phase === 'active'
+    ) {
+      hintCenter = ctx.activeEvent.position;
+    }
+
+    if (hintCenter) {
+      const d = dist3(attacker.position, hintCenter);
+      if (d > 0.1 && d <= wpn.maxRange + 16) {
+        const toTargetX = (hintCenter.x - attacker.position.x) / d;
+        const toTargetY = (hintCenter.y - attacker.position.y) / d;
+        const toTargetZ = (hintCenter.z - attacker.position.z) / d;
+        const dot = toTargetX * dir.x + toTargetY * dir.y + toTargetZ * dir.z;
+        if (dot >= 0.94) {
+          best = {
+            kind: intent.targetHintKind,
+            id: intent.targetHintId,
+            dist: d,
+            centerRatio: clamp((1 - dot) / 0.06, 0.25, 0.95),
+            pos: hintCenter,
+          };
+        }
+      }
+    }
+  }
+
+  if (!best) {
+    ctx.pushCombatShot({
+      team: attacker.team,
+      shooterKind: 'player',
+      shooterId: attacker.id,
+      from: attacker.position,
+      to: {
+        x: attacker.position.x + dir.x * Math.min(180, wpn.maxRange),
+        y: attacker.position.y + dir.y * Math.min(180, wpn.maxRange),
+        z: attacker.position.z + dir.z * Math.min(180, wpn.maxRange),
+      },
+      hit: false,
+    });
+    return {
+      shotSeq,
+      hit: false,
+      damageApplied: 0,
+      shieldAbsorbed: 0,
+      critical: false,
+      destroyed: false,
+      creditsAwarded: 0,
+    };
+  }
+
+  const chosen: HitCandidate = best;
+  const formDmgMult = attacker.form === 'mecha' ? 1.18 : 0.88;
+  const overdriveDmgMult = attacker.overdriveUntil > ctx.matchTime ? 1.25 : 1.0;
+  const critical = chosen.centerRatio < 0.34;
+  const baseDamage = Math.round(
+    wpn.damage * formDmgMult * overdriveDmgMult * (critical ? wpn.critMultiplier : 1.0),
+  );
+
+  const outcome = applyAuthoritativeDamageAction(
+    ctx,
+    attacker,
+    chosen.kind,
+    chosen.id,
+    baseDamage,
+    wpn.shieldMultiplier,
+  );
+
+  ctx.pushCombatShot({
+    team: attacker.team,
+    shooterKind: 'player',
+    shooterId: attacker.id,
+    from: attacker.position,
+    to: chosen.pos,
+    hit: outcome.applied > 0,
+    targetKind: chosen.kind,
+    targetId: chosen.id,
+  });
+
+  return {
+    shotSeq,
+    hit: outcome.applied > 0,
+    targetKind: chosen.kind,
+    targetId: chosen.id,
+    damageApplied: outcome.applied,
+    shieldAbsorbed: outcome.shieldAbsorbed,
+    critical,
+    destroyed: outcome.destroyed,
+    creditsAwarded: outcome.creditsAwarded,
+  };
+}
+
+export function applyAuthoritativeDamageAction(
+  ctx: StarlightSimContext,
+  attacker: InternalPlayer | null,
+  targetKind: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node',
+  targetId: string,
+  rawDamage: number,
+  shieldMult = 1.0,
+  attackerTeamOverride?: StarlightTeam,
+): { applied: number; shieldAbsorbed: number; destroyed: boolean; creditsAwarded: number } {
+  if (ctx.winner) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+  const attackerTeam = attacker?.team ?? attackerTeamOverride;
+  if (!attackerTeam) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+
+  if (targetKind === 'player') {
+    const target = ctx.players.get(targetId);
+    if (!target || !target.alive || target.team === attackerTeam) {
+      return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+    const friendlyBase = target.team === 'blue' ? BLUE_CARRIER_POS : RED_CARRIER_POS;
+    if (dist3(target.position, friendlyBase) <= 68) {
+      return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+    const formMit = target.form === 'mecha' ? 0.8 : 1.0;
+    const armorMit =
+      target.unitId === 'titan-tn99'
+        ? 0.84
+        : target.unitId === 'solaris-omega'
+          ? 0.9
+          : target.unitId === 'aegis-mk1'
+            ? 0.92
+            : 0.96;
+    const domeMit = target.shieldDomeUntil > ctx.matchTime ? 0.45 : 1.0;
+    const markedMult = target.markedUntil > ctx.matchTime ? 1.2 : 1.0;
+    let dmg = Math.max(1, Math.round(rawDamage * formMit * armorMit * domeMit * markedMult));
+    let shieldAbsorbed = 0;
+    if (target.shield > 0) {
+      const effShieldDmg = Math.round(dmg * shieldMult);
+      shieldAbsorbed = Math.min(target.shield, effShieldDmg);
+      target.shield -= shieldAbsorbed;
+      dmg = Math.max(0, dmg - Math.round(shieldAbsorbed / Math.max(0.5, shieldMult)));
+    }
+    const hpDmg = Math.min(target.hp, dmg);
+    target.hp = Math.max(0, target.hp - hpDmg);
+    target.lastDamageAt = ctx.matchTime;
+    const total = shieldAbsorbed + hpDmg;
+    let creditsAwarded = 0;
+    let destroyed = false;
+
+    if (attacker) {
+      attacker.stats.damageDealt += total;
+    }
+
+    if (target.hp <= 0) {
+      destroyed = true;
+      target.alive = false;
+      target.respawnTimer = STARLIGHT_MATCH_DEFAULTS.respawnSec;
+      target.velocity = { x: 0, y: 0, z: 0 };
+      target.stats.deaths += 1;
+      if (attacker) {
+        creditsAwarded = 180;
+        attacker.stats.kills += 1;
+        attacker.credits += creditsAwarded;
+        attacker.skillCharge = clamp(attacker.skillCharge + 35, 0, 100);
+        ctx.pushLog(`${attacker.name} 击毁了敌方机甲 ${target.name}（+180 积分）`, attacker.team);
+      }
+    }
+    return { applied: total, shieldAbsorbed, destroyed, creditsAwarded };
+  }
+
+  if (targetKind === 'ai') {
+    const target = ctx.aiDirector.getUnitById(targetId);
+    if (!target || !target.alive || target.team === attackerTeam) {
+      return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+    const markedMult = target.markedUntil > ctx.matchTime ? 1.2 : 1.0;
+    const res = ctx.aiDirector.applyDamageToAi(targetId, Math.round(rawDamage * markedMult));
+    let creditsAwarded = 0;
+    if (attacker) {
+      attacker.stats.damageDealt += res.applied;
+      if (res.destroyed) {
+        creditsAwarded = target.archetype === 'assault' || target.archetype === 'escort' ? 110 : 70;
+        attacker.stats.kills += 1;
+        attacker.credits += creditsAwarded;
+        attacker.skillCharge = clamp(attacker.skillCharge + 24, 0, 100);
+        ctx.pushLog(`${attacker.name} 摧毁敌方 ${target.name}（+${creditsAwarded} 积分）`, attacker.team);
+      }
+    }
+    return {
+      applied: res.applied,
+      shieldAbsorbed: res.shieldAbsorbed,
+      destroyed: res.destroyed,
+      creditsAwarded,
+    };
+  }
+
+  if (targetKind === 'shuttle') {
+    const sh = ctx.shuttles.find((s) => s.id === targetId);
+    if (!sh || sh.team === attackerTeam || sh.status === 'destroyed' || sh.status === 'delivered') {
+      return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+    const markedMult = sh.slowedUntil > ctx.matchTime ? 1.2 : 1.0;
+    const domeMult = sh.shieldedByUnit ? 0.48 : 1.0;
+    let dmg = Math.max(1, Math.round(rawDamage * markedMult * domeMult));
+    let shieldAbsorbed = 0;
+    if (sh.shield > 0) {
+      shieldAbsorbed = Math.min(sh.shield, dmg);
+      sh.shield -= shieldAbsorbed;
+      dmg -= shieldAbsorbed;
+    }
+    const hpDmg = Math.min(sh.hp, dmg);
+    sh.hp = Math.max(0, sh.hp - hpDmg);
+    sh.lastHitAt = ctx.matchTime;
+    sh.underAttack = true;
+    if (ctx.matchTime - sh.announcedAttackAt >= 12) {
+      sh.announcedAttackAt = ctx.matchTime;
+      ctx.pushBroadcast(
+        'SHUTTLE_UNDER_ATTACK',
+        `紧急护航：${sh.team === 'blue' ? '蓝方' : '红方'} ${sh.originStationId} 号运输艇遭到拦截！`,
+        'critical',
+        'warn',
+        sh.team,
+        sh.position,
+      );
+    }
+
+    const total = shieldAbsorbed + hpDmg;
+    let creditsAwarded = 0;
+    let destroyed = false;
+    if (attacker) attacker.stats.damageDealt += total;
+
+    if (sh.hp <= 0) {
+      destroyed = true;
+      destroyShuttleAndDropCrateAction(ctx, sh, attacker ?? undefined);
+      if (attacker) {
+        creditsAwarded = 160;
+        attacker.credits += creditsAwarded;
+        attacker.skillCharge = clamp(attacker.skillCharge + 35, 0, 100);
+      }
+    }
+    return { applied: total, shieldAbsorbed, destroyed, creditsAwarded };
+  }
+
+  if (targetKind === 'station') {
+    const st = ctx.stations.find((s) => s.id === targetId);
+    if (!st || !st.owner || st.owner === attackerTeam) {
+      return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+    const protectedByGuard = ctx.hasNearbyShieldDome(st.owner, st.position, 72);
+    const finalDmg = Math.max(1, Math.round(rawDamage * (protectedByGuard ? 0.45 : 1)));
+    st.hp = Math.max(Math.round(st.maxHp * 0.12), st.hp - finalDmg);
+    if (attacker) attacker.stats.damageDealt += finalDmg;
+
+    if (ctx.matchTime - ctx.stationAttackAnnouncedAt[st.id] >= 14) {
+      ctx.stationAttackAnnouncedAt[st.id] = ctx.matchTime;
+      ctx.pushBroadcast(
+        'STATION_UNDER_ATTACK',
+        `${st.id} 点（${st.name}）遭到敌军猛攻，请求协防！`,
+        'warning',
+        'warn',
+        st.owner,
+        st.position,
+      );
+    }
+    if (st.hp < st.maxHp * 0.45 && st.state !== 'damaged') {
+      st.state = 'damaged';
+      ctx.pushLog(`${st.name} 工业模块严重受损，产出大幅下降！`, 'warn');
+    }
+    return { applied: finalDmg, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+  }
+
+  if (targetKind === 'relay') {
+    const idx = ctx.relays.findIndex((r) => r.id === targetId);
+    if (idx < 0) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    const rl = ctx.relays[idx];
+    if (rl.team === attackerTeam) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    rl.hp = Math.max(0, rl.hp - rawDamage);
+    if (attacker) attacker.stats.damageDealt += rawDamage;
+    if (rl.hp <= 0) {
+      ctx.relays.splice(idx, 1);
+      const creditsAwarded = attacker ? 75 : 0;
+      if (attacker) {
+        attacker.credits += creditsAwarded;
+        attacker.skillCharge = clamp(attacker.skillCharge + 18, 0, 100);
+      }
+      ctx.pushLog(`敌方部署中继塔被摧毁！`, attackerTeam);
+      return { applied: rawDamage, shieldAbsorbed: 0, destroyed: true, creditsAwarded };
+    }
+    return { applied: rawDamage, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+  }
+
+  if (targetKind === 'event_node' && ctx.activeEvent && ctx.activeEvent.id === targetId) {
+    if (ctx.activeEvent.kind === 'meteor_fall' && ctx.activeEvent.phase === 'active') {
+      const curHp = ctx.activeEvent.hp ?? 450;
+      const nextHp = Math.max(0, curHp - rawDamage);
+      ctx.activeEvent.hp = nextHp;
+      if (attacker) attacker.stats.damageDealt += rawDamage;
+      if (nextHp <= 0) {
+        ctx.awardEventEnergy(ctx.activeEvent.id, attackerTeam, ctx.activeEvent.rewardEnergy, attacker ?? undefined);
+        ctx.pushLog(
+          `${attacker ? attacker.name : '舰队'} 击碎富矿陨星核心，为阵营入库 +${ctx.activeEvent.rewardEnergy} 能源！`,
+          'gold',
+        );
+        ctx.activeEvent.phase = 'cleanup';
+        ctx.activeEvent.timeRemaining = 4;
+        ctx.activeEvent.phaseDuration = 4;
+        return { applied: rawDamage, shieldAbsorbed: 0, destroyed: true, creditsAwarded: attacker ? 140 : 0 };
+      }
+      return { applied: rawDamage, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+    }
+  }
+
+  return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
+}
+
+/**
+ * Authoritative repair — server calculates amount strictly from role, module, upgrades, range & cooldown.
+ */
+export function applyRepairAction(
+  ctx: StarlightSimContext,
+  healerId: string,
+  targetKind: 'station' | 'shuttle',
+  targetId: string,
+): { ok: boolean; repaired: number; reason?: string } {
+  if (ctx.winner) return { ok: false, repaired: 0, reason: 'match_ended' };
+  const healer = ctx.players.get(healerId);
+  if (!healer || !healer.connected || !healer.alive) {
+    return { ok: false, repaired: 0, reason: 'healer_unavailable' };
+  }
+  if (ctx.matchTime - healer.lastRepairAt < STARLIGHT_MATCH_DEFAULTS.repairCooldownSec) {
+    return { ok: false, repaired: 0, reason: 'repair_cooldown' };
+  }
+
+  const baseRepair = healer.role === 'engineer' ? 145 : 68;
+  const modMult = STARLIGHT_MECHA_MODULES[healer.moduleId].repairMult;
+  const upgradeMult = ctx.factions[healer.team].forwardRepairUntil > ctx.matchTime ? 1.28 : 1.0;
+  const amount = Math.round(baseRepair * modMult * upgradeMult);
+
+  if (targetKind === 'station') {
+    const st = ctx.stations.find((s) => s.id === targetId);
+    if (!st || st.owner !== healer.team) {
+      return { ok: false, repaired: 0, reason: 'invalid_station' };
+    }
+    if (dist3(healer.position, st.position) > st.captureRadius + 65) {
+      return { ok: false, repaired: 0, reason: 'out_of_range' };
+    }
+    const before = st.hp;
+    if (before >= st.maxHp) return { ok: false, repaired: 0, reason: 'already_full_hp' };
+    healer.lastRepairAt = ctx.matchTime;
+    st.hp = Math.min(st.maxHp, st.hp + amount);
+    const delta = st.hp - before;
+    healer.stats.repairs += delta;
+    healer.credits += Math.round(delta * 0.25);
+    healer.skillCharge = clamp(healer.skillCharge + 10, 0, 100);
+    st.state = st.hp < st.maxHp ? 'repairing' : 'mining';
+    checkMissionProgressOnRepair(ctx, healer, st);
+    return { ok: true, repaired: delta };
+  }
+
+  if (targetKind === 'shuttle') {
+    const sh = ctx.shuttles.find((s) => s.id === targetId);
+    if (!sh || sh.team !== healer.team || sh.status === 'destroyed' || sh.status === 'delivered') {
+      return { ok: false, repaired: 0, reason: 'invalid_shuttle' };
+    }
+    if (dist3(healer.position, sh.position) > 95) {
+      return { ok: false, repaired: 0, reason: 'out_of_range' };
+    }
+    const before = sh.hp;
+    if (before >= sh.maxHp && sh.shield >= sh.maxShield) {
+      return { ok: false, repaired: 0, reason: 'already_full_hp' };
+    }
+    healer.lastRepairAt = ctx.matchTime;
+    sh.hp = Math.min(sh.maxHp, sh.hp + amount);
+    sh.shield = Math.min(sh.maxShield, sh.shield + Math.round(amount * 0.45));
+    const delta = sh.hp - before;
+    healer.stats.repairs += delta;
+    healer.credits += Math.round(delta * 0.3);
+    healer.skillCharge = clamp(healer.skillCharge + 10, 0, 100);
+    return { ok: true, repaired: delta };
+  }
+
+  return { ok: false, repaired: 0, reason: 'invalid_target' };
+}
+
+/**
+ * Authoritative skill activation — uses server-side player.position only; enforces charge & cooldown.
+ */
+export function activatePlayerSkillAction(
+  ctx: StarlightSimContext,
+  playerId: string,
+): { ok: boolean; reason?: string } {
+  if (ctx.winner) return { ok: false, reason: 'match_ended' };
+  const p = ctx.players.get(playerId);
+  if (!p || !p.alive || !p.connected) return { ok: false, reason: 'unavailable' };
+  if (p.skillCooldown > 0) return { ok: false, reason: 'skill_cooldown' };
+  if (p.skillCharge < 100) return { ok: false, reason: 'insufficient_charge' };
+
+  const origin = { ...p.position };
+  const spec = UNIT_STATS_BASE[p.unitId];
+  p.skillCharge = 0;
+  p.skillCooldown = spec.skillCooldown;
+
+  if (p.role === 'engineer') {
+    p.skillActiveUntil = ctx.matchTime + 6;
+    const existing = ctx.relays.filter((r) => r.ownerId === p.id);
+    if (existing.length >= 2) {
+      const idx = ctx.relays.findIndex((r) => r.id === existing[0].id);
+      if (idx >= 0) ctx.relays.splice(idx, 1);
+    }
+    ctx.relays.push({
+      id: `relay-${ctx.nextSeq()}`,
+      team: p.team,
+      ownerId: p.id,
+      position: { x: origin.x, y: origin.y, z: origin.z },
+      radius: 90,
+      hp: 260,
+      maxHp: 260,
+      ttl: 45,
+    });
+    for (const st of ctx.stations) {
+      if (st.owner === p.team && dist3(origin, st.position) <= 130) {
+        const before = st.hp;
+        st.hp = Math.min(st.maxHp, st.hp + 260);
+        p.stats.repairs += st.hp - before;
+        if (st.hp >= st.maxHp * 0.45 && st.state === 'damaged') st.state = 'repairing';
+      }
+    }
+    ctx.pushLog(`${p.name} 部署战术中继塔并紧急抢修周边设施！`, p.team);
+    return { ok: true };
+  }
+
+  if (p.role === 'heavy_guard') {
+    p.shieldDomeUntil = ctx.matchTime + 8;
+    p.skillActiveUntil = ctx.matchTime + 8;
+    p.shield = Math.min(p.maxShield * 1.5, p.shield + 140);
+    for (const sh of ctx.shuttles) {
+      if (sh.team === p.team && dist3(origin, sh.position) <= 90) {
+        sh.shield = Math.min(sh.maxShield, sh.shield + 140);
+        sh.shieldedByUnit = true;
+      }
+    }
+    ctx.pushLog(`${p.name} 展开重装壁垒护盾穹顶，保护运输艇与据点！`, p.team);
+    return { ok: true };
+  }
+
+  if (p.role === 'recon') {
+    p.skillActiveUntil = ctx.matchTime + 7.5;
+    ctx.players.forEach((other) => {
+      if (other.team !== p.team && other.alive && dist3(origin, other.position) <= 340) {
+        other.markedUntil = Math.max(other.markedUntil, ctx.matchTime + 9);
+        other.spottedByEnemyUntil = Math.max(other.spottedByEnemyUntil, ctx.matchTime + 11);
+      }
+    });
+    for (const ai of ctx.aiDirector.units) {
+      if (ai.team !== p.team && ai.alive && dist3(origin, ai.position) <= 340) {
+        ai.markedUntil = Math.max(ai.markedUntil, ctx.matchTime + 9);
+        if (p.team === 'blue') ai.spottedByBlueUntil = Math.max(ai.spottedByBlueUntil, ctx.matchTime + 11);
+        else ai.spottedByRedUntil = Math.max(ai.spottedByRedUntil, ctx.matchTime + 11);
+      }
+    }
+    for (const sh of ctx.shuttles) {
+      if (sh.team !== p.team && dist3(origin, sh.position) <= 320) {
+        sh.slowedUntil = Math.max(sh.slowedUntil, ctx.matchTime + 7.5);
+      }
+    }
+    ctx.pushLog(`${p.name} 释放 EMP 侦察脉冲：标记敌机并干扰敌方运输艇引擎！`, p.team);
+    return { ok: true };
+  }
+
+  if (p.role === 'skirmisher') {
+    p.overdriveUntil = ctx.matchTime + 6.5;
+    p.skillActiveUntil = ctx.matchTime + 6.5;
+    p.chassisHeat = Math.max(0, p.chassisHeat - 38);
+    p.weaponHeat = Math.max(0, p.weaponHeat - 38);
+    p.chassisOverheated = false;
+    p.weaponOverheated = false;
+    ctx.pushLog(`${p.name} 启动游击超频突袭，大幅提升截击机动与射速！`, p.team);
+    return { ok: true };
+  }
+
+  // energy_assault: Orbital Energy Burst along facing direction
+  p.skillActiveUntil = ctx.matchTime + 3.0;
+  const beamDir = {
+    x: -Math.sin(p.yaw) * Math.cos(p.pitch),
+    y: Math.sin(p.pitch),
+    z: -Math.cos(p.yaw) * Math.cos(p.pitch),
+  };
+  const norm = normalizeVec3(beamDir) ?? { x: 0, y: 0, z: -1 };
+  for (const sh of ctx.shuttles) {
+    if (sh.team !== p.team && intersectRaySphere(origin, norm, sh.position, 22, 240)) {
+      applyAuthoritativeDamageAction(ctx, p, 'shuttle', sh.id, 130, 1.2);
+    }
+  }
+  for (const ai of ctx.aiDirector.units) {
+    if (ai.team !== p.team && ai.alive && intersectRaySphere(origin, norm, ai.position, 18, 240)) {
+      applyAuthoritativeDamageAction(ctx, p, 'ai', ai.id, 120, 1.2);
+    }
+  }
+  ctx.players.forEach((other) => {
+    if (other.team !== p.team && other.alive && intersectRaySphere(origin, norm, other.position, 18, 240)) {
+      applyAuthoritativeDamageAction(ctx, p, 'player', other.id, 110, 1.2);
+    }
+  });
+  ctx.pushLog(`${p.name} 释放天穹轨道聚能光束！`, p.team);
+  return { ok: true };
+}

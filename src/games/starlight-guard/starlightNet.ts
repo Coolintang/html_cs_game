@@ -1,5 +1,8 @@
 import type {
+  AiDifficulty,
   FactionUpgradeId,
+  HitConfirmNet,
+  MechaModuleId,
   StarlightClientMessage,
   StarlightForm,
   StarlightServerMessage,
@@ -15,21 +18,22 @@ export type NetConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'lo
 
 export interface StarlightNetCallbacks {
   onSnapshot: (snap: StarlightSimSnapshot) => void;
+  onHitConfirm?: (receipt: HitConfirmNet) => void;
   onStatusChange?: (status: NetConnectionStatus, reconnected?: boolean) => void;
   onActionResult?: (ok: boolean, action: string, reason?: string) => void;
 }
 
-const TOKEN_STORAGE_KEY = 'starlight_guard_session_token_v1';
+const TOKEN_STORAGE_KEY = 'starlight_guard_session_token_v2';
 
 function getOrCreateSessionToken(): string {
   try {
     const existing = sessionStorage.getItem(TOKEN_STORAGE_KEY);
-    if (existing && existing.length >= 8) return existing;
-    const created = `sl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    if (existing && existing.length >= 12) return existing;
+    const created = `sl2-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
     sessionStorage.setItem(TOKEN_STORAGE_KEY, created);
     return created;
   } catch {
-    return `sl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return `sl2-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   }
 }
 
@@ -45,6 +49,7 @@ export class StarlightNetClient {
   readonly sessionToken: string;
   playerId = '';
   roomId = 'starlight-alpha';
+  isHost = false;
   latencyMs = 0;
 
   private joinConfig: {
@@ -52,11 +57,15 @@ export class StarlightNetClient {
     name: string;
     team: StarlightTeam;
     unitId: StarlightUnitId;
+    moduleId: MechaModuleId;
+    aiDifficulty: AiDifficulty;
   } = {
     roomId: 'starlight-alpha',
     name: '星际卫士',
     team: 'blue',
     unitId: 'aegis-mk1',
+    moduleId: 'thermal_sink',
+    aiDifficulty: 'normal',
   };
 
   constructor(private callbacks: StarlightNetCallbacks) {
@@ -67,10 +76,24 @@ export class StarlightNetClient {
     return this.status;
   }
 
-  connect(opts: { roomId: string; name: string; team: StarlightTeam; unitId: StarlightUnitId }): void {
+  connect(opts: {
+    roomId: string;
+    name: string;
+    team: StarlightTeam;
+    unitId: StarlightUnitId;
+    moduleId?: MechaModuleId;
+    aiDifficulty?: AiDifficulty;
+  }): void {
     this.disposed = false;
     this.roomId = opts.roomId.trim() || 'starlight-alpha';
-    this.joinConfig = { ...opts, roomId: this.roomId };
+    this.joinConfig = {
+      roomId: this.roomId,
+      name: opts.name,
+      team: opts.team,
+      unitId: opts.unitId,
+      moduleId: opts.moduleId ?? this.joinConfig.moduleId,
+      aiDifficulty: opts.aiDifficulty ?? this.joinConfig.aiDifficulty,
+    };
     this.stopLocalFallback();
     this.openSocket();
   }
@@ -122,6 +145,8 @@ export class StarlightNetClient {
           name: this.joinConfig.name,
           team: this.joinConfig.team,
           unitId: this.joinConfig.unitId,
+          moduleId: this.joinConfig.moduleId,
+          aiDifficulty: this.joinConfig.aiDifficulty,
         });
         if (this.heartbeatTimer) window.clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = window.setInterval(() => {
@@ -135,10 +160,13 @@ export class StarlightNetClient {
           if (msg.type === 'welcome') {
             this.playerId = msg.playerId;
             this.roomId = msg.roomId;
+            this.isHost = msg.isHost;
             this.setStatus('online', msg.reconnected);
             this.callbacks.onSnapshot(msg.snapshot);
           } else if (msg.type === 'snapshot') {
             this.callbacks.onSnapshot(msg.snapshot);
+          } else if (msg.type === 'hit_confirm') {
+            this.callbacks.onHitConfirm?.(msg.receipt);
           } else if (msg.type === 'action_result') {
             this.callbacks.onActionResult?.(msg.ok, msg.action, msg.reason);
           } else if (msg.type === 'pong') {
@@ -182,22 +210,27 @@ export class StarlightNetClient {
 
   private startLocalFallback(): void {
     if (this.localSim || this.disposed) return;
-    const sim = new StarlightWarSim({ roomId: this.joinConfig.roomId });
+    const sim = new StarlightWarSim({
+      roomId: this.joinConfig.roomId,
+      aiDifficulty: this.joinConfig.aiDifficulty,
+    });
     const joined = sim.joinOrReconnect({
       sessionToken: this.sessionToken,
       name: this.joinConfig.name,
       team: this.joinConfig.team,
       unitId: this.joinConfig.unitId,
+      moduleId: this.joinConfig.moduleId,
     });
     this.playerId = joined.player.id;
+    this.isHost = true;
     this.localSim = sim;
     this.setStatus('local_fallback');
     this.callbacks.onSnapshot(sim.getSnapshot());
     this.localTimer = window.setInterval(() => {
       if (!this.localSim) return;
-      this.localSim.step(0.1);
+      this.localSim.step(1 / 30);
       this.callbacks.onSnapshot(this.localSim.getSnapshot());
-    }, 100);
+    }, 33);
   }
 
   private stopLocalFallback(): void {
@@ -217,26 +250,39 @@ export class StarlightNetClient {
     const sim = this.localSim;
     if (!sim || !this.playerId) return;
     switch (msg.type) {
-      case 'state':
-        sim.updatePlayerState(this.playerId, msg);
+      case 'input':
+        sim.applyPlayerInput(this.playerId, msg);
         break;
-      case 'select_unit':
-        sim.selectUnit(this.playerId, msg.unitId);
+      case 'fire_shot': {
+        const receipt = sim.processFireShot(this.playerId, msg);
+        this.callbacks.onHitConfirm?.(receipt);
         break;
+      }
+      case 'select_unit': {
+        const res = sim.selectUnit(this.playerId, msg.unitId, msg.moduleId);
+        if (!res.ok) this.callbacks.onActionResult?.(false, 'select_unit', res.reason);
+        break;
+      }
+      case 'select_module': {
+        const res = sim.selectModule(this.playerId, msg.moduleId);
+        this.callbacks.onActionResult?.(res.ok, 'select_module', res.reason);
+        break;
+      }
       case 'transform': {
         const res = sim.requestTransform(this.playerId, msg.targetForm);
         if (!res.ok) this.callbacks.onActionResult?.(false, 'transform', res.reason);
         break;
       }
-      case 'damage_entity':
-        sim.applyDamage(this.playerId, msg.targetKind, msg.targetId, msg.amount);
+      case 'repair_entity': {
+        const res = sim.applyRepair(this.playerId, msg.targetKind, msg.targetId);
+        this.callbacks.onActionResult?.(res.ok, 'repair_entity', res.reason);
         break;
-      case 'repair_entity':
-        sim.applyRepair(this.playerId, msg.targetKind, msg.targetId, msg.amount);
+      }
+      case 'use_skill': {
+        const res = sim.activatePlayerSkill(this.playerId);
+        if (!res.ok) this.callbacks.onActionResult?.(false, 'use_skill', res.reason);
         break;
-      case 'use_skill':
-        sim.activatePlayerSkill(this.playerId, msg.position);
-        break;
+      }
       case 'faction_upgrade': {
         const res = sim.activateFactionUpgrade(this.playerId, msg.upgradeId);
         this.callbacks.onActionResult?.(res.ok, 'faction_upgrade', res.reason);
@@ -247,12 +293,6 @@ export class StarlightNetClient {
         this.callbacks.onActionResult?.(res.ok, 'ping', res.reason);
         break;
       }
-      case 'bot_presence':
-        sim.reportBotStationPresence(msg.stations);
-        break;
-      case 'report_kill':
-        sim.reportKill(this.playerId, msg.victimKind, msg.creditReward, msg.damageDealt ?? 0);
-        break;
       case 'request_reset':
         sim.resetMatch();
         this.callbacks.onSnapshot(sim.getSnapshot());
@@ -262,33 +302,35 @@ export class StarlightNetClient {
     }
   }
 
-  sendState(payload: Omit<Extract<StarlightClientMessage, { type: 'state' }>, 'type'>): void {
-    this.send({ type: 'state', ...payload });
+  sendInput(payload: Omit<Extract<StarlightClientMessage, { type: 'input' }>, 'type'>): void {
+    this.send({ type: 'input', ...payload });
+  }
+
+  sendFireShot(payload: Omit<Extract<StarlightClientMessage, { type: 'fire_shot' }>, 'type'>): void {
+    this.send({ type: 'fire_shot', ...payload });
   }
 
   sendTransform(targetForm: StarlightForm): void {
     this.send({ type: 'transform', targetForm });
   }
 
-  sendUnitSelect(unitId: StarlightUnitId): void {
+  sendUnitSelect(unitId: StarlightUnitId, moduleId?: MechaModuleId): void {
     this.joinConfig.unitId = unitId;
-    this.send({ type: 'select_unit', unitId });
+    if (moduleId) this.joinConfig.moduleId = moduleId;
+    this.send({ type: 'select_unit', unitId, moduleId });
   }
 
-  sendDamage(
-    targetKind: 'station' | 'shuttle' | 'player' | 'relay' | 'event_node',
-    targetId: string,
-    amount: number,
-  ): void {
-    this.send({ type: 'damage_entity', targetKind, targetId, amount });
+  sendModuleSelect(moduleId: MechaModuleId): void {
+    this.joinConfig.moduleId = moduleId;
+    this.send({ type: 'select_module', moduleId });
   }
 
-  sendRepair(targetKind: 'station' | 'shuttle', targetId: string, amount: number): void {
-    this.send({ type: 'repair_entity', targetKind, targetId, amount });
+  sendRepair(targetKind: 'station' | 'shuttle', targetId: string): void {
+    this.send({ type: 'repair_entity', targetKind, targetId });
   }
 
-  sendUseSkill(position: Vec3Net): void {
-    this.send({ type: 'use_skill', position });
+  sendUseSkill(): void {
+    this.send({ type: 'use_skill' });
   }
 
   sendFactionUpgrade(upgradeId: FactionUpgradeId): void {
@@ -297,14 +339,6 @@ export class StarlightNetClient {
 
   sendPing(kind: TacticalPingKind, position: Vec3Net): void {
     this.send({ type: 'ping', kind, position });
-  }
-
-  sendBotPresence(stations: Record<'A' | 'B' | 'C', { blue: number; red: number }>): void {
-    this.send({ type: 'bot_presence', stations });
-  }
-
-  sendKill(victimKind: 'bot' | 'player', creditReward: number, damageDealt = 0): void {
-    this.send({ type: 'report_kill', victimKind, creditReward, damageDealt });
   }
 
   sendReset(): void {

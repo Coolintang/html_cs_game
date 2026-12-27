@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  UnifiedMobileControls,
+  useGlobalTouchMode,
+  type MobileControlProfile,
+} from '../../platform/mobile';
 import { WEAPONS, type WeaponKey } from '../../game/types';
 import {
   AimRangeEngine,
@@ -51,7 +56,14 @@ export function SaltlineAimRange({ onExitToPlatform }: SaltlineAimRangeProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<AimRangeEngine | null>(null);
   const [hud, setHud] = useState<RangeHudSnapshot>(INITIAL_HUD);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const { touchControlsActive } = useGlobalTouchMode();
+  const [dockCollapsed, setDockCollapsed] = useState(() => touchControlsActive);
+
+  useEffect(() => {
+    if (touchControlsActive) {
+      setDockCollapsed(true);
+    }
+  }, [touchControlsActive]);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -68,9 +80,132 @@ export function SaltlineAimRange({ onExitToPlatform }: SaltlineAimRangeProps) {
   const hsRate = hud.kills > 0 ? Math.round((hud.headshots / hud.kills) * 100) : 0;
   const isSniperScoped = Boolean(WEAPONS[hud.weaponKey].canScope) && hud.scopeLevel > 0;
 
+  const mobileProfile = useMemo<MobileControlProfile>(
+    () => ({
+      gameId: 'aim-range',
+      title: '盐线靶场',
+      preferLandscape: true,
+      showLookSurface: true,
+      lookSurfaceStartPct: 26,
+      onLook: (dx, dy) => engineRef.current?.addTouchLook(dx, dy),
+      onReleaseAll: () => engineRef.current?.resetTouchInputs(),
+      joysticks: [
+        {
+          id: 'strafe',
+          label: '横移',
+          defaultLandscape: { xPct: 12, yPct: 76, scale: 0.92 },
+          defaultPortrait: { xPct: 18, yPct: 84, scale: 0.88 },
+          onChange: (x) => engineRef.current?.setTouchMoveX(x),
+        },
+      ],
+      actions: [
+        {
+          id: 'fire',
+          label: '开火',
+          subLabel: hud.reloading ? '换弹' : `${hud.ammo}/${hud.magSize}`,
+          kind: 'hold',
+          variant: 'danger',
+          size: 'hero',
+          dragToAim: true,
+          defaultLandscape: { xPct: 88, yPct: 68, scale: 1 },
+          defaultPortrait: { xPct: 82, yPct: 80, scale: 0.96 },
+          onPress: () => engineRef.current?.setTouchFire(true),
+          onRelease: () => engineRef.current?.setTouchFire(false),
+        },
+        {
+          id: 'fire_left',
+          label: '射击',
+          kind: 'hold',
+          variant: 'danger',
+          size: 'lg',
+          defaultLandscape: { xPct: 14, yPct: 50, scale: 0.95 },
+          defaultPortrait: { xPct: 18, yPct: 66, scale: 0.92 },
+          onPress: () => engineRef.current?.setTouchFire(true),
+          onRelease: () => engineRef.current?.setTouchFire(false),
+        },
+        {
+          id: 'scope',
+          label: hud.scopeLevel === 0 ? '开镜' : hud.scopeLevel === 1 ? '倍镜' : '关镜',
+          kind: 'tap',
+          variant: 'primary',
+          size: 'lg',
+          active: hud.scopeLevel > 0,
+          defaultLandscape: { xPct: 76, yPct: 76, scale: 0.94 },
+          defaultPortrait: { xPct: 62, yPct: 83, scale: 0.9 },
+          onTap: () => engineRef.current?.toggleTouchScope(),
+        },
+        {
+          id: 'breath',
+          label: '屏息',
+          subLabel: `${Math.round(hud.breathRatio * 100)}%`,
+          kind: 'hold',
+          variant: 'accent',
+          size: 'md',
+          visible: hud.scopeLevel > 0,
+          active: hud.breathActive,
+          disabled: hud.breathCooldown,
+          defaultLandscape: { xPct: 76, yPct: 56, scale: 0.94 },
+          defaultPortrait: { xPct: 62, yPct: 69, scale: 0.9 },
+          onPress: () => engineRef.current?.setTouchBreathHold(true),
+          onRelease: () => engineRef.current?.setTouchBreathHold(false),
+        },
+        {
+          id: 'reload',
+          label: '换弹',
+          kind: 'tap',
+          variant: 'amber',
+          size: 'md',
+          defaultLandscape: { xPct: 89, yPct: 46, scale: 0.92 },
+          defaultPortrait: { xPct: 85, yPct: 64, scale: 0.9 },
+          onTap: () => engineRef.current?.triggerTouchReload(),
+        },
+        {
+          id: 'next_weapon',
+          label: '切枪',
+          subLabel: WEAPONS[hud.weaponKey].name.split(' ')[0],
+          kind: 'tap',
+          variant: 'neutral',
+          size: 'sm',
+          defaultLandscape: { xPct: 65, yPct: 78, scale: 0.92 },
+          defaultPortrait: { xPct: 42, yPct: 84, scale: 0.88 },
+          onTap: () => {
+            const idx = RANGE_WEAPONS.indexOf(hud.weaponKey);
+            const next = RANGE_WEAPONS[(idx + 1) % RANGE_WEAPONS.length];
+            engineRef.current?.setWeapon(next);
+          },
+        },
+        {
+          id: 'clear_holes',
+          label: '清弹孔',
+          kind: 'tap',
+          variant: 'neutral',
+          size: 'sm',
+          visible: hud.mode === 'free',
+          defaultLandscape: { xPct: 26, yPct: 82, scale: 0.9 },
+          defaultPortrait: { xPct: 42, yPct: 72, scale: 0.86 },
+          onTap: () => engineRef.current?.clearBulletHoles(),
+        },
+      ],
+      utilities: [
+        {
+          id: 'dock',
+          label: dockCollapsed ? '模式/枪械' : '藏控制台',
+          active: !dockCollapsed,
+          onClick: () => setDockCollapsed((v) => !v),
+        },
+        {
+          id: 'restart',
+          label: '重开',
+          onClick: () => engineRef.current?.resetRound(true),
+        },
+      ],
+    }),
+    [hud, dockCollapsed],
+  );
+
   return (
     <div
-      className="relative w-screen overflow-hidden bg-[#0a141d] text-[#f2ebd8] select-none"
+      className="touch-game-surface relative w-screen overflow-hidden bg-[#0a141d] text-[#f2ebd8] select-none"
       style={{ height: 'var(--app-h, 100dvh)' }}
     >
       {/* Dedicated WebGL Mount Container */}
@@ -269,8 +404,11 @@ export function SaltlineAimRange({ onExitToPlatform }: SaltlineAimRangeProps) {
         </div>
       )}
 
+      {/* Unified Platform Mobile Touch Controls */}
+      <UnifiedMobileControls profile={mobileProfile} enabled={!hud.finished} />
+
       {/* Collapsible Unified Bottom Control Dock (Zero Viewport Occlusion) */}
-      <div className="fixed bottom-4 left-1/2 z-20 flex w-[min(920px,95vw)] -translate-x-1/2 flex-col items-center">
+      <div className="fixed bottom-4 left-1/2 z-40 flex w-[min(920px,95vw)] -translate-x-1/2 flex-col items-center">
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}

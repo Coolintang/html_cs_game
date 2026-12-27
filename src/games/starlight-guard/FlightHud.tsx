@@ -3,7 +3,9 @@ import { getUnitSpec, FORM_MODIFIERS } from './starlightTypes';
 import type { StarlightEngine } from './StarlightEngine';
 import {
   STARLIGHT_FACTION_UPGRADE_CONFIG,
+  STARLIGHT_MECHA_MODULES,
   TACTICAL_PING_LABELS,
+  type AiDifficulty,
   type QualityTier,
   type StationOperationalState,
   type TacticalPingKind,
@@ -14,6 +16,7 @@ type Controls = {
   hud: StarlightHudSnapshot;
   engine: StarlightEngine | null;
   collapsed: boolean;
+  touchControlsActive?: boolean;
   toggle: () => void;
   hangar: () => void;
   exit: () => void;
@@ -35,6 +38,12 @@ const STATION_STATE_LABELS: Record<StationOperationalState, string> = {
   repairing: '抢修',
 };
 
+const AI_DIFF_LABELS: Record<AiDifficulty, string> = {
+  normal: '普通AI',
+  elite: '精英AI',
+  ace: '王牌AI',
+};
+
 const PING_BTNS: Array<{ key: string; kind: TacticalPingKind }> = [
   { key: '1', kind: 'attack' },
   { key: '2', kind: 'defend' },
@@ -50,10 +59,10 @@ const QUALITY_LABELS: Array<{ tier: QualityTier; label: string }> = [
 ];
 
 const CONN_LABELS: Record<StarlightHudSnapshot['connectionStatus'], string> = {
-  online: '联机同步',
+  online: '权威同步',
   connecting: '连接中',
   reconnecting: '重连中',
-  local_fallback: '单机模拟',
+  local_fallback: '单机权威',
 };
 
 function Gauge({
@@ -62,12 +71,14 @@ function Gauge({
   max,
   color,
   suffix,
+  displayText,
 }: {
   label: string;
   value: number;
   max: number;
   color: string;
   suffix?: string;
+  displayText?: string;
 }) {
   return (
     <div className="sg-gauge" style={{ color }}>
@@ -75,10 +86,7 @@ function Gauge({
       <i>
         <b style={{ width: Math.min(100, (100 * value) / Math.max(1, max)) + '%' }} />
       </i>
-      <strong>
-        {value}
-        {suffix ?? ''}
-      </strong>
+      <strong>{displayText ?? `${value}${suffix ?? ''}`}</strong>
     </div>
   );
 }
@@ -108,7 +116,15 @@ function Radar({ hud }: { hud: StarlightHudSnapshot }) {
                   : allyColor;
           return (
             <g key={i} transform={`translate(${b.x * 57},${b.z * 57})`}>
-              {b.kind === 'point' ? (
+              {b.kind === 'emp_zone' ? (
+                <circle
+                  r={Math.max(8, Math.min(28, (b.radius ?? 0.25) * 57))}
+                  fill="#a855f724"
+                  stroke="#c084fc88"
+                  strokeDasharray="3 2"
+                  strokeWidth="1"
+                />
+              ) : b.kind === 'point' ? (
                 <text
                   fill={colors[b.owner ?? 'neutral']}
                   fontWeight="bold"
@@ -141,22 +157,6 @@ function Radar({ hud }: { hud: StarlightHudSnapshot }) {
         })}
         <path d="M0 -6L4 5L0 3L-4 5Z" fill="white" stroke="#144571" />
       </svg>
-      <div className="sg-radar-meta">
-        <span>{hud.inEmpStorm ? 'EMP 干扰区' : `${hud.fps} FPS`}</span>
-        <div className="sg-quality-row" role="group" aria-label="画质档位">
-          {QUALITY_LABELS.map((q) => (
-            <button
-              key={q.tier}
-              type="button"
-              className={hud.qualityTier === q.tier ? 'sg-q-active' : ''}
-              onClick={() => undefined}
-              style={{ display: 'none' }}
-            >
-              {q.label}
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
@@ -166,14 +166,16 @@ export function formatClock(seconds: number) {
   return [Math.floor(safe / 60), safe % 60].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
-export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: Controls) {
+export function FlightHud({ hud: h, engine, collapsed, touchControlsActive = false, toggle, hangar, exit }: Controls) {
   const unit = getUnitSpec(h.chassisId);
   const remainClock = formatClock(h.timeRemainingSec);
   const mod = FORM_MODIFIERS[h.form];
+  const activeModSpec = STARLIGHT_MECHA_MODULES[h.moduleId];
   const bluePct = Math.min(100, Math.round((h.blueEnergy / Math.max(1, h.targetEnergy)) * 100));
   const redPct = Math.min(100, Math.round((h.redEnergy / Math.max(1, h.targetEnergy)) * 100));
   const myFactionEnergy = h.playerTeam === 'blue' ? h.blueEnergy : h.redEnergy;
   const activeShuttleCount = h.shuttles.filter((s) => s.status === 'en_route' || s.status === 'loading').length;
+  const topBroadcast = h.broadcasts[0] ?? null;
 
   return (
     <div
@@ -188,12 +190,12 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           </svg>
         </button>
         <div>
-          <b>星空守卫</b>
+          <b>星空守卫 2.0</b>
           <small style={{ color: colors[h.playerTeam] }}>
             {h.playerName} · {h.playerTeam === 'blue' ? '蓝方' : '红方'} · {h.roleLabel}
           </small>
           <small className="sg-net-line">
-            房间 {h.roomId} · {CONN_LABELS[h.connectionStatus]} · {h.onlinePlayers} 人
+            房间 {h.roomId} · {CONN_LABELS[h.connectionStatus]} · {h.onlinePlayers}人 · {AI_DIFF_LABELS[h.aiDifficulty]}
             {h.connectionStatus === 'online' ? ` · ${h.latencyMs}ms` : ''}
           </small>
         </div>
@@ -203,15 +205,13 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </div>
       </div>
 
-      {/* Top-Center Resource War Scoreboard & 3 Floating Industrial Stations */}
+      {/* Top-Center Resource War Scoreboard, Stations, Events & Command Broadcast */}
       <div className="sg-score-wrap">
         <div className="sg-energy-row">
           <div className="sg-faction-meter sg-faction-blue">
             <div className="sg-faction-head">
               <strong>{h.blueEnergy}</strong>
-              <small>
-                蓝方入库 · 运输 {h.blueShuttlesDelivered} 班
-              </small>
+              <small>蓝方入库 · 运输 {h.blueShuttlesDelivered} 班</small>
             </div>
             <div className="sg-energy-track">
               <div className="sg-energy-fill" style={{ width: `${bluePct}%`, background: colors.blue }} />
@@ -262,9 +262,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
 
           <div className="sg-faction-meter sg-faction-red">
             <div className="sg-faction-head">
-              <small>
-                运输 {h.redShuttlesDelivered} 班 · 红方入库
-              </small>
+              <small>运输 {h.redShuttlesDelivered} 班 · 红方入库</small>
               <strong>{h.redEnergy}</strong>
             </div>
             <div className="sg-energy-track sg-energy-track-red">
@@ -273,7 +271,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           </div>
         </div>
 
-        {/* Dynamic Space Event or Tactical Status Strip */}
+        {/* Dynamic Space Event or Authoritative Command Broadcast */}
         {h.activeEvent ? (
           <div className={'sg-event-banner ' + (h.activeEvent.phase === 'telegraph' ? 'sg-event-warn' : 'sg-event-live')}>
             <span className="sg-event-phase">
@@ -282,6 +280,11 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
             <b>{h.activeEvent.title}</b>
             <span>{h.activeEvent.subtitle}</span>
             <strong>{Math.ceil(h.activeEvent.timeRemaining)}s</strong>
+          </div>
+        ) : topBroadcast ? (
+          <div className={`sg-broadcast sg-broadcast-${topBroadcast.priority}`}>
+            <span className="sg-broadcast-tag">指挥频道</span>
+            <b>{topBroadcast.text}</b>
           </div>
         ) : (
           <div className="sg-mission">
@@ -297,11 +300,13 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         )}
       </div>
 
-      {/* Top-Right Tactical Radar + Quality Selector */}
+      {/* Top-Right Tactical Radar, Sensor Readout & Quality Selector */}
       <div className="sg-top-right">
         <Radar hud={h} />
         <div className="sg-quality-bar">
-          <span className="sg-fps-readout">{h.fps} FPS</span>
+          <span className="sg-fps-readout">
+            {h.inEmpStorm ? 'EMP干扰' : `侦测 ${h.spottedEnemyCount}`} · {h.fps}FPS
+          </span>
           {QUALITY_LABELS.map((q) => (
             <button
               key={q.tier}
@@ -316,12 +321,32 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         </div>
       </div>
 
-      {/* Left Comms, Faction Support Upgrades & Tactical Pings */}
+      {/* Left Comms, Active Tactical Mission, Faction Support Upgrades & Pings */}
       <div className="sg-comms">
         <div>
-          积分 <b>{h.credits}</b>　太空兵 <b>{h.trooperKills}</b>　王牌 <b>{h.aceKills}</b>　货箱/航运{' '}
-          <b>{h.shuttles.length}/{h.crates.length}</b>
+          积分 <b>{h.credits}</b>　击毁 <b>{h.trooperKills}</b>　占点 <b>{h.captures}</b>　航运/货箱{' '}
+          <b>
+            {h.shuttles.length}/{h.crates.length}
+          </b>
         </div>
+
+        {/* Dynamic Tactical Mission Card (Awards In-Match Credits Only) */}
+        {h.activeMission && (
+          <div className="sg-tac-mission">
+            <div className="sg-tac-head">
+              <span>战术任务 · {h.activeMission.title}</span>
+              <strong>+{h.activeMission.rewardCredits} 积分</strong>
+            </div>
+            <small>{h.activeMission.subtitle}</small>
+            <div className="sg-tac-bar">
+              <div
+                style={{
+                  width: `${Math.min(100, Math.round(h.activeMission.progress * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* In-Match Faction Support Upgrades */}
         <div className="sg-support-strip">
@@ -378,7 +403,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         ))}
       </div>
 
-      {/* Bottom-Left Chassis Vitality & Role Skill */}
+      {/* Bottom-Left Chassis Vitality, Module & Authoritative Skill */}
       <div className="sg-port">
         <div className="sg-unit">
           <svg width="35" viewBox="0 0 44 34" fill="currentColor">
@@ -387,11 +412,11 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           </svg>
           <div>
             <small>
-              {unit.code} / {mod.label}
+              {unit.code} / {mod.label} · {activeModSpec.name}
               {h.transformPhase === 'entering' || h.transformPhase === 'exiting'
                 ? ' · 变形中'
                 : h.transformCooldown > 0
-                  ? ` · 冷却 ${h.transformCooldown.toFixed(1)}s`
+                  ? ` · CD ${h.transformCooldown.toFixed(1)}s`
                   : ''}
             </small>
             <b>{unit.name}</b>
@@ -408,7 +433,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           }
           style={{ color: h.skillAccentCss }}
           onClick={() => engine?.activateSkill()}
-          title="按 F 释放战甲专属职能技能"
+          title="按 F 释放战甲专属权威职能技能"
         >
           <span className="sg-skill-head">
             <kbd>F</kbd>
@@ -417,9 +442,11 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
             <strong>
               {h.skillActiveTimer > 0
                 ? `${h.skillActiveTimer.toFixed(1)}s`
-                : h.skillReady
-                  ? '就绪'
-                  : `${h.skillKills}/${h.skillKillsRequired}`}
+                : h.skillCooldown > 0
+                  ? `CD ${h.skillCooldown.toFixed(0)}s`
+                  : h.skillReady
+                    ? '就绪'
+                    : `${h.skillCharge}%`}
             </strong>
           </span>
           <i>
@@ -428,26 +455,29 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
                 width:
                   (h.skillActiveTimer > 0
                     ? Math.min(100, (100 * h.skillActiveTimer) / Math.max(0.1, h.skillDuration))
-                    : Math.min(100, (100 * h.skillKills) / Math.max(1, h.skillKillsRequired))) + '%',
+                    : Math.min(100, h.skillCharge)) + '%',
               }}
             />
           </i>
         </button>
       </div>
 
-      {/* Bottom-Right Flight Telemetry & Dual Heat (Weapon + Chassis) */}
+      {/* Bottom-Right Flight Telemetry, Authoritative Ammo & Dual Heat */}
       <div className="sg-starboard">
         {(h.chassisOverheated ||
+          h.reloading ||
           (!h.overheated && (h.weaponHeat > 68 || h.chassisHeat > 70 || h.ventGlow > 0.15))) && (
           <span className={h.ventGlow > 0.15 ? 'sg-temperature sg-cooling' : 'sg-temperature'}>
             {h.ventGlow > 0.15
               ? '紧急散热喷流'
-              : h.chassisOverheated
-                ? '机体过热 · 锁推进/变形'
-                : h.weaponHeat > 82
-                  ? '炮管即将过热'
-                  : '热负荷偏高'}
-            {h.ventGlow <= 0.15 && (
+              : h.reloading
+                ? `弹舱装填中 ${h.reloadRemaining.toFixed(1)}s`
+                : h.chassisOverheated
+                  ? '机体过热 · 锁推进/变形'
+                  : h.weaponHeat > 82
+                    ? '炮管即将过热'
+                    : '热负荷偏高'}
+            {h.ventGlow <= 0.15 && !h.reloading && (
               <kbd>{h.ventCooldown > 0 ? `R ${h.ventCooldown.toFixed(1)}s` : 'R 散热'}</kbd>
             )}
           </span>
@@ -458,7 +488,13 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           </small>
           <b>{String(h.speed).padStart(3, '0')}</b> m/s
         </div>
-        <Gauge label="能量" value={h.energy} max={h.maxEnergy} color={colors.cyan} />
+        <Gauge
+          label="弹药"
+          value={h.ammo}
+          max={h.maxAmmo}
+          color={h.reloading || h.ammo <= Math.ceil(h.maxAmmo * 0.2) ? colors.red : '#7de8ff'}
+          displayText={h.reloading ? `${h.reloadRemaining.toFixed(1)}s` : `${h.ammo}/${h.maxAmmo}`}
+        />
         <Gauge
           label="炮热"
           value={h.weaponHeat}
@@ -475,7 +511,8 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
         />
       </div>
 
-      {/* Bottom-Center Collapsible Command Dock */}
+      {/* Bottom-Center Collapsible Command Dock (hidden when unified mobile touch controls are active) */}
+      {!touchControlsActive && (
       <div className="sg-nav">
         {!collapsed && (
           <>
@@ -497,9 +534,11 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
                 <kbd>F</kbd>
                 {h.skillActiveTimer > 0
                   ? `${h.skillTag} ${h.skillActiveTimer.toFixed(1)}s`
-                  : h.skillReady
-                    ? `释放 ${h.skillTag}`
-                    : `${h.skillTag} ${h.skillKills}/${h.skillKillsRequired}`}
+                  : h.skillCooldown > 0
+                    ? `CD ${h.skillCooldown.toFixed(0)}s`
+                    : h.skillReady
+                      ? `释放 ${h.skillTag}`
+                      : `${h.skillTag} ${h.skillCharge}%`}
               </button>
               <button onClick={() => engine?.triggerEngineerRepair()} title="抢修附近受损资源站或友方运输艇">
                 <kbd>E</kbd>抢修
@@ -508,7 +547,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
                 <kbd>B</kbd>机库
               </button>
               <button onClick={() => engine?.warpToFriendlyBase()}>
-                <kbd>G</kbd>返航
+                <kbd>G</kbd>标母舰
               </button>
               <button onClick={() => engine?.toggleCameraMode()}>
                 <kbd>V</kbd>
@@ -528,6 +567,7 @@ export function FlightHud({ hud: h, engine, collapsed, toggle, hangar, exit }: C
           {collapsed ? '＋' : '−'} H
         </button>
       </div>
+      )}
 
       {h.cameraMode === 'first' && (
         <svg className="sg-glass" viewBox="0 0 1000 500" preserveAspectRatio="none" fill="none">

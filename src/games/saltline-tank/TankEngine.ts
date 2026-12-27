@@ -592,6 +592,37 @@ export class SaltlineTankEngine {
     this.virtualInputs[field] = value;
   }
 
+  public setTouchDrive(steerX: number, throttleY: number): void {
+    this.audio.unlockAndStartLoops();
+    this.virtualInputs.forward = THREE.MathUtils.clamp(throttleY, -1, 1);
+    // KeyA (+1) turns left, KeyD (-1) turns right; invert joystick +X (right)
+    this.virtualInputs.turn = THREE.MathUtils.clamp(-steerX, -1, 1);
+  }
+
+  public addTouchLook(dx: number, dy: number): void {
+    if (this.status !== 'playing' || !this.player.alive) return;
+    this.audio.unlockAndStartLoops();
+    const sens =
+      this.cameraMode === 'first'
+        ? this.firstPersonZoom === 4
+          ? 0.0014
+          : 0.0022
+        : 0.0044;
+    this.player.turretRelYaw = normalizeAngle(this.player.turretRelYaw - dx * sens);
+    this.player.gunPitch = THREE.MathUtils.clamp(
+      this.player.gunPitch - dy * sens * 0.72,
+      THREE.MathUtils.degToRad(-8),
+      THREE.MathUtils.degToRad(16),
+    );
+  }
+
+  public resetTouchInputs(): void {
+    this.virtualInputs.forward = 0;
+    this.virtualInputs.turn = 0;
+    this.virtualInputs.turret = 0;
+    this.virtualInputs.pitch = 0;
+  }
+
   public restartMatch(): void {
     // Clear existing enemies, shells, particles
     for (const e of this.enemies) {
@@ -698,6 +729,8 @@ export class SaltlineTankEngine {
 
   private handlePointerDown(e: PointerEvent): void {
     this.audio.unlockAndStartLoops();
+    // Touch aiming & firing are handled by UnifiedMobileControls so panning never misfires the main gun
+    if (e.pointerType === 'touch') return;
     if (e.button === 2) {
       this.toggleCameraMode();
       return;

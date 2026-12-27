@@ -12,10 +12,8 @@ import {
   type StarlightArenaResult,
 } from './starlightArena';
 import {
-  buildSpaceTrooperModel,
   buildTransformableUnit,
   createStarlightTextures,
-  type SpaceTrooperRig,
   type StarlightTexturePack,
   type TransformableUnitRig,
 } from './starlightModels';
@@ -38,7 +36,12 @@ import {
 } from './starlightTypes';
 import {
   STARLIGHT_MATCH_DEFAULTS,
+  STARLIGHT_MECHA_MODULES,
+  STARLIGHT_WEAPONS,
+  type AiDifficulty,
   type FactionUpgradeId,
+  type HitConfirmNet,
+  type MechaModuleId,
   type QualityTier,
   type StarlightSimSnapshot,
   type TacticalPingKind,
@@ -47,6 +50,12 @@ import {
 import { UNIT_ROLE_MAP } from '../../shared/starlightSim';
 import { StarlightNetClient, type NetConnectionStatus } from './starlightNet';
 import { StarlightConvoyVisuals } from './starlightConvoy';
+import { StarlightVfxPool } from './engine/StarlightVfxPool';
+import {
+  buildProjectedMarkers as projectHudMarkers,
+  buildRadarBlips as projectRadarBlips,
+  isEnemyDetected as checkEnemyDetected,
+} from './engine/StarlightHudProjector';
 
 const BEST_SCORE_STORAGE_KEY = 'saltline_starlight_guard_best_score_v1';
 const PLAYER_NAME_STORAGE_KEY = 'saltline_starlight_guard_player_name_v1';
@@ -65,41 +74,7 @@ const _vProj = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler(0, 0, 0, 'YXZ');
 
-const ACE_CALLSIGNS_BLUE = ['蓝翼·天狼', '蓝翼·织女', '蓝翼·启明'];
-const ACE_CALLSIGNS_RED = ['猩红·猎户', '猩红·天蝎', '猩红·冥王'];
-
-interface AiUnitEntity {
-  id: string;
-  callsign: string;
-  team: TeamId;
-  kind: 'trooper' | 'ace';
-  chassisId: UnitChassisId;
-  form: UnitForm;
-  morphT: number;
-  rigAce?: TransformableUnitRig;
-  rigTrooper?: SpaceTrooperRig;
-  root: THREE.Group;
-  pos: THREE.Vector3;
-  vel: THREE.Vector3;
-  yaw: number;
-  pitch: number;
-  hp: number;
-  maxHp: number;
-  shield: number;
-  maxShield: number;
-  shieldDelay: number;
-  alive: boolean;
-  respawnTimer: number;
-  fireCooldown: number;
-  targetPointId: ControlPointId;
-  orbitPhase: number;
-  orbitDir: number;
-  retargetTimer: number;
-  recoil: number;
-  hitRadius: number;
-  altFireToggle: boolean;
-  jamTimer: number;
-}
+// Server-authoritative AI units are rendered via StarlightConvoyVisuals.
 
 const shotColors: Partial<Record<ProjectileVisualKind, number>> = {
   blade: 0x39ffcb,
@@ -124,30 +99,6 @@ interface ProjectileEntity {
   pierce: boolean;
   hitRadius: number;
   mesh: THREE.Mesh;
-}
-
-interface BeamStreak {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
-  age: number;
-  maxAge: number;
-}
-
-interface DebrisChunk {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshStandardMaterial;
-  vel: THREE.Vector3;
-  rotVel: THREE.Vector3;
-  age: number;
-  maxAge: number;
-}
-
-interface BurstEffect {
-  mesh: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  age: number;
-  maxAge: number;
-  maxScale: number;
 }
 
 interface ControlPointRuntime {
@@ -205,19 +156,39 @@ export class StarlightEngine {
   private shieldRegenDelay = 0;
   private energy = 100;
   private maxEnergy = 100;
-  // Network & Authoritative Resource War State
+  // Network & Authoritative Resource War State (Starlight Guard 2.0)
   private net: StarlightNetClient;
   private convoy: StarlightConvoyVisuals;
   private simSnap: StarlightSimSnapshot | null = null;
   private roomId = 'starlight-alpha';
   private connectionStatus: NetConnectionStatus = 'connecting';
   private qualityTier: QualityTier = 'high';
+  private aiDifficulty: AiDifficulty = 'normal';
+  private moduleId: MechaModuleId = 'thermal_sink';
   private netStateAccum = 0;
-  private botPresenceAccum = 0;
+  private inputSeq = 0;
+  private shotSeq = 0;
+  private pendingVent = false;
+  private latestInputMove = { x: 0, y: 0, z: 0 };
+  private hasSyncedSpawn = false;
+  private reconcileError = new THREE.Vector3();
+  private predictedHistory: Array<{ seq: number; x: number; y: number; z: number }> = [];
+  private sunRight = new THREE.Vector3();
+  private sunUp = new THREE.Vector3();
   private seenLogId = 0;
+  private seenBroadcastId = 0;
+  private seenShotEventId = 0;
   private lastEventKey = '';
   private lastBlueDelivered = 0;
   private lastRedDelivered = 0;
+  private lastKnownHp = 220;
+  private lastKnownShield = 140;
+  private lastKnownAlive = true;
+  private ammo = STARLIGHT_WEAPONS['aegis-mk1'].ammoCapacity;
+  private maxAmmo = STARLIGHT_WEAPONS['aegis-mk1'].ammoCapacity;
+  private reloadingUntil = 0;
+  private skillCharge = 0;
+  private skillCooldown = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
@@ -279,17 +250,13 @@ export class StarlightEngine {
   private killFeed: KillFeedItem[] = [];
   private feedSeq = 1;
 
-  // Control points, AI entities, projectiles & VFX
+  // Control points, projectiles & VFX
   private points: ControlPointRuntime[] = [];
-  private aiUnits: AiUnitEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
-  private beamStreaks: BeamStreak[] = [];
-  private debrisChunks: DebrisChunk[] = [];
-  private bursts: BurstEffect[] = [];
+  private vfx: StarlightVfxPool;
   private projGeoBlue: THREE.CylinderGeometry;
   private projGeoBlade: THREE.BufferGeometry;
   private beamUnitGeo: THREE.CylinderGeometry;
-  private debrisGeo: THREE.BoxGeometry;
   private projMatBlue: THREE.MeshBasicMaterial;
   private projMatRed: THREE.MeshBasicMaterial;
   private projMatLaser: THREE.MeshBasicMaterial;
@@ -382,7 +349,7 @@ export class StarlightEngine {
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.normalBias = 0.08;
     const d = 85;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -390,6 +357,9 @@ export class StarlightEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 360;
+    // Precompute orthonormal light-space basis for texel-snapped zero-shimmer shadow tracking
+    this.sunRight.crossVectors(_vUp, KEY_DIRECTION).normalize();
+    this.sunUp.crossVectors(KEY_DIRECTION, this.sunRight).normalize();
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -417,10 +387,11 @@ export class StarlightEngine {
 
     this.net = new StarlightNetClient({
       onSnapshot: (snap) => this.handleServerSnapshot(snap),
+      onHitConfirm: (receipt) => this.handleHitConfirm(receipt),
       onStatusChange: (status, reconnected) => {
         this.connectionStatus = status;
         if (reconnected) {
-          this.pushFeed('已断线重连并恢复当前战局状态！', 'cyan');
+          this.pushFeed('已断线重连并恢复权威战局状态！', 'cyan');
         }
         this.emitHud();
       },
@@ -431,9 +402,17 @@ export class StarlightEngine {
             player_cooldown: '个人支援指令冷却中',
             insufficient_energy: '阵营能源不足',
             reserve_guard: '需保留最低战备能源储备，无法耗尽库存',
-            rate_limited: '战术标记过于频繁，请稍候',
+            rate_limited: '指令过于频繁，请稍候',
             chassis_overheated: '机体过热，暂时无法变形',
             transform_cooldown: '形态切换冷却中',
+            not_ready: '技能尚未充能完成或处于冷却中',
+            not_in_base: '请返回己方母舰机库后再更换机甲/模组',
+            insufficient_credits: '战局积分不足',
+            reset_forbidden_mid_match: '仅房主或战局结束后可重置战场',
+            room_full: '房间已满（16人上限）',
+            session_in_use: '会话已在其他窗口连接',
+            out_of_range: '目标超出有效距离',
+            repair_cooldown: '纳米维修冷却中',
           };
           this.pushFeed(`${action === 'faction_upgrade' ? '阵营支援：' : ''}${msgMap[reason] ?? reason}`, 'red');
           this.emitHud();
@@ -447,7 +426,7 @@ export class StarlightEngine {
     this.projGeoBlade = crescent();
     this.beamUnitGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
     this.beamUnitGeo.rotateX(Math.PI / 2);
-    this.debrisGeo = new THREE.BoxGeometry(1.15, 0.48, 0.85);
+    this.vfx = new StarlightVfxPool(this.scene, this.textures.flare);
 
     this.projMatBlue = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
     this.projMatRed = new THREE.MeshBasicMaterial({ color: 0xff4965 });
@@ -528,7 +507,6 @@ export class StarlightEngine {
 
     this.initControlPoints();
     this.buildPlayerRig(this.chassisId);
-    this.spawnAiForces();
     this.setQualityTier(this.qualityTier);
     this.resetMatch(true, true);
 
@@ -541,9 +519,299 @@ export class StarlightEngine {
     this.tick();
   }
 
+  private handleHitConfirm(receipt: HitConfirmNet): void {
+    if (!receipt.hit) return;
+    this.hitFlash = receipt.critical ? 1.0 : 0.85;
+    this.audio.playHitMarker(receipt.destroyed, receipt.critical);
+    // Spawn authoritative hit burst at target world position when available
+    if (receipt.targetKind && receipt.targetId && this.simSnap) {
+      let pos: { x: number; y: number; z: number } | null = null;
+      if (receipt.targetKind === 'ai') {
+        pos = this.simSnap.aiUnits.find((u) => u.id === receipt.targetId)?.position ?? null;
+      } else if (receipt.targetKind === 'player') {
+        pos = this.simSnap.players.find((p) => p.id === receipt.targetId)?.position ?? null;
+      } else if (receipt.targetKind === 'shuttle') {
+        pos = this.simSnap.shuttles.find((s) => s.id === receipt.targetId)?.position ?? null;
+      } else if (receipt.targetKind === 'station') {
+        pos = this.simSnap.stations.find((s) => s.id === receipt.targetId)?.position ?? null;
+      } else if (receipt.targetKind === 'relay') {
+        pos = this.simSnap.relays.find((r) => r.id === receipt.targetId)?.position ?? null;
+      } else if (receipt.targetKind === 'event_node' && this.simSnap.activeEvent) {
+        pos = this.simSnap.activeEvent.position;
+      }
+      if (pos) {
+        _v1.set(pos.x, pos.y, pos.z);
+        this.spawnBurst(
+          _v1,
+          receipt.destroyed ? 0xff7a2f : receipt.critical ? 0xfbbf24 : 0x38bdf8,
+          receipt.destroyed ? 6.8 : 2.6,
+          receipt.destroyed ? 0.52 : 0.24,
+        );
+      }
+    }
+    if (receipt.destroyed) {
+      this.audio.playExplosion(0.72);
+      const kindLabel: Record<string, string> = {
+        player: '敌方机师',
+        ai: '敌方战术AI',
+        shuttle: '敌方运输艇',
+        station: '敌方资源站核心',
+        relay: '敌方中继站',
+        event_node: '富矿陨石核心',
+      };
+      const tag = (receipt.targetKind && kindLabel[receipt.targetKind]) || '敌方目标';
+      const bonus = receipt.creditsAwarded > 0 ? ` +${receipt.creditsAwarded} 积分` : '';
+      this.killBanner = `击毁${tag}${bonus}`;
+      this.killBannerTimer = 2.4;
+      if (receipt.targetKind === 'ai' || receipt.targetKind === 'player') {
+        this.totalScore += Math.max(50, receipt.creditsAwarded);
+        if (this.totalScore > this.bestScore) {
+          this.bestScore = this.totalScore;
+          try {
+            localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+
   private handleServerSnapshot(snap: StarlightSimSnapshot): void {
     this.simSnap = snap;
-    // Sync authoritative station ownership, progress, lock timers
+    this.aiDifficulty = snap.aiDifficulty;
+
+    // 1. Reconcile local player with server-authoritative combat & kinematic state
+    const me = snap.players.find((p) => p.id === this.net.playerId);
+    let lastAttackerOrigin: THREE.Vector3 | null = null;
+
+    // 1a. Render authoritative server AI & remote player weapon fire so incoming attacks are always visible
+    if (snap.recentShots && snap.recentShots.length > 0 && this.phase === 'playing') {
+      for (const shot of snap.recentShots) {
+        if (shot.id <= this.seenShotEventId) continue;
+        this.seenShotEventId = shot.id;
+        if (shot.shooterKind === 'player' && shot.shooterId === this.net.playerId) continue;
+
+        _v1.set(shot.from.x, shot.from.y, shot.from.z);
+        _v2.set(shot.to.x, shot.to.y, shot.to.z);
+        const beamCol = shot.team === 'blue' ? 0x38bdf8 : 0xf43f5e;
+        this.spawnBeamStreak(_v1, _v2, beamCol, 0.24, 0.16);
+        _v3.copy(_v2).sub(_v1);
+        const segLen = _v3.length();
+        if (segLen > 1) {
+          _v3.divideScalar(segLen);
+          this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
+        }
+        if (shot.hit && shot.targetKind === 'player' && shot.targetId === this.net.playerId) {
+          lastAttackerOrigin = new THREE.Vector3(shot.from.x, shot.from.y, shot.from.z);
+        }
+      }
+    }
+
+    if (me) {
+      // Detect authoritative incoming damage for exact directional hit flash & audio
+      if (this.hasSyncedSpawn && me.alive && this.phase === 'playing') {
+        const hpDrop = this.lastKnownHp - me.hp;
+        const shDrop = this.lastKnownShield - me.shield;
+        if (hpDrop > 1 || shDrop > 1) {
+          this.damageFlash = Math.min(1, 0.52 + (hpDrop + shDrop) * 0.012);
+          this.audio.playPlayerHit(me.shield > 0);
+          const layerTag = me.shield <= 0 ? '装甲受损' : '护盾受损';
+          if (lastAttackerOrigin) {
+            _v1.copy(lastAttackerOrigin).sub(this.playerPos);
+            this.camera.getWorldDirection(_v2);
+            _v3.crossVectors(_v2, _vUp);
+            if (_v3.lengthSq() < 0.0001) _v3.set(1, 0, 0);
+            else _v3.normalize();
+            const fwdDot = _v1.dot(_v2);
+            const rightDot = _v1.dot(_v3);
+            const planarLen = Math.hypot(fwdDot, rightDot);
+            if (planarLen > 0.001) {
+              const nf = fwdDot / planarLen;
+              const nr = rightDot / planarLen;
+              this.damageAngleRad = Math.atan2(nr, nf);
+              this.damageAngleTimer = 1.4;
+              if (nf > 0.12) this.damageDir.front = Math.min(1, Math.max(this.damageDir.front, nf * 1.15));
+              if (nf < -0.12) this.damageDir.back = Math.min(1, Math.max(this.damageDir.back, -nf * 1.15));
+              if (nr > 0.12) this.damageDir.right = Math.min(1, Math.max(this.damageDir.right, nr * 1.15));
+              if (nr < -0.12) this.damageDir.left = Math.min(1, Math.max(this.damageDir.left, -nr * 1.15));
+              const dirLabel =
+                Math.abs(nf) >= Math.abs(nr)
+                  ? nf >= 0
+                    ? '前方来袭'
+                    : '后方来袭'
+                  : nr >= 0
+                    ? '右侧来袭'
+                    : '左侧来袭';
+              this.damageHint = `${dirLabel} · ${layerTag}`;
+              this.damageHintTimer = 1.35;
+            }
+          } else {
+            this.damageDir.front = Math.max(this.damageDir.front, 0.55);
+            this.damageDir.back = Math.max(this.damageDir.back, 0.55);
+            this.damageHint = `${layerTag} · 注意规避`;
+            this.damageHintTimer = 1.25;
+          }
+        }
+      }
+
+      // Death / Respawn transitions
+      if (this.lastKnownAlive && !me.alive && this.phase === 'playing') {
+        this.arsenal.resetPilot();
+        this.skillActiveTimer = 0;
+        this.skillActiveKind = null;
+        this.orbitalBeamGroup.visible = false;
+        this.playerRig.root.visible = false;
+        this.spawnBurst(this.playerPos, this.playerTeam === 'blue' ? 0x38bdf8 : 0xf43f5e, 8.5, 0.7);
+        this.audio.playExplosion(1);
+        this.pushFeed(`机体已被击毁，${me.respawnTimer.toFixed(1)} 秒后于${this.getFriendlyBaseName()}重生`, 'red');
+      } else if (!this.lastKnownAlive && me.alive && this.phase === 'playing') {
+        this.playerPos.set(me.position.x, me.position.y, me.position.z);
+        this.playerVel.set(0, 0, 0);
+        this.playerYaw = me.yaw;
+        this.playerPitch = me.pitch;
+        this.reconcileError.set(0, 0, 0);
+        this.predictedHistory.length = 0;
+        this.hasSyncedSpawn = true;
+        this.playerRig.root.visible = this.cameraMode === 'third';
+        this.playerRig.root.position.copy(this.playerPos);
+        this.resetChaseCamera();
+        this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan');
+      } else if (me.alive && this.phase === 'playing') {
+        if (!this.hasSyncedSpawn) {
+          this.hasSyncedSpawn = true;
+          this.playerPos.set(me.position.x, me.position.y, me.position.z);
+          this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
+          this.reconcileError.set(0, 0, 0);
+          this.predictedHistory.length = 0;
+          this.playerRig.root.position.copy(this.playerPos);
+          this.resetChaseCamera();
+        } else {
+          // Latency-compensated sequence-matched reconciliation:
+          // Compare server position at `lastProcessedSeq` against where client was at that exact `seq`
+          // (never directly against live client pos, which caused 10Hz snap-back flicker during movement).
+          let matched: { seq: number; x: number; y: number; z: number } | undefined;
+          if (me.lastProcessedSeq > 0 && this.predictedHistory.length > 0) {
+            let cutIdx = 0;
+            for (let i = 0; i < this.predictedHistory.length; i++) {
+              const entry = this.predictedHistory[i];
+              if (entry.seq === me.lastProcessedSeq) {
+                matched = entry;
+                cutIdx = i + 1;
+                break;
+              }
+              if (entry.seq < me.lastProcessedSeq) {
+                cutIdx = i + 1;
+              } else {
+                break;
+              }
+            }
+            if (cutIdx > 0) {
+              this.predictedHistory.splice(0, cutIdx);
+            }
+          }
+
+          let errX = 0;
+          let errY = 0;
+          let errZ = 0;
+          if (matched) {
+            errX = me.position.x - matched.x;
+            errY = me.position.y - matched.y;
+            errZ = me.position.z - matched.z;
+          } else {
+            // Fallback before first ack: extrapolate server pos by half RTT + snapshot cadence
+            const leadSec = Math.min(0.25, (this.net.latencyMs * 0.001) + 0.075);
+            errX = me.position.x + me.velocity.x * leadSec - this.playerPos.x;
+            errY = me.position.y + me.velocity.y * leadSec - this.playerPos.y;
+            errZ = me.position.z + me.velocity.z * leadSec - this.playerPos.z;
+          }
+
+          const errDist = Math.hypot(errX, errY, errZ);
+          if (errDist > 65) {
+            // Hard resync on major teleport / anti-cheat snap — move camera together to avoid visual pop
+            const dx = me.position.x - this.playerPos.x;
+            const dy = me.position.y - this.playerPos.y;
+            const dz = me.position.z - this.playerPos.z;
+            this.playerPos.set(me.position.x, me.position.y, me.position.z);
+            this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
+            this.camCurrentPos.x += dx;
+            this.camCurrentPos.y += dy;
+            this.camCurrentPos.z += dz;
+            this.camCurrentLook.x += dx;
+            this.camCurrentLook.y += dy;
+            this.camCurrentLook.z += dz;
+            this.reconcileError.set(0, 0, 0);
+            this.predictedHistory.length = 0;
+          } else if (errDist > 1.4) {
+            // Queue smooth per-frame correction applied inside updatePlayer(dt)
+            this.reconcileError.set(errX, errY, errZ);
+          } else {
+            this.reconcileError.set(0, 0, 0);
+          }
+        }
+      }
+
+      // Sync authoritative vitals, ammo, dual-heat, skill, unit & module
+      if (me.unitId !== this.chassisId) {
+        this.chassisId = me.unitId;
+        if (!this.ownedUnits.includes(me.unitId)) this.ownedUnits = [...this.ownedUnits, me.unitId];
+        this.buildPlayerRig(me.unitId);
+      }
+      this.moduleId = me.moduleId;
+      this.hp = me.hp;
+      this.maxHp = me.maxHp;
+      this.shield = me.shield;
+      this.maxShield = me.maxShield;
+      this.ammo = me.ammo;
+      this.maxAmmo = me.maxAmmo;
+      this.reloadingUntil = me.reloadingUntil;
+      if (Math.abs(me.weaponHeat - this.weaponHeat) > 14 || me.weaponOverheated !== this.overheated) {
+        this.weaponHeat = me.weaponHeat;
+      } else {
+        this.weaponHeat += (me.weaponHeat - this.weaponHeat) * 0.35;
+      }
+      this.overheated = me.weaponOverheated;
+      if (Math.abs(me.chassisHeat - this.chassisHeat) > 14 || me.chassisOverheated !== this.chassisOverheated) {
+        this.chassisHeat = me.chassisHeat;
+      } else {
+        this.chassisHeat += (me.chassisHeat - this.chassisHeat) * 0.35;
+      }
+      this.chassisOverheated = me.chassisOverheated;
+      this.form = me.form;
+      this.transformPhase = me.transformPhase;
+      this.transformCooldown = me.transformCooldown;
+      this.credits = me.credits;
+      this.skillCharge = me.skillCharge;
+      this.skillCooldown = me.skillCooldown;
+      const spec = getUnitSpec(this.chassisId);
+      this.skillKills = Math.floor((me.skillCharge / 100) * spec.skill.killsRequired);
+      this.respawnTimer = me.alive ? 0 : me.respawnTimer;
+      this.trooperKills = me.stats.kills;
+      this.captures = me.stats.captures;
+      this.deaths = me.stats.deaths;
+      this.totalScore = Math.max(
+        this.totalScore,
+        me.stats.kills * 120 +
+          me.stats.captures * 150 +
+          Math.round(me.stats.escortSec * 8) +
+          me.stats.interceptions * 220 +
+          me.stats.missionsCompleted * 180,
+      );
+      if (this.totalScore > this.bestScore) {
+        this.bestScore = this.totalScore;
+        try {
+          localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
+        } catch {
+          // ignore
+        }
+      }
+
+      this.lastKnownHp = me.hp;
+      this.lastKnownShield = me.shield;
+      this.lastKnownAlive = me.alive;
+    }
+
+    // 2. Sync authoritative station ownership, progress, lock timers
     for (const srvSt of snap.stations) {
       const localPt = this.points.find((p) => p.id === srvSt.id);
       if (!localPt) continue;
@@ -558,7 +826,7 @@ export class StarlightEngine {
       localPt.lockTimer = srvSt.lockTimer;
     }
 
-    // Audio notifications on shuttle delivery
+    // 3. Audio notifications on shuttle delivery
     if (snap.factions.blue.shuttlesDelivered > this.lastBlueDelivered) {
       this.lastBlueDelivered = snap.factions.blue.shuttlesDelivered;
       if (this.phase === 'playing') this.audio.playConvoyCue('delivered');
@@ -568,7 +836,7 @@ export class StarlightEngine {
       if (this.phase === 'playing') this.audio.playConvoyCue('delivered');
     }
 
-    // Audio notifications on dynamic space event phase transitions
+    // 4. Audio notifications on dynamic space event phase transitions
     const evKey = snap.activeEvent ? `${snap.activeEvent.id}:${snap.activeEvent.phase}` : '';
     if (evKey && evKey !== this.lastEventKey && this.phase === 'playing') {
       this.lastEventKey = evKey;
@@ -577,7 +845,20 @@ export class StarlightEngine {
       }
     }
 
-    // Sync recent server war logs into killFeed without duplicates
+    // 5. Command broadcast audio cue on critical alerts
+    if (snap.broadcasts && snap.broadcasts.length > 0 && this.phase === 'playing') {
+      const newest = snap.broadcasts.find(
+        (b) => b.teamScope === 'all' || b.teamScope === this.playerTeam,
+      );
+      if (newest && newest.id > this.seenBroadcastId) {
+        this.seenBroadcastId = newest.id;
+        if (newest.priority === 'critical') {
+          this.audio.playEventAlert('telegraph');
+        }
+      }
+    }
+
+    // 6. Sync recent server war logs into killFeed without duplicates
     if (snap.recentLogs.length > 0) {
       const fresh = snap.recentLogs.filter((l) => l.id > this.seenLogId).reverse();
       for (const entry of fresh) {
@@ -594,11 +875,10 @@ export class StarlightEngine {
       }
     }
 
-    // Authoritative match victory/defeat adjudication
+    // 7. Authoritative match victory/defeat adjudication
     if (this.phase === 'playing' && snap.winner !== null) {
       if (snap.winner === this.playerTeam) {
         this.phase = 'victory';
-        this.addScoreAndCredits(500);
         this.audio.playPurchase();
       } else {
         this.phase = 'defeat';
@@ -660,142 +940,46 @@ export class StarlightEngine {
     this.energy = this.maxEnergy;
   }
 
-  private spawnAiForces(): void {
-    // Clear existing AI
-    for (const u of this.aiUnits) {
-      this.scene.remove(u.root);
-    }
-    this.aiUnits = [];
-
-    const createAi = (
-      id: string,
-      callsign: string,
-      team: TeamId,
-      kind: 'trooper' | 'ace',
-      chassisId: UnitChassisId,
-      index: number,
-    ) => {
-      const spec = getUnitSpec(chassisId);
-      let root: THREE.Group;
-      let rigAce: TransformableUnitRig | undefined;
-      let rigTrooper: SpaceTrooperRig | undefined;
-      if (kind === 'ace') {
-        rigAce = buildTransformableUnit(spec, team, this.textures);
-        root = rigAce.root;
-      } else {
-        rigTrooper = buildSpaceTrooperModel(team, this.textures);
-        root = rigTrooper.root;
-      }
-      this.scene.add(root);
-
-      const ptIds: ControlPointId[] = ['A', 'B', 'C'];
-      const assignedPt = ptIds[index % 3];
-      const maxHp = kind === 'ace' ? spec.maxHp * 0.92 : 76;
-      const maxShield = kind === 'ace' ? spec.maxShield * 0.88 : 38;
-
-      const entity: AiUnitEntity = {
-        id,
-        callsign,
-        team,
-        kind,
-        chassisId,
-        form: kind === 'ace' ? 'ship' : 'mecha',
-        morphT: kind === 'ace' ? 1 : 0,
-        rigAce,
-        rigTrooper,
-        root,
-        pos: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        yaw: team === 'blue' ? 0 : Math.PI,
-        pitch: 0,
-        hp: maxHp,
-        maxHp,
-        shield: maxShield,
-        maxShield,
-        shieldDelay: 0,
-        alive: true,
-        respawnTimer: 0,
-        fireCooldown: 0.4 + Math.random() * 1.2,
-        targetPointId: assignedPt,
-        orbitPhase: Math.random() * Math.PI * 2,
-        orbitDir: Math.random() < 0.5 ? 1 : -1,
-        retargetTimer: 2 + Math.random() * 4,
-        recoil: 0,
-        hitRadius: kind === 'ace' ? 2.75 : 1.75,
-        altFireToggle: false,
-        jamTimer: 0,
-      };
-      this.placeAtBase(entity, index);
-      this.aiUnits.push(entity);
-    };
-
-    // Balance teams symmetrically around the player's chosen team (player + 2 AI aces + 11 troopers vs 3 AI aces + 12 troopers)
-    const blueTrooperCount = this.playerTeam === 'blue' ? 11 : 12;
-    const blueAceCount = this.playerTeam === 'blue' ? 2 : 3;
-    const redTrooperCount = this.playerTeam === 'red' ? 11 : 12;
-    const redAceCount = this.playerTeam === 'red' ? 2 : 3;
-
-    for (let i = 0; i < blueTrooperCount; i++) {
-      createAi(`blue-tr-${i}`, `蓝军太空兵-${i + 1}`, 'blue', 'trooper', 'aegis-mk1', i);
-    }
-    const blueAceChassis: UnitChassisId[] = ['zephyr-rx07', 'valkyrie-vx42', 'titan-tn99'];
-    ACE_CALLSIGNS_BLUE.slice(0, blueAceCount).forEach((name, idx) => {
-      createAi(`blue-ace-${idx}`, name, 'blue', 'ace', blueAceChassis[idx % blueAceChassis.length], idx + 1);
-    });
-
-    for (let i = 0; i < redTrooperCount; i++) {
-      createAi(`red-tr-${i}`, `红军太空兵-${i + 1}`, 'red', 'trooper', 'aegis-mk1', i);
-    }
-    const redAceChassis: UnitChassisId[] = ['zephyr-rx07', 'titan-tn99', 'valkyrie-vx42'];
-    ACE_CALLSIGNS_RED.slice(0, redAceCount).forEach((name, idx) => {
-      createAi(`red-ace-${idx}`, name, 'red', 'ace', redAceChassis[idx % redAceChassis.length], idx);
-    });
-  }
-
-  private placeAtBase(entity: AiUnitEntity, spreadIdx: number): void {
-    const base = entity.team === 'blue' ? this.arena.blueBasePos : this.arena.redBasePos;
-    const side = ((spreadIdx % 7) - 3) * 6.5;
-    const alt = ((spreadIdx % 3) - 1) * 5.2;
-    const fwd = entity.team === 'blue' ? -18 - (spreadIdx % 4) * 5 : 18 + (spreadIdx % 4) * 5;
-    entity.pos.set(base.x + side, base.y + alt, base.z + fwd);
-    entity.vel.set(0, 0, 0);
-    entity.yaw = entity.team === 'blue' ? 0 : Math.PI;
-    entity.pitch = 0;
-    entity.hp = entity.maxHp;
-    entity.shield = entity.maxShield;
-    entity.jamTimer = 0;
-    entity.alive = true;
-    entity.root.visible = true;
-    entity.root.position.copy(entity.pos);
-  }
-
-  public startMatch(team: TeamId, rawName: string, rawRoomId?: string): void {
+  public startMatch(
+    team: TeamId,
+    rawName: string,
+    rawRoomId?: string,
+    aiDifficulty?: AiDifficulty,
+    moduleId?: MechaModuleId,
+  ): void {
     const cleaned = rawName.trim().slice(0, 16) || '星穹指挥官';
     const nextRoom = (rawRoomId?.trim().slice(0, 28) || this.roomId || 'starlight-alpha').toLowerCase();
-    const teamChanged = team !== this.playerTeam;
     this.playerTeam = team;
     this.playerName = cleaned;
     this.roomId = nextRoom;
+    if (aiDifficulty) this.aiDifficulty = aiDifficulty;
+    if (moduleId) this.moduleId = moduleId;
     try {
       localStorage.setItem(PLAYER_NAME_STORAGE_KEY, cleaned);
     } catch {
       // ignore storage errors
     }
     this.audio.unlock();
-    if (teamChanged) {
-      this.spawnAiForces();
-    }
     this.resetMatch(false, false);
     this.net.connect({
       roomId: this.roomId,
       name: this.playerName,
       team: this.playerTeam,
       unitId: this.chassisId,
+      moduleId: this.moduleId,
+      aiDifficulty: this.aiDifficulty,
     });
     this.pushFeed(
       `${this.playerName} 已加入战区 [${this.roomId}] · ${team === 'blue' ? '蓝方星联' : '红方赤星'}！`,
       team,
     );
+    this.emitHud();
+  }
+
+  public selectModule(moduleId: MechaModuleId): void {
+    this.moduleId = moduleId;
+    this.net.sendModuleSelect(moduleId);
+    this.pushFeed(`已切换机甲战术模组：${STARLIGHT_MECHA_MODULES[moduleId].name}`, 'cyan');
     this.emitHud();
   }
 
@@ -882,17 +1066,17 @@ export class StarlightEngine {
       }
     }
     if (bestShuttle && (!bestStation || bestShuttle.dist < bestStation.dist)) {
-      this.net.sendRepair('shuttle', bestShuttle.id, 95);
+      this.net.sendRepair('shuttle', bestShuttle.id);
       this.spawnBeamStreak(this.playerPos, bestShuttle.pos, 0x34d399, 0.35, 0.35);
       this.audio.playConvoyCue('salvage');
       this.repairCooldown = 2.0;
-      this.pushFeed('纳米工程光束：已抢修友方运输艇！', 'cyan');
+      this.pushFeed('纳米工程光束：已向服务端请求抢修友方运输艇！', 'cyan');
     } else if (bestStation) {
-      this.net.sendRepair('station', bestStation.id, 130);
+      this.net.sendRepair('station', bestStation.id);
       this.spawnBeamStreak(this.playerPos, bestStation.pos, 0x34d399, 0.42, 0.38);
       this.audio.playConvoyCue('salvage');
       this.repairCooldown = 2.0;
-      this.pushFeed(`纳米工程光束：已抢修 ${bestStation.id} 号资源站模块！`, 'cyan');
+      this.pushFeed(`纳米工程光束：已向服务端请求抢修 ${bestStation.id} 号资源站！`, 'cyan');
     } else {
       this.pushFeed('附近 85m 内无受损的己方资源站或运输艇', 'cyan');
     }
@@ -939,6 +1123,10 @@ export class StarlightEngine {
     this.respawnTimer = 0;
     this.propulsionSpool = 0;
     this.wasBoosting = false;
+    this.hasSyncedSpawn = false;
+    this.seenShotEventId = 0;
+    this.reconcileError.set(0, 0, 0);
+    this.predictedHistory.length = 0;
     this.shotCounter = 0;
     this.cameraRecoil = 0;
     this.skillKills = 0;
@@ -985,21 +1173,13 @@ export class StarlightEngine {
       s.group.position.copy(s.position);
     }
 
-    this.aiUnits.forEach((u, idx) => {
-      const ptIds: ControlPointId[] = ['A', 'B', 'C'];
-      u.targetPointId = ptIds[idx % 3];
-      this.placeAtBase(u, idx);
-    });
-
     for (const p of this.projectiles) {
       p.active = false;
       p.mesh.visible = false;
     }
 
     this.fx.reset();
-    this.updateBursts(Infinity);
-    this.updateBeamStreaks(Infinity);
-    this.updateDebris(Infinity);
+    this.vfx.clear();
     this.hudEmitAccum = 1;
     this.emitHud();
   }
@@ -1087,9 +1267,11 @@ export class StarlightEngine {
     const spec = getUnitSpec(this.chassisId);
     const skill = spec.skill;
     if (this.skillActiveTimer > 0) return;
-    if (this.skillKills < skill.killsRequired) {
+    if (this.skillCharge < 100 || this.skillCooldown > 0) {
       this.pushFeed(
-        `技能充能中（${this.skillKills}/${skill.killsRequired}），击败敌人或摧毁浮空设施充能`,
+        this.skillCooldown > 0
+          ? `技能冷却中（剩余 ${this.skillCooldown.toFixed(1)} 秒）`
+          : `技能充能中（${Math.round(this.skillCharge)}%），参与战斗、占点或维修可加速充能`,
         'cyan',
       );
       this.emitHud();
@@ -1097,68 +1279,20 @@ export class StarlightEngine {
     }
 
     this.audio.unlock();
-    this.skillKills = 0;
     this.skillActiveTimer = skill.durationSec;
     this.skillActiveKind = skill.kind;
     this.skillEffectTick = 0;
     this.audio.playSkillCast(skill.kind);
     this.killBanner = `技能发动：${skill.name} [${skill.tag}]`;
     this.killBannerTimer = 2.6;
-    this.pushFeed(`${this.playerName} 释放了专属技能「${skill.name}」(${skill.tag})！`, 'gold');
-
-    const enemyTeam = this.getEnemyTeam();
     this.spectacle.cast(this.playerPos);
-    if (skill.kind === 'heal') {
-      // Instant team repair + 68m healing dome
-      this.hp = Math.min(this.maxHp, this.hp + 95);
-      this.shield = Math.min(this.maxShield, this.shield + 100);
-      let healedCount = 0;
-      for (const u of this.aiUnits) {
-        if (!u.alive || u.team !== this.playerTeam) continue;
-        if (u.pos.distanceTo(this.playerPos) <= 68) {
-          u.hp = Math.min(u.maxHp, u.hp + 120);
-          u.shield = Math.min(u.maxShield, u.shield + 80);
-          healedCount += 1;
-        }
-      }
-      this.fx.burst(this.playerPos, skill.colorHex, 10);
-      if (healedCount > 0) {
-        this.pushFeed(`星穹修复脉冲已为 ${healedCount} 名友军恢复护盾与装甲！`, 'cyan');
-      }
-    } else if (skill.kind === 'berserk') {
-      this.weaponHeat = 0;
-      this.overheated = false;
-      this.energy = this.maxEnergy;
-      this.fx.burst(this.playerPos, skill.colorHex, 8.5);
-    } else if (skill.kind === 'jam') {
-      this.fx.burst(this.playerPos, skill.colorHex, 11);
-      let jammedCount = 0;
-      for (const u of this.aiUnits) {
-        if (!u.alive || u.team !== enemyTeam) continue;
-        if (u.pos.distanceTo(this.playerPos) <= 95) {
-          u.shield *= 0.25;
-          u.jamTimer = 6.0;
-          jammedCount += 1;
-          this.damageAiUnit(u, 45, true, this.playerName, false);
-        }
-      }
-      for (const s of this.arena.destructibles) {
-        if (!s.alive || (s.team !== 'neutral' && s.team === this.playerTeam)) continue;
-        if (s.position.distanceTo(this.playerPos) <= 95) {
-          s.fireCooldown = Math.max(s.fireCooldown, 6.5);
-          this.damageStructure(s, 65, true);
-        }
-      }
-      this.pushFeed(`量子电磁干扰波命中 ${jammedCount} 名敌军，敌方火力瘫痪 6 秒！`, 'cyan');
-    } else if (skill.kind === 'fortress') {
-      this.shield = Math.min(this.maxShield + 200, this.shield + 200);
-      this.fx.burst(this.playerPos, skill.colorHex, 9.5);
-    } else if (skill.kind === 'orbital') {
+    this.fx.burst(this.playerPos, skill.colorHex, 10);
+    if (skill.kind === 'orbital') {
       this.orbitalBeamGroup.visible = true;
-      this.fx.burst(this.playerPos, skill.colorHex, 11);
     }
 
-    this.net.sendUseSkill({ x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z });
+    // Server computes all authoritative skill damage/heal/relay/shield/scan effects from server position
+    this.net.sendUseSkill();
     this.emitHud();
   }
 
@@ -1180,13 +1314,8 @@ export class StarlightEngine {
     if (this.phase !== 'playing' || this.respawnTimer > 0) return;
     this.audio.unlock();
     const base = this.getFriendlyBasePos();
-    const inwardZ = this.playerTeam === 'blue' ? -13 : 13;
-    this.playerPos.set(base.x, base.y + 2, base.z + inwardZ);
-    this.playerVel.set(0, 0, 0);
-    this.playerYaw = this.playerTeam === 'blue' ? 0 : Math.PI;
-    this.playerPitch = 0;
-    this.resetChaseCamera();
-    this.pushFeed(`已紧急跃迁返回${this.getFriendlyBaseName()}`, 'cyan');
+    this.net.sendPing('rally', { x: base.x, y: base.y + 8, z: base.z });
+    this.pushFeed(`已标定${this.getFriendlyBaseName()}坐标（服务器权威定位下请切换战舰形态高速返航）`, 'cyan');
     this.emitHud();
   }
 
@@ -1199,34 +1328,30 @@ export class StarlightEngine {
     const spec = getUnitSpec(targetId);
     const inBase =
       this.respawnTimer > 0 ||
-      this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius + 4;
+      this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius + 24;
 
     if (!inBase) {
       return { ok: false, message: `请先返回${this.getFriendlyBaseName()}再购置/更换战甲战舰` };
     }
 
     const alreadyOwned = this.ownedUnits.includes(targetId);
+    if (!alreadyOwned && this.credits < spec.cost) {
+      return { ok: false, message: `积分不足，还差 ${spec.cost - this.credits} 积分` };
+    }
     if (!alreadyOwned) {
-      if (this.credits < spec.cost) {
-        return { ok: false, message: `积分不足，还差 ${spec.cost - this.credits} 积分` };
-      }
-      this.credits -= spec.cost;
       this.ownedUnits = [...this.ownedUnits, targetId];
       this.audio.playPurchase();
-      this.pushFeed(`机库购置成功：已解锁「${spec.code} ${spec.name}」`, 'gold');
     } else {
       this.audio.playTransform(true);
-      this.pushFeed(`机库整备完成：已切换驾驶「${spec.code} ${spec.name}」`, 'cyan');
     }
 
     this.chassisId = targetId;
     this.skillActiveTimer = 0;
     this.skillActiveKind = null;
     this.orbitalBeamGroup.visible = false;
-    this.skillKills = Math.min(this.skillKills, spec.skill.killsRequired);
     this.buildPlayerRig(targetId);
     this.playerRig.root.visible = this.respawnTimer <= 0 && this.cameraMode === 'third';
-    this.net.sendUnitSelect(targetId);
+    this.net.sendUnitSelect(targetId, this.moduleId);
     this.emitHud();
     return { ok: true, message: `已装备 ${spec.code} ${spec.name}` };
   }
@@ -1274,6 +1399,16 @@ export class StarlightEngine {
     this.touchAscend = this.touchDescend = false;
   };
 
+  public triggerEmergencyVent(): void {
+    this.audio.unlock();
+    if (this.ventCooldown <= 0 && (this.weaponHeat > 8 || this.chassisHeat > 10)) {
+      this.arsenal.cool();
+      this.pendingVent = true;
+      this.ventCooldown = 2.2;
+      this.emitHud();
+    }
+  }
+
   // Event listeners
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1317,12 +1452,8 @@ export class StarlightEngine {
     } else if (code === 'KeyR') {
       if (this.ventCooldown <= 0 && (this.weaponHeat > 8 || this.chassisHeat > 10)) {
         this.arsenal.cool();
-        this.weaponHeat = Math.max(0, this.weaponHeat - 48);
-        this.chassisHeat = Math.max(0, this.chassisHeat - 45);
-        this.heatCoolDelay = 0;
+        this.pendingVent = true;
         this.ventCooldown = 2.2;
-        if (this.weaponHeat <= 25) this.overheated = false;
-        if (this.chassisHeat <= 32) this.chassisOverheated = false;
       }
     }
   };
@@ -1440,20 +1571,8 @@ export class StarlightEngine {
   }
 
   private spawnBurst(pos: THREE.Vector3, colorHex: number, maxScale: number, maxAge = 0.45): void {
-    this.fx.burst(pos,colorHex,maxScale);
-    const mat = new THREE.SpriteMaterial({
-      map: this.textures.flare,
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Sprite(mat);
-    mesh.position.copy(pos);
-    mesh.scale.setScalar(0.35);
-    this.scene.add(mesh);
-    this.bursts.push({ mesh, mat, age: 0, maxAge, maxScale });
+    this.fx.burst(pos, colorHex, maxScale);
+    this.vfx.spawnBurst(pos, colorHex, maxScale, maxAge);
   }
 
   private gainSkillCharge(amount: number): void {
@@ -1477,54 +1596,11 @@ export class StarlightEngine {
     radius = 0.22,
     maxAge = 0.095,
   ): void {
-    const dist = start.distanceTo(end);
-    if (dist < 0.2) return;
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.beamUnitGeo, mat);
-    mesh.position.copy(start).lerp(end, 0.5);
-    mesh.scale.set(radius, radius, dist);
-    mesh.lookAt(end);
-    this.scene.add(mesh);
-    this.beamStreaks.push({ mesh, mat, age: 0, maxAge });
+    this.vfx.spawnBeamStreak(start, end, colorHex, radius, maxAge);
   }
 
   private spawnDebris(origin: THREE.Vector3, glowHex: number, count = 10): void {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: i % 3 === 0 ? 0x334155 : 0x64748b,
-        emissive: glowHex,
-        emissiveIntensity: i % 2 === 0 ? 1.1 : 0.35,
-        metalness: 0.72,
-        roughness: 0.38,
-        transparent: true,
-        opacity: 1,
-      });
-      const mesh = new THREE.Mesh(this.debrisGeo, mat);
-      const s = 0.65 + Math.random() * 1.45;
-      mesh.scale.set(s, s * (0.6 + Math.random() * 0.7), s);
-      mesh.position.copy(origin);
-      mesh.position.x += (Math.random() - 0.5) * 3.2;
-      mesh.position.y += (Math.random() - 0.5) * 3.2;
-      mesh.position.z += (Math.random() - 0.5) * 3.2;
-      this.scene.add(mesh);
-      const vel = new THREE.Vector3(
-        (Math.random() - 0.5) * 36,
-        (Math.random() - 0.5) * 32,
-        (Math.random() - 0.5) * 36,
-      );
-      const rotVel = new THREE.Vector3(
-        (Math.random() - 0.5) * 7,
-        (Math.random() - 0.5) * 7,
-        (Math.random() - 0.5) * 7,
-      );
-      this.debrisChunks.push({ mesh, mat, vel, rotVel, age: 0, maxAge: 2.2 + Math.random() * 1.1 });
-    }
+    this.vfx.spawnDebris(origin, glowHex, count);
   }
 
   private spawnProjectile(
@@ -1689,6 +1765,11 @@ export class StarlightEngine {
         !this.chassisOverheated;
     }
 
+    // Record pure client movement intent for 20Hz server-authoritative input streaming
+    this.latestInputMove.x = THREE.MathUtils.clamp(moveRight, -1, 1);
+    this.latestInputMove.z = THREE.MathUtils.clamp(moveFwd, -1, 1);
+    this.latestInputMove.y = THREE.MathUtils.clamp(moveUp, -1, 1);
+
     // Update transform lifecycle & repair cooldown
     this.transformCooldown = Math.max(0, this.transformCooldown - dt);
     this.repairCooldown = Math.max(0, this.repairCooldown - dt);
@@ -1769,14 +1850,13 @@ export class StarlightEngine {
       _v1.normalize();
     }
 
-    // Effective max speed & acceleration (Starfighter interstellar cruise + Berserk overdrive)
+    // Effective max speed & acceleration aligned with server authoritative kinematics
+    const moduleSpec = STARLIGHT_MECHA_MODULES[this.moduleId];
     const speedBonus = berserkActive ? 1.38 : 1.0;
-    const cruiseMax = spec.baseSpeed * mod.speedMult * speedBonus;
-    const boostMax = spec.boostSpeed * mod.speedMult * speedBonus;
+    const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * speedBonus;
+    const boostMax = spec.boostSpeed * mod.speedMult * moduleSpec.speedMult * speedBonus;
     const targetMaxSpeed = wantBoost ? boostMax : cruiseMax;
-    const spoolFactor = 0.35 + this.propulsionSpool * 0.65;
-    const accel =
-      (wantBoost ? 118 : 66) * (this.form === 'ship' ? 1.32 : 1.0) * spoolFactor * speedBonus;
+    const accel = (wantBoost ? 118 : 66) * (this.form === 'ship' ? 1.32 : 1.0) * speedBonus;
 
     if (_v1.lengthSq() > 0.001) {
       this.playerVel.addScaledVector(_v1, accel * dt);
@@ -1794,8 +1874,31 @@ export class StarlightEngine {
       );
     }
 
-    // Apply displacement + orbital cover & floating structure collision
+    // Apply displacement + smooth per-frame server reconciliation (camera moves in lockstep -> zero flicker!)
     this.playerPos.addScaledVector(this.playerVel, dt);
+    if (this.reconcileError.lengthSq() > 0.0004) {
+      const k = 1 - Math.exp(-6.5 * dt);
+      const sx = this.reconcileError.x * k;
+      const sy = this.reconcileError.y * k;
+      const sz = this.reconcileError.z * k;
+      this.playerPos.x += sx;
+      this.playerPos.y += sy;
+      this.playerPos.z += sz;
+      this.camCurrentPos.x += sx;
+      this.camCurrentPos.y += sy;
+      this.camCurrentPos.z += sz;
+      this.camCurrentLook.x += sx;
+      this.camCurrentLook.y += sy;
+      this.camCurrentLook.z += sz;
+      this.reconcileError.x -= sx;
+      this.reconcileError.y -= sy;
+      this.reconcileError.z -= sz;
+      for (let i = 0; i < this.predictedHistory.length; i++) {
+        this.predictedHistory[i].x += sx;
+        this.predictedHistory[i].y += sy;
+        this.predictedHistory[i].z += sz;
+      }
+    }
     this.resolveSphereColliders(this.playerPos, this.playerVel, 2.3);
 
     // Banking roll for cinematic flight sensation
@@ -1823,16 +1926,18 @@ export class StarlightEngine {
       activeSkillAura,
     );
 
-    // Shield regeneration + Friendly Base Hangar repair
-    const inFriendlyBase =
-      this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius;
-    if (inFriendlyBase) {
-      this.hp = Math.min(this.maxHp, this.hp + dt * 55);
-      this.shield = Math.min(this.maxShield, this.shield + dt * 65);
-    } else {
-      this.shieldRegenDelay = Math.max(0, this.shieldRegenDelay - dt);
-      if (this.shieldRegenDelay <= 0 && this.shield < this.maxShield) {
-        this.shield = Math.min(this.maxShield, this.shield + dt * 16 * mod.shieldRegenMult);
+    // Shield regeneration + Friendly Base Hangar repair (offline fallback only; online uses server authority)
+    if (!this.simSnap) {
+      const inFriendlyBase =
+        this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius;
+      if (inFriendlyBase) {
+        this.hp = Math.min(this.maxHp, this.hp + dt * 55);
+        this.shield = Math.min(this.maxShield, this.shield + dt * 65);
+      } else {
+        this.shieldRegenDelay = Math.max(0, this.shieldRegenDelay - dt);
+        if (this.shieldRegenDelay <= 0 && this.shield < this.maxShield) {
+          this.shield = Math.min(this.maxShield, this.shield + dt * 16 * mod.shieldRegenMult);
+        }
       }
     }
 
@@ -1903,65 +2008,123 @@ export class StarlightEngine {
       this.weaponHeat = Math.max(0, this.weaponHeat - dt * 46 * coolFactor);
     }
 
-    // Chassis heat rises during Shift boost or sustained heavy fire; cools otherwise
-    const role = UNIT_ROLE_MAP[this.chassisId];
+    // Chassis heat rises during Shift boost or high-speed ship cruise; cools cleanly matching server rates
     if (wantBoost) {
-      const boostHeatRate = role === 'skirmisher' ? 19 : role === 'energy_assault' ? 21 : 15;
-      this.chassisHeat = Math.min(100, this.chassisHeat + dt * boostHeatRate);
+      this.chassisHeat = Math.min(100, this.chassisHeat + dt * 23 * moduleSpec.heatGenMult);
       if (this.chassisHeat >= 100 && !this.chassisOverheated) {
         this.chassisOverheated = true;
         this.pushFeed('机体核心过热！推进器与变形暂锁，按 R 散热', 'red');
       }
     } else {
-      const chassisCoolRate = this.chassisOverheated ? 26 : 22;
-      this.chassisHeat = Math.max(0, this.chassisHeat - dt * chassisCoolRate * coolFactor);
-      if (this.chassisOverheated && this.chassisHeat <= 32) {
+      const chassisCoolRate = (this.chassisOverheated ? 19 : 13) * coolFactor * moduleSpec.coolingMult;
+      this.chassisHeat = Math.max(0, this.chassisHeat - dt * chassisCoolRate);
+      if (this.chassisOverheated && this.chassisHeat <= 36) {
         this.chassisOverheated = false;
       }
     }
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    const simTime = this.simSnap?.matchTime ?? this.elapsed;
+    const isReloading = this.reloadingUntil > simTime;
     const wantsFire =
       (this.firing || this.touchFire) && !this.shopOpen && this.phase === 'playing';
-    if (wantsFire && !this.overheated && this.fireCooldown <= 0) {
-      const fireRate = spec.baseFireRate * mod.fireRateMult * (berserkActive ? 1.55 : 1.0);
-      this.fireCooldown = 1 / fireRate;
+    if (wantsFire && !this.overheated && !isReloading && this.fireCooldown <= 0) {
+      const wpnSpec = STARLIGHT_WEAPONS[this.chassisId];
+      const serverInterval =
+        wpnSpec.fireIntervalSec * (this.form === 'ship' ? 0.78 : 1.0) * (berserkActive ? 0.75 : 1.0);
+      this.fireCooldown = Math.max(serverInterval, 1 / (spec.baseFireRate * mod.fireRateMult * (berserkActive ? 1.55 : 1.0)));
       const dmg = spec.baseDamage * mod.damageMult * (berserkActive ? 1.45 : 1.0);
       const spread = spec.spreadRad * mod.spreadMult;
       this.shotCounter += 1;
 
-      // Compute crosshair convergence point in world space (converges cleanly onto aimed enemies/structures!)
+      // Compute crosshair convergence point & verified server targetHint (eliminates 3rd-person parallax misses)
       const camDir = this.camera.getWorldDirection(_vLookAt);
       const enemyTeam = this.getEnemyTeam();
-      let aimDist = 380;
-      for (let uIdx = 0; uIdx < this.aiUnits.length; uIdx++) {
-        const u = this.aiUnits[uIdx];
-        if (!u.alive || u.team !== enemyTeam) continue;
-        _v2.copy(u.pos).sub(this.camera.position);
+      let aimDist = wpnSpec.maxRange;
+      let lockedPoint: THREE.Vector3 | null = null;
+      let targetHintId: string | undefined;
+      let targetHintKind: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node' | undefined;
+
+      const checkConvergence = (
+        wx: number,
+        wy: number,
+        wz: number,
+        hitR: number,
+        hintKind?: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node',
+        hintId?: string,
+      ) => {
+        _v2.set(wx - this.camera.position.x, wy - this.camera.position.y, wz - this.camera.position.z);
         const along = _v2.dot(camDir);
-        if (along > 8 && along < aimDist) {
+        if (along > 5 && along < aimDist) {
           const perpSq = _v2.lengthSq() - along * along;
-          const lockR = u.hitRadius + 2.4;
-          if (perpSq < lockR * lockR) {
+          if (perpSq < hitR * hitR) {
             aimDist = along;
+            if (hintKind && hintId) {
+              targetHintKind = hintKind;
+              targetHintId = hintId;
+              lockedPoint = new THREE.Vector3(wx, wy, wz);
+            } else {
+              targetHintKind = undefined;
+              targetHintId = undefined;
+              lockedPoint = new THREE.Vector3(wx, wy, wz);
+            }
           }
+        }
+      };
+
+      for (const ai of this.convoy.getAiHitTargets()) {
+        if (ai.team !== enemyTeam) continue;
+        checkConvergence(ai.pos.x, ai.pos.y, ai.pos.z, ai.radius + 5.2, 'ai', ai.id);
+      }
+      for (const rp of this.convoy.getRemoteHitTargets()) {
+        if (rp.team !== enemyTeam) continue;
+        checkConvergence(rp.pos.x, rp.pos.y, rp.pos.z, rp.radius + 4.8, 'player', rp.id);
+      }
+      for (const sh of this.convoy.getShuttleHitTargets()) {
+        if (sh.team !== enemyTeam) continue;
+        checkConvergence(sh.pos.x, sh.pos.y, sh.pos.z, sh.radius + 5.5, 'shuttle', sh.id);
+      }
+      for (const pt of this.points) {
+        if (pt.owner !== enemyTeam) continue;
+        checkConvergence(pt.position.x, pt.position.y, pt.position.z, 26, 'station', pt.id);
+      }
+      if (this.simSnap) {
+        for (const rl of this.simSnap.relays) {
+          if (rl.team === this.playerTeam) continue;
+          checkConvergence(rl.position.x, rl.position.y, rl.position.z, 11, 'relay', rl.id);
+        }
+        if (
+          this.simSnap.activeEvent &&
+          this.simSnap.activeEvent.kind === 'meteor_fall' &&
+          this.simSnap.activeEvent.phase === 'active'
+        ) {
+          const ep = this.simSnap.activeEvent.position;
+          checkConvergence(ep.x, ep.y, ep.z, 22, 'event_node', this.simSnap.activeEvent.id);
         }
       }
       for (let sIdx = 0; sIdx < this.arena.destructibles.length; sIdx++) {
         const s = this.arena.destructibles[sIdx];
         if (!s.alive || (s.team !== 'neutral' && s.team === this.playerTeam)) continue;
-        _v2.copy(s.position).sub(this.camera.position);
-        const along = _v2.dot(camDir);
-        if (along > 8 && along < aimDist) {
-          const perpSq = _v2.lengthSq() - along * along;
-          const lockR = s.radius + 1.5;
-          if (perpSq < lockR * lockR) {
-            aimDist = along;
-          }
-        }
+        checkConvergence(s.position.x, s.position.y, s.position.z, s.radius + 2.4);
       }
-      _v1.copy(this.camera.position).addScaledVector(camDir, aimDist);
+
+      if (lockedPoint) {
+        _v1.copy(lockedPoint);
+      } else {
+        _v1.copy(this.camera.position).addScaledVector(camDir, aimDist);
+      }
       this.playerRig.root.updateMatrixWorld(true);
+
+      // Submit authoritative fire_shot intent (server computes ray-sphere hit, damage, ammo, heat & credits)
+      const shotDir = _v3.copy(_v1).sub(this.playerPos).normalize();
+      this.net.sendFireShot({
+        shotSeq: ++this.shotSeq,
+        weaponId: wpnSpec.weaponId,
+        inputSeq: this.inputSeq,
+        aimDir: { x: shotDir.x, y: shotDir.y, z: shotDir.z },
+        targetHintId,
+        targetHintKind,
+      });
 
       const fireFromNode = (
         muzzleNode: THREE.Object3D,
@@ -2104,32 +2267,11 @@ export class StarlightEngine {
     this.skillActiveTimer = Math.max(0, this.skillActiveTimer - dt);
     this.skillEffectTick += dt;
 
-    const enemyTeam = this.getEnemyTeam();
     if (this.skillActiveKind === 'heal') {
       if (this.skillEffectTick >= 0.4) {
         this.skillEffectTick = 0;
         this.hp = Math.min(this.maxHp, this.hp + 16);
         this.shield = Math.min(this.maxShield, this.shield + 20);
-        for (const u of this.aiUnits) {
-          if (!u.alive || u.team !== this.playerTeam) continue;
-          if (u.pos.distanceTo(this.playerPos) <= 68) {
-            u.hp = Math.min(u.maxHp, u.hp + 20);
-            u.shield = Math.min(u.maxShield, u.shield + 18);
-          }
-        }
-      }
-    } else if (this.skillActiveKind === 'fortress') {
-      if (this.skillEffectTick >= 0.5) {
-        this.skillEffectTick = 0;
-        for (const u of this.aiUnits) {
-          if (!u.alive || u.team !== enemyTeam) continue;
-          const dist = u.pos.distanceTo(this.playerPos);
-          if (dist <= 30) {
-            this.damageAiUnit(u, 24, true, this.playerName, false);
-            _v1.copy(u.pos).sub(this.playerPos).normalize();
-            u.vel.addScaledVector(_v1, 22);
-          }
-        }
       }
     } else if (this.skillActiveKind === 'orbital') {
       // Giant 240m piercing orbital hyper-beam aligned straight down camera aim!
@@ -2146,18 +2288,6 @@ export class StarlightEngine {
         this.skillEffectTick = 0;
         const beamLen = 240;
         const beamRadius = 14.5;
-        for (const u of this.aiUnits) {
-          if (!u.alive || u.team !== enemyTeam) continue;
-          _v3.copy(u.pos).sub(_v2);
-          const along = _v3.dot(aimDir);
-          if (along > 0 && along < beamLen) {
-            const perpSq = _v3.lengthSq() - along * along;
-            if (perpSq < beamRadius * beamRadius) {
-              this.damageAiUnit(u, 36, true, this.playerName, false);
-              this.spawnBurst(u.pos, 0xf43f5e, 3.6, 0.25);
-            }
-          }
-        }
         for (const s of this.arena.destructibles) {
           if (!s.alive || (s.team !== 'neutral' && s.team === this.playerTeam)) continue;
           _v3.copy(s.position).sub(_v2);
@@ -2178,382 +2308,6 @@ export class StarlightEngine {
       this.skillActiveKind = null;
       this.orbitalBeamGroup.visible = false;
       this.emitHud();
-    }
-  }
-
-  private pickStrategicPoint(team: TeamId): ControlPointId {
-    // Prefer unlocked neutral or enemy-held points; avoid stalling on 60s-locked enemy points
-    const scores = this.points.map((pt) => {
-      let weight = 10 + Math.random() * 14;
-      if (pt.owner === 'neutral') weight += 26;
-      else if (pt.owner !== team) {
-        weight += pt.lockTimer > 6 ? -36 : 22;
-      } else if (pt.contested) {
-        weight += 30;
-      } else if (pt.lockTimer > 6) {
-        weight -= 14;
-      }
-      return { id: pt.id, weight };
-    });
-    scores.sort((a, b) => b.weight - a.weight);
-    return scores[0].id;
-  }
-
-  private updateAiUnits(dt: number): void {
-    for (let i = 0; i < this.aiUnits.length; i++) {
-      const u = this.aiUnits[i];
-      if (!u.alive) {
-        u.respawnTimer -= dt;
-        if (u.respawnTimer <= 0) {
-          this.placeAtBase(u, i);
-          u.targetPointId = this.pickStrategicPoint(u.team);
-        }
-        continue;
-      }
-
-      const spec = getUnitSpec(u.chassisId);
-      // Shield regen
-      u.shieldDelay = Math.max(0, u.shieldDelay - dt);
-      if (u.shieldDelay <= 0 && u.shield < u.maxShield) {
-        u.shield = Math.min(u.maxShield, u.shield + dt * (u.kind === 'ace' ? 12 : 6));
-      }
-
-      // Periodic strategic objective reassignment (also redirect away from locked enemy points)
-      u.retargetTimer -= dt;
-      if (u.retargetTimer <= 0) {
-        u.retargetTimer = 4.2 + Math.random() * 3.8;
-        const currentPt = this.points.find((p) => p.id === u.targetPointId);
-        const lockedUnusable =
-          currentPt &&
-          ((currentPt.owner === u.team && !currentPt.contested) ||
-            (currentPt.owner !== u.team && currentPt.lockTimer > 6));
-        if (lockedUnusable) {
-          u.targetPointId = this.pickStrategicPoint(u.team);
-        }
-      }
-
-      const goalPt = this.points.find((p) => p.id === u.targetPointId) ?? this.points[1];
-      const distToGoal = u.pos.distanceTo(goalPt.position);
-
-      // Find nearest visible hostile target
-      let enemyPos: THREE.Vector3 | null = null;
-      let enemyDist = 195;
-
-      // Enemy units can target the player
-      if (u.team !== this.playerTeam && this.respawnTimer <= 0) {
-        const dp = u.pos.distanceTo(this.playerPos);
-        if (dp < enemyDist) {
-          enemyDist = dp;
-          enemyPos = this.playerPos;
-        }
-      }
-      for (let j = 0; j < this.aiUnits.length; j++) {
-        const other = this.aiUnits[j];
-        if (!other.alive || other.team === u.team) continue;
-        const d = u.pos.distanceTo(other.pos);
-        if (d < enemyDist) {
-          enemyDist = d;
-          enemyPos = other.pos;
-        }
-      }
-
-      // Ace pilots dynamically transform: Ship form while transiting, Mecha form while brawling/capturing!
-      if (u.kind === 'ace') {
-        const wantShip = distToGoal > 95 && enemyDist > 60;
-        u.form = wantShip ? 'ship' : 'mecha';
-        u.morphT = THREE.MathUtils.damp(u.morphT, wantShip ? 1 : 0, 5.5, dt);
-      }
-
-      // Compute 3D orbital steering target
-      u.orbitPhase += dt * (u.kind === 'ace' ? 0.85 : 0.72) * u.orbitDir;
-      const orbitR = goalPt.captureRadius * 0.56;
-      const desiredX = goalPt.position.x + Math.cos(u.orbitPhase) * orbitR;
-      const desiredY = goalPt.position.y + Math.sin(u.orbitPhase * 1.4) * 11;
-      const desiredZ = goalPt.position.z + Math.sin(u.orbitPhase) * orbitR;
-
-      _v1.set(desiredX - u.pos.x, desiredY - u.pos.y, desiredZ - u.pos.z);
-      const distToSlot = _v1.length();
-      if (distToSlot > 0.1) _v1.divideScalar(distToSlot);
-
-      // Repel slightly from other nearby units so troopers form cool spaced zero-G swarms
-      for (let j = 0; j < this.aiUnits.length; j++) {
-        if (i === j) continue;
-        const other = this.aiUnits[j];
-        if (!other.alive) continue;
-        const dx = u.pos.x - other.pos.x;
-        const dy = u.pos.y - other.pos.y;
-        const dz = u.pos.z - other.pos.z;
-        const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq < 64 && dSq > 0.01) {
-          const inv = 1 / Math.sqrt(dSq);
-          _v1.x += dx * inv * 0.65;
-          _v1.y += dy * inv * 0.65;
-          _v1.z += dz * inv * 0.65;
-        }
-      }
-
-      const mod = FORM_MODIFIERS[u.form];
-      if (u.jamTimer > 0) {
-        u.jamTimer = Math.max(0, u.jamTimer - dt);
-      }
-      const jamSpeedMult = u.jamTimer > 0 ? 0.35 : 1.0;
-      const maxSpeed = (u.kind === 'ace' ? spec.baseSpeed * 0.96 : 24.5) * mod.speedMult * jamSpeedMult;
-      const desiredSpeed = distToSlot < 10 ? maxSpeed * 0.45 : maxSpeed;
-      u.vel.x = THREE.MathUtils.damp(u.vel.x, _v1.x * desiredSpeed, 2.8, dt);
-      u.vel.y = THREE.MathUtils.damp(u.vel.y, _v1.y * desiredSpeed, 2.8, dt);
-      u.vel.z = THREE.MathUtils.damp(u.vel.z, _v1.z * desiredSpeed, 2.8, dt);
-
-      u.pos.addScaledVector(u.vel, dt);
-      this.resolveSphereColliders(u.pos, u.vel, u.hitRadius);
-
-      // Face enemy if engaged, else face velocity direction
-      const lookTarget = enemyPos ?? goalPt.position;
-      const dx = lookTarget.x - u.pos.x;
-      const dy = lookTarget.y - u.pos.y;
-      const dz = lookTarget.z - u.pos.z;
-      const targetYaw = Math.atan2(-dx, -dz);
-      const horiz = Math.max(0.001, Math.hypot(dx, dz));
-      const targetPitch = THREE.MathUtils.clamp(Math.atan2(dy, horiz), -0.9, 0.9);
-
-      // Shortest angle lerp for yaw
-      let diffYaw = targetYaw - u.yaw;
-      while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
-      while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
-      u.yaw += diffYaw * Math.min(1, dt * 6);
-      u.pitch = THREE.MathUtils.damp(u.pitch, targetPitch, 6, dt);
-
-      u.root.position.copy(u.pos);
-      _e1.set(u.pitch * 0.55, u.yaw, 0, 'YXZ');
-      u.root.quaternion.setFromEuler(_e1);
-
-      u.recoil = THREE.MathUtils.damp(u.recoil, 0, 12, dt);
-      if (u.rigAce) {
-        u.rigAce.setDetail(u.pos.distanceToSquared(this.camera.position) < 72 * 72, u.morphT);
-        u.rigAce.applyMorph(
-          u.morphT,
-          this.elapsed + i,
-          Math.min(1, u.vel.length() / Math.max(1, maxSpeed)),
-          u.form === 'ship' ? 0.5 : 0,
-          0,
-          u.recoil,
-          u.vel.y > 4,
-          u.vel.y < -4,
-          u.shield / Math.max(1, u.maxShield),
-          u.jamTimer > 0 ? 0xa855f7 : null,
-        );
-      } else if (u.rigTrooper) {
-        const fl = 0.75 + Math.sin(this.elapsed * 28 + i) * 0.25;
-        u.rigTrooper.plumeL.scale.set(1, fl, 1);
-        u.rigTrooper.plumeR.scale.set(1, fl, 1);
-      }
-
-      // AI Combat Firing (disabled while EMP-jammed)
-      u.fireCooldown -= dt;
-      if (
-        enemyPos &&
-        enemyDist < 170 &&
-        u.fireCooldown <= 0 &&
-        u.jamTimer <= 0 &&
-        this.phase === 'playing'
-      ) {
-        const isAce = u.kind === 'ace';
-        u.fireCooldown = isAce
-          ? (u.form === 'ship' ? 0.36 : 0.62) + Math.random() * 0.25
-          : 0.72 + Math.random() * 0.55;
-
-        _v2.copy(u.pos);
-        _v2.y += 0.2;
-        _v3.copy(enemyPos).sub(_v2).normalize();
-        const aiSpread = isAce ? 0.048 : 0.075;
-        _v3.x += (Math.random() - 0.5) * aiSpread * 2;
-        _v3.y += (Math.random() - 0.5) * aiSpread * 2;
-        _v3.z += (Math.random() - 0.5) * aiSpread * 2;
-        _v3.normalize();
-
-        const dmg = isAce ? spec.baseDamage * 0.58 : 9.5;
-        this.spawnProjectile(
-          _v2,
-          _v3,
-          isAce ? 210 : 175,
-          dmg,
-          u.team,
-          false,
-          u.callsign,
-          'bolt',
-        );
-        u.recoil = 0.85;
-      }
-    }
-  }
-
-  private damagePlayer(rawDmg: number, attackerName: string, hitOrigin?: THREE.Vector3): void {
-    if (this.respawnTimer > 0 || this.phase !== 'playing') return;
-    // Safe shield inside friendly carrier hangar
-    if (this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius * 0.78) {
-      return;
-    }
-    const spec = getUnitSpec(this.chassisId);
-    const mod = FORM_MODIFIERS[this.form];
-    // Fortress skill boosts total damage mitigation to 85%!
-    const fortressActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'fortress';
-    const totalMitigation = fortressActive
-      ? 0.85
-      : Math.min(0.68, spec.defenseRating + mod.defenseBonus);
-    let dmg = rawDmg * (1 - totalMitigation);
-
-    const hadShield = this.shield > 0;
-    this.shieldRegenDelay = 3.2;
-    this.damageFlash = fortressActive ? 0.32 : 0.92;
-    this.audio.playPlayerHit(hadShield);
-
-    if (this.shield > 0) {
-      const absorbed = Math.min(this.shield, dmg);
-      this.shield -= absorbed;
-      dmg -= absorbed;
-    }
-    if (dmg > 0) {
-      this.hp = Math.max(0, this.hp - dmg);
-    }
-
-    // Compute directional red flash & hit warning cue relative to camera heading
-    const layerTag = this.shield <= 0 ? '装甲受损' : '护盾受损';
-    const strength = fortressActive ? 0.55 : 1.0;
-    if (hitOrigin) {
-      _v1.copy(hitOrigin).sub(this.playerPos);
-      this.camera.getWorldDirection(_v2);
-      _v3.crossVectors(_v2, _vUp);
-      if (_v3.lengthSq() < 0.0001) {
-        _v3.set(1, 0, 0);
-      } else {
-        _v3.normalize();
-      }
-      const fwdDot = _v1.dot(_v2);
-      const rightDot = _v1.dot(_v3);
-      const planarLen = Math.hypot(fwdDot, rightDot);
-      if (planarLen > 0.001) {
-        const nf = fwdDot / planarLen;
-        const nr = rightDot / planarLen;
-        this.damageAngleRad = Math.atan2(nr, nf);
-        this.damageAngleTimer = 1.35;
-        if (nf > 0.12) {
-          this.damageDir.front = Math.min(1, Math.max(this.damageDir.front, Math.min(1, nf * 1.18) * strength));
-        }
-        if (nf < -0.12) {
-          this.damageDir.back = Math.min(1, Math.max(this.damageDir.back, Math.min(1, -nf * 1.18) * strength));
-        }
-        if (nr > 0.12) {
-          this.damageDir.right = Math.min(1, Math.max(this.damageDir.right, Math.min(1, nr * 1.18) * strength));
-        }
-        if (nr < -0.12) {
-          this.damageDir.left = Math.min(1, Math.max(this.damageDir.left, Math.min(1, -nr * 1.18) * strength));
-        }
-        const dirLabel =
-          Math.abs(nf) >= Math.abs(nr)
-            ? nf >= 0
-              ? '前方受击'
-              : '后方受击'
-            : nr >= 0
-              ? '右侧受击'
-              : '左侧受击';
-        this.damageHint = `${dirLabel} · ${layerTag}`;
-        this.damageHintTimer = 1.4;
-      }
-    } else {
-      this.damageDir.front = Math.max(this.damageDir.front, 0.7 * strength);
-      this.damageDir.back = Math.max(this.damageDir.back, 0.7 * strength);
-      this.damageDir.left = Math.max(this.damageDir.left, 0.7 * strength);
-      this.damageDir.right = Math.max(this.damageDir.right, 0.7 * strength);
-      this.damageHint = `机身受击 · ${layerTag}`;
-      this.damageHintTimer = 1.4;
-    }
-
-    if (this.hp <= 0) {
-      this.arsenal.resetPilot();
-      this.deaths += 1;
-      this.respawnTimer = 4.5;
-      this.skillActiveTimer = 0;
-      this.skillActiveKind = null;
-      this.orbitalBeamGroup.visible = false;
-      this.playerRig.root.visible = false;
-      this.spawnBurst(this.playerPos, this.playerTeam === 'blue' ? 0x38bdf8 : 0xf43f5e, 8.5, 0.7);
-      this.audio.playExplosion(1);
-      this.pushFeed(
-        `${this.playerName} 被 ${attackerName} 击毁，4.5 秒后于${this.getFriendlyBaseName()}重生`,
-        'red',
-      );
-    }
-  }
-
-  private damageAiUnit(
-    unit: AiUnitEntity,
-    rawDmg: number,
-    fromPlayer: boolean,
-    attackerName: string,
-    grantSkillCharge = true,
-    isEmpShot = false,
-  ): void {
-    if (!unit.alive) return;
-    const spec = getUnitSpec(unit.chassisId);
-    const mod = FORM_MODIFIERS[unit.form];
-    const mitigation =
-      unit.kind === 'ace' ? Math.min(0.55, spec.defenseRating + mod.defenseBonus * 0.75) : 0.05;
-    let dmg = rawDmg * (1 - mitigation);
-
-    unit.shieldDelay = 3.4;
-    if (unit.shield > 0) {
-      const shieldMult = isEmpShot ? 1.35 : 1.0;
-      const absorbed = Math.min(unit.shield, dmg * shieldMult);
-      unit.shield -= absorbed;
-      dmg = Math.max(0, dmg - absorbed / shieldMult);
-    }
-    if (dmg > 0) {
-      unit.hp -= dmg;
-    }
-
-    if (fromPlayer) {
-      this.hitFlash = 0.85;
-    }
-
-    if (unit.hp <= 0) {
-      unit.alive = false;
-      unit.root.visible = false;
-      unit.respawnTimer = unit.kind === 'ace' ? 11.5 : 5.5;
-      this.spawnBurst(
-        unit.pos,
-        unit.team === 'red' ? 0xff5a36 : 0x38bdf8,
-        unit.kind === 'ace' ? 7.5 : 4.2,
-        0.55,
-      );
-      const dist = this.playerPos.distanceTo(unit.pos);
-      if (dist < 160) {
-        this.audio.playExplosion(1 - dist / 170);
-      }
-
-      if (fromPlayer && unit.team !== this.playerTeam) {
-        const isAce = unit.kind === 'ace';
-        const reward = isAce ? 180 : 50;
-        this.addScoreAndCredits(reward);
-        if (isAce) {
-          this.aceKills += 1;
-          this.killBanner = `击毁敌方王牌「${unit.callsign}」 +${reward} 积分`;
-        } else {
-          this.trooperKills += 1;
-          this.killBanner = `击杀敌方太空兵 +${reward} 积分`;
-        }
-        this.killBannerTimer = 2.4;
-        this.audio.playHitMarker(true, isAce);
-        this.pushFeed(
-          `${this.playerName} 击毁了 ${unit.callsign} (+${reward} 积分)`,
-          isAce ? 'gold' : this.playerTeam,
-        );
-        if (grantSkillCharge) {
-          this.gainSkillCharge(isAce ? 2 : 1);
-        }
-      } else if (unit.kind === 'ace') {
-        this.pushFeed(`${attackerName} 击毁了 ${unit.callsign}`, unit.team === 'red' ? 'blue' : 'red');
-      }
-    } else if (fromPlayer) {
-      this.audio.playHitMarker(false, false);
     }
   }
 
@@ -2650,13 +2404,12 @@ export class StarlightEngine {
         }
       }
       if (!targetPos) {
-        for (let j = 0; j < this.aiUnits.length; j++) {
-          const u = this.aiUnits[j];
-          if (!u.alive || u.team !== targetTeam) continue;
-          const d = s.position.distanceTo(u.pos);
+        for (const ai of this.convoy.getAiHitTargets()) {
+          if (ai.team !== targetTeam) continue;
+          const d = s.position.distanceTo(ai.pos);
           if (d < bestDist) {
             bestDist = d;
-            targetPos = u.pos;
+            targetPos = ai.pos;
           }
         }
       }
@@ -2714,532 +2467,129 @@ export class StarlightEngine {
         continue;
       }
 
-      // Check hit on destructible floating structures (friendly turrets ignore friendly fire)
-      let hitStruct = false;
+      // Damage interactive floating destructible structures (supply pods, turrets, orbital cover)
       for (let sIdx = 0; sIdx < this.arena.destructibles.length; sIdx++) {
         const s = this.arena.destructibles[sIdx];
         if (!s.alive) continue;
         if (s.team !== 'neutral' && s.team === p.team) continue;
         const r = s.radius + p.hitRadius;
         if (p.pos.distanceToSquared(s.position) < r * r) {
+          if (p.damage > 0) {
+            this.damageStructure(s, p.damage, p.ownerIsPlayer);
+          }
           this.arsenal.stamp(p);
-          this.damageStructure(s, p.damage, p.ownerIsPlayer);
-          this.spawnBurst(p.pos, p.tint, 2.5, 0.24);
-          if (p.pierce) {
-            _v1.copy(p.vel).normalize();
-            p.pos.addScaledVector(_v1, r * 1.9);
-            p.mesh.position.copy(p.pos);
-          } else {
-            hitStruct = true;
-          }
-          break;
-        }
-      }
-      if (hitStruct) {
-        p.active = false;
-        p.mesh.visible = false;
-        continue;
-      }
-
-      // Check hit on player (hostile projectiles)
-      if (p.team !== this.playerTeam && this.respawnTimer <= 0) {
-        const distSq = p.pos.distanceToSquared(this.playerPos);
-        if (distSq < 9.5) {
-          this.arsenal.stamp(p, this.shield > 0);
-          _vCamTarget.copy(p.pos).addScaledVector(p.vel, -0.25);
-          this.damagePlayer(p.damage, p.ownerName, _vCamTarget);
-          this.spawnBurst(p.pos, p.team === 'red' ? 0xff5a36 : 0x38bdf8, 2.2, 0.24);
-          p.active = false;
-          p.mesh.visible = false;
-          continue;
-        }
-      }
-
-      // Check hit on enemy AI units
-      let hitUnit = false;
-      for (let uIdx = 0; uIdx < this.aiUnits.length; uIdx++) {
-        const u = this.aiUnits[uIdx];
-        if (!u.alive || u.team === p.team) continue;
-        const r = u.hitRadius + p.hitRadius;
-        if (p.pos.distanceToSquared(u.pos) < r * r) {
-          this.arsenal.stamp(p, u.shield > 0);
-          const prevAlive = u.alive;
-          this.damageAiUnit(u, p.damage, p.ownerIsPlayer, p.ownerName, true, p.kind === 'emp');
-          if (p.ownerIsPlayer && prevAlive && !u.alive) {
-            this.net.sendKill('bot', u.kind === 'ace' ? 120 : 40, p.damage);
-          }
-          this.spawnBurst(p.pos, p.tint, p.kind === 'blade' ? 3.0 : 2.1, 0.24);
-          if (p.pierce) {
-            // Crescent blade wave slices through target and continues forward!
-            _v1.copy(p.vel).normalize();
-            p.pos.addScaledVector(_v1, u.hitRadius * 2.1);
-            p.mesh.position.copy(p.pos);
-          } else {
+          this.spawnBurst(p.pos, p.tint, 2.2, 0.22);
+          if (!p.pierce) {
             p.active = false;
             p.mesh.visible = false;
-            hitUnit = true;
           }
           break;
         }
       }
-      if (hitUnit || !p.ownerIsPlayer) continue;
+      if (!p.active || !p.ownerIsPlayer) continue;
 
-      // Authoritative player hits on Enemy Shuttles, Enemy Remote Pilots, Enemy Stations, & Active Rich Meteor
-      const shuttleTargets = this.convoy.getShuttleHitTargets();
-      let hitAuth = false;
-      for (const sh of shuttleTargets) {
+      let hitVisual = false;
+      for (const ai of this.convoy.getAiHitTargets()) {
+        if (ai.team === p.team) continue;
+        const r = ai.radius + p.hitRadius;
+        if (p.pos.distanceToSquared(ai.pos) < r * r) {
+          this.arsenal.stamp(p, true);
+          this.spawnBurst(p.pos, p.tint, 2.4, 0.22);
+          p.active = false;
+          p.mesh.visible = false;
+          hitVisual = true;
+          break;
+        }
+      }
+      if (hitVisual) continue;
+
+      for (const sh of this.convoy.getShuttleHitTargets()) {
         if (sh.team === p.team) continue;
         const r = sh.radius + p.hitRadius;
         if (p.pos.distanceToSquared(sh.pos) < r * r) {
-          this.net.sendDamage('shuttle', sh.id, p.damage);
-          this.hitFlash = 1;
-          this.audio.playHitMarker(false, true);
-          this.spawnBurst(p.pos, 0xfbbf24, 3.2, 0.28);
+          this.spawnBurst(p.pos, 0xfbbf24, 2.8, 0.24);
           p.active = false;
           p.mesh.visible = false;
-          hitAuth = true;
+          hitVisual = true;
           break;
         }
       }
-      if (hitAuth) continue;
+      if (hitVisual) continue;
 
-      const remoteTargets = this.convoy.getRemoteHitTargets();
-      for (const rp of remoteTargets) {
+      for (const rp of this.convoy.getRemoteHitTargets()) {
         if (rp.team === p.team) continue;
         const r = rp.radius + p.hitRadius;
         if (p.pos.distanceToSquared(rp.pos) < r * r) {
-          this.net.sendDamage('player', rp.id, p.damage);
-          this.hitFlash = 1;
-          this.audio.playHitMarker(false, true);
-          this.spawnBurst(p.pos, p.tint, 2.8, 0.24);
+          this.spawnBurst(p.pos, p.tint, 2.5, 0.22);
           p.active = false;
           p.mesh.visible = false;
-          hitAuth = true;
           break;
         }
       }
-      if (hitAuth) continue;
-
-      // Sabotage enemy Resource Station industrial core
-      for (const pt of this.points) {
-        if (pt.owner === 'neutral' || pt.owner === p.team) continue;
-        const r = 10.5 + p.hitRadius;
-        if (p.pos.distanceToSquared(pt.position) < r * r) {
-          this.net.sendDamage('station', pt.id, p.damage);
-          this.hitFlash = 1;
-          this.audio.playHitMarker(false, false);
-          this.spawnBurst(p.pos, 0xf97316, 2.9, 0.25);
-          p.active = false;
-          p.mesh.visible = false;
-          hitAuth = true;
-          break;
-        }
-      }
-      if (hitAuth) continue;
-
-      // Rich Crystal Meteor event target
-      const activeEv = this.simSnap?.activeEvent;
-      if (activeEv && activeEv.kind === 'meteor_fall' && activeEv.phase === 'active' && (activeEv.hp ?? 0) > 0) {
-        const dx = p.pos.x - activeEv.position.x;
-        const dy = p.pos.y - activeEv.position.y;
-        const dz = p.pos.z - activeEv.position.z;
-        const r = 18 + p.hitRadius;
-        if (dx * dx + dy * dy + dz * dz < r * r) {
-          this.net.sendDamage('event_node', activeEv.id, p.damage);
-          this.hitFlash = 1;
-          this.audio.playHitMarker(false, true);
-          this.spawnBurst(p.pos, 0xfbbf24, 3.6, 0.28);
-          p.active = false;
-          p.mesh.visible = false;
-        }
-      }
     }
   }
 
-  private updateBeamStreaks(dt: number): void {
-    for (let i = this.beamStreaks.length - 1; i >= 0; i--) {
-      const b = this.beamStreaks[i];
-      b.age += dt;
-      if (b.age >= b.maxAge) {
-        this.scene.remove(b.mesh);
-        b.mat.dispose();
-        this.beamStreaks.splice(i, 1);
-        continue;
-      }
-      const p = b.age / b.maxAge;
-      b.mat.opacity = (1 - p) * 0.92;
-    }
-  }
+  // VFX lifecycle delegated to StarlightVfxPool.
 
-  private updateDebris(dt: number): void {
-    for (let i = this.debrisChunks.length - 1; i >= 0; i--) {
-      const d = this.debrisChunks[i];
-      d.age += dt;
-      if (d.age >= d.maxAge) {
-        this.scene.remove(d.mesh);
-        d.mat.dispose();
-        this.debrisChunks.splice(i, 1);
-        continue;
-      }
-      d.mesh.position.addScaledVector(d.vel, dt);
-      d.vel.multiplyScalar(Math.exp(-0.55 * dt));
-      d.mesh.rotation.x += d.rotVel.x * dt;
-      d.mesh.rotation.y += d.rotVel.y * dt;
-      d.mesh.rotation.z += d.rotVel.z * dt;
-      const fade = 1 - d.age / d.maxAge;
-      d.mat.opacity = Math.min(1, fade * 1.4);
-      d.mat.emissiveIntensity = fade * 1.2;
-    }
-  }
+  private updateControlPoints(_dt: number): void {
+    if (this.phase !== 'playing' || !this.simSnap) return;
 
-  private updateBursts(dt: number): void {
-    for (let i = this.bursts.length - 1; i >= 0; i--) {
-      const b = this.bursts[i];
-      b.age += dt;
-      if (b.age >= b.maxAge) {
-        this.scene.remove(b.mesh);
-        b.mat.dispose();
-        this.bursts.splice(i, 1);
-        continue;
-      }
-      const p = b.age / b.maxAge;
-      const scale = 0.35 + (b.maxScale - 0.35) * (1 - (1 - p) * (1 - p));
-      b.mesh.scale.setScalar(scale * 4.4);
-      b.mat.opacity = (1 - p) * 0.88;
-    }
-  }
-
-  private updateControlPoints(dt: number): void {
-    if (this.phase !== 'playing') return;
-
-    const botPresence: Record<'A' | 'B' | 'C', { blue: number; red: number }> = {
-      A: { blue: 0, red: 0 },
-      B: { blue: 0, red: 0 },
-      C: { blue: 0, red: 0 },
-    };
-
+    // Derive displayed station unit counts directly from authoritative server players & tactical AI
     for (const pt of this.points) {
       let blueCount = 0;
       let redCount = 0;
-      if (this.respawnTimer <= 0 && this.playerPos.distanceTo(pt.position) <= pt.captureRadius) {
-        if (this.playerTeam === 'blue') blueCount += 1;
-        else redCount += 1;
+      for (const p of this.simSnap.players) {
+        if (!p.connected || !p.alive) continue;
+        const d = Math.hypot(
+          p.position.x - pt.position.x,
+          p.position.y - pt.position.y,
+          p.position.z - pt.position.z,
+        );
+        if (d <= pt.captureRadius) {
+          if (p.team === 'blue') blueCount += 1;
+          else redCount += 1;
+        }
       }
-      for (const u of this.aiUnits) {
-        if (!u.alive) continue;
-        if (u.pos.distanceTo(pt.position) <= pt.captureRadius) {
-          if (u.team === 'blue') {
-            blueCount += 1;
-            botPresence[pt.id].blue += u.kind === 'ace' ? 2 : 1;
-          } else {
-            redCount += 1;
-            botPresence[pt.id].red += u.kind === 'ace' ? 2 : 1;
-          }
+      for (const ai of this.simSnap.aiUnits ?? []) {
+        if (!ai.alive) continue;
+        const d = Math.hypot(
+          ai.position.x - pt.position.x,
+          ai.position.y - pt.position.y,
+          ai.position.z - pt.position.z,
+        );
+        if (d <= pt.captureRadius) {
+          if (ai.team === 'blue') blueCount += 1;
+          else redCount += 1;
         }
       }
       pt.blueCount = blueCount;
       pt.redCount = redCount;
     }
+  }
 
-    // Periodically send AI bot station counts so server simulation stays synchronized with orbital forces
-    this.botPresenceAccum += dt;
-    if (this.botPresenceAccum >= 0.45) {
-      this.botPresenceAccum = 0;
-      this.net.sendBotPresence(botPresence);
-    }
+  private getHudProjectionInput() {
+    return {
+      camera: this.camera,
+      playerPos: this.playerPos,
+      playerYaw: this.playerYaw,
+      playerTeam: this.playerTeam,
+      localPlayerId: this.net.playerId,
+      moduleId: this.moduleId,
+      inEmpStorm: this.inEmpStorm,
+      elapsed: this.elapsed,
+      points: this.points,
+      arena: this.arena,
+      friendlyBasePos: this.getFriendlyBasePos(),
+      simSnap: this.simSnap,
+    };
   }
 
   private buildProjectedMarkers(): ProjectedMarker[] {
-    const markers: ProjectedMarker[] = [];
-    this.camera.updateMatrixWorld();
-
-    const projectWorld = (pos: THREE.Vector3): { x: number; y: number; visible: boolean } => {
-      _vProj.copy(pos).project(this.camera);
-      const visible = _vProj.z >= -1 && _vProj.z <= 1;
-      const x = (_vProj.x + 1) * 0.5;
-      const y = (1 - _vProj.y) * 0.5;
-      return { x, y, visible };
-    };
-
-    // 3 Resource Points
-    for (const pt of this.points) {
-      _v1.copy(pt.position);
-      _v1.y += 26;
-      const p = projectWorld(_v1);
-      if (!p.visible) continue;
-      markers.push({
-        id: `pt-${pt.id}`,
-        label: pt.id,
-        subLabel: `${Math.round(this.playerPos.distanceTo(pt.position))}m`,
-        x: THREE.MathUtils.clamp(p.x, 0.04, 0.96),
-        y: THREE.MathUtils.clamp(p.y, 0.09, 0.9),
-        distance: Math.round(this.playerPos.distanceTo(pt.position)),
-        kind: 'point',
-        owner: pt.owner,
-        contested: pt.contested,
-        lockTimer: Math.ceil(pt.lockTimer),
-      });
-    }
-
-    // Friendly Spawn Hangar Base Marker
-    const friendlyBase = this.getFriendlyBasePos();
-    _v1.copy(friendlyBase);
-    _v1.y += 18;
-    const bp = projectWorld(_v1);
-    if (bp.visible && this.playerPos.distanceTo(friendlyBase) > this.arena.baseSafeRadius) {
-      markers.push({
-        id: 'friendly-base',
-        label: this.playerTeam === 'blue' ? '蓝方机库' : '红方机库',
-        subLabel: `${Math.round(this.playerPos.distanceTo(friendlyBase))}m`,
-        x: THREE.MathUtils.clamp(bp.x, 0.04, 0.96),
-        y: THREE.MathUtils.clamp(bp.y, 0.09, 0.9),
-        distance: Math.round(this.playerPos.distanceTo(friendlyBase)),
-        kind: 'base',
-        owner: this.playerTeam,
-      });
-    }
-
-    // Nearby Enemy Ace Pilots & Close Troopers (target lock diamonds)
-    const enemyTeam = this.getEnemyTeam();
-    for (const u of this.aiUnits) {
-      if (!u.alive || u.team !== enemyTeam) continue;
-      const dist = this.playerPos.distanceTo(u.pos);
-      if (u.kind === 'trooper' && dist > 200) continue;
-      if (u.kind === 'ace' && dist > 460) continue;
-      // Don't draw target brackets through solid cover.
-      _v3.copy(u.pos).sub(this.camera.position);
-      const range = _v3.length();
-      _v3.normalize();
-      const occluded = this.arena.colliders.some((c) => {
-        _v2.set(c.x, c.y, c.z).sub(this.camera.position);
-        const along = _v2.dot(_v3);
-        return along > 0 && along < range && _v2.lengthSq() - along * along < c.radius * c.radius;
-      });
-      if (occluded) continue;
-      _v1.copy(u.pos);
-      _v1.y += u.kind === 'ace' ? 3.2 : 1.9;
-      const ep = projectWorld(_v1);
-      if (!ep.visible || ep.x < 0.05 || ep.x > 0.95 || ep.y < 0.08 || ep.y > 0.92) continue;
-      markers.push({
-        id: u.id,
-        label: u.kind === 'ace' ? u.callsign : '',
-        x: ep.x,
-        y: ep.y,
-        distance: Math.round(dist),
-        kind: u.kind === 'ace' ? 'enemy_ace' : 'enemy_trooper',
-        hpRatio: Math.max(0, (u.hp + u.shield) / Math.max(1, u.maxHp + u.maxShield)),
-        jammed: u.jamTimer > 0,
-      });
-    }
-
-    // Nearby or damaged Destructible Floating Structures (skip friendly turrets)
-    for (const s of this.arena.destructibles) {
-      if (!s.alive) continue;
-      if (s.team !== 'neutral' && s.team === this.playerTeam) continue;
-      const dist = this.playerPos.distanceTo(s.position);
-      if (dist > 260 && s.hp >= s.maxHp) continue;
-      _v1.copy(s.position);
-      const aim = projectWorld(_v1);
-      const focused = aim.visible && Math.abs(aim.x - 0.5) < 0.058 && Math.abs(aim.y - 0.5) < 0.085;
-      if (dist > 115 && !focused && s.hp >= s.maxHp) continue;
-      _v1.y += s.radius + 1.8;
-      const sp = projectWorld(_v1);
-      if (!sp.visible || sp.x < 0.05 || sp.x > 0.95 || sp.y < 0.08 || sp.y > 0.92) continue;
-      markers.push({
-        id: s.id,
-        label: s.name,
-        x: sp.x,
-        y: sp.y,
-        distance: Math.round(dist),
-        kind: 'structure',
-        signal: '#' + s.baseEmissiveHex.toString(16).padStart(6, '0'),
-        hpRatio: Math.max(0, s.hp / Math.max(1, s.maxHp)),
-      });
-    }
-
-    // Authoritative Shuttles, Salvage Crates, Dynamic Space Events, Tactical Pings & Remote Pilots
-    if (this.simSnap) {
-      for (const sh of this.simSnap.shuttles) {
-        _v1.set(sh.position.x, sh.position.y + 8, sh.position.z);
-        const sp = projectWorld(_v1);
-        if (!sp.visible) continue;
-        const dist = Math.round(this.playerPos.distanceTo(_v1));
-        markers.push({
-          id: sh.id,
-          label: `${sh.team === 'blue' ? '蓝方' : '红方'}运输艇 (${sh.cargoEnergy})`,
-          subLabel:
-            sh.status === 'loading'
-              ? '装载中'
-              : sh.status === 'docking'
-                ? '入港中'
-                : sh.underAttack
-                  ? '遇袭!'
-                  : `${dist}m`,
-          x: THREE.MathUtils.clamp(sp.x, 0.05, 0.95),
-          y: THREE.MathUtils.clamp(sp.y, 0.09, 0.9),
-          distance: dist,
-          kind: 'shuttle',
-          owner: sh.team,
-          hpRatio: Math.max(0, (sh.hp + sh.shield) / Math.max(1, sh.maxHp + sh.maxShield)),
-        });
-      }
-
-      for (const cr of this.simSnap.crates) {
-        _v1.set(cr.position.x, cr.position.y + 6, cr.position.z);
-        const cp = projectWorld(_v1);
-        if (!cp.visible) continue;
-        const dist = Math.round(this.playerPos.distanceTo(_v1));
-        markers.push({
-          id: cr.id,
-          label: `能源货箱 +${cr.energyValue}`,
-          subLabel:
-            cr.claimProgress > 0
-              ? `回收 ${Math.round(cr.claimProgress * 100)}%`
-              : `${dist}m · ${cr.ttl}s`,
-          x: THREE.MathUtils.clamp(cp.x, 0.05, 0.95),
-          y: THREE.MathUtils.clamp(cp.y, 0.09, 0.9),
-          distance: dist,
-          kind: 'crate',
-          owner: cr.claimingTeam ?? 'neutral',
-          hpRatio: cr.claimProgress,
-          ttl: cr.ttl,
-        });
-      }
-
-      if (this.simSnap.activeEvent) {
-        const ev = this.simSnap.activeEvent;
-        _v1.set(ev.position.x, ev.position.y + 22, ev.position.z);
-        const ep = projectWorld(_v1);
-        if (ep.visible) {
-          const dist = Math.round(this.playerPos.distanceTo(_v1));
-          markers.push({
-            id: ev.id,
-            label: `${ev.phase === 'telegraph' ? '预警 · ' : ''}${ev.title}`,
-            subLabel: `${dist}m · ${ev.timeRemaining}s`,
-            x: THREE.MathUtils.clamp(ep.x, 0.06, 0.94),
-            y: THREE.MathUtils.clamp(ep.y, 0.1, 0.88),
-            distance: dist,
-            kind: 'event',
-            hpRatio: ev.maxHp ? (ev.hp ?? 0) / ev.maxHp : undefined,
-          });
-        }
-      }
-
-      for (const ping of this.simSnap.pings) {
-        if (ping.team !== this.playerTeam) continue;
-        _v1.set(ping.position.x, ping.position.y + 4, ping.position.z);
-        const pp = projectWorld(_v1);
-        if (!pp.visible) continue;
-        const dist = Math.round(this.playerPos.distanceTo(_v1));
-        markers.push({
-          id: ping.id,
-          label: `${ping.label} · ${ping.senderName}`,
-          subLabel: `${dist}m · ${Math.ceil(ping.ttl)}s`,
-          x: THREE.MathUtils.clamp(pp.x, 0.05, 0.95),
-          y: THREE.MathUtils.clamp(pp.y, 0.09, 0.9),
-          distance: dist,
-          kind: 'ping',
-          owner: ping.team,
-          ttl: Math.ceil(ping.ttl),
-        });
-      }
-
-      for (const rp of this.simSnap.players) {
-        if (rp.id === this.net.playerId || !rp.connected || !rp.alive) continue;
-        _v1.set(rp.position.x, rp.position.y + 4.5, rp.position.z);
-        const pp = projectWorld(_v1);
-        if (!pp.visible || pp.x < 0.04 || pp.x > 0.96 || pp.y < 0.08 || pp.y > 0.92) continue;
-        const dist = Math.round(this.playerPos.distanceTo(_v1));
-        markers.push({
-          id: rp.id,
-          label: rp.name,
-          subLabel: `${dist}m`,
-          x: pp.x,
-          y: pp.y,
-          distance: dist,
-          kind: 'remote_player',
-          owner: rp.team,
-          hpRatio: Math.max(0, (rp.hp + rp.shield) / Math.max(1, rp.maxHp + rp.maxShield)),
-        });
-      }
-    }
-
-    return markers;
+    return projectHudMarkers(this.getHudProjectionInput());
   }
 
   private buildRadarBlips(): RadarBlip[] {
-    const blips: RadarBlip[] = [];
-    const radarRange = 580;
-    const cosY = Math.cos(this.playerYaw);
-    const sinY = Math.sin(this.playerYaw);
-
-    const toLocal = (wx: number, wy: number, wz: number) => {
-      const dx = wx - this.playerPos.x;
-      const dz = wz - this.playerPos.z;
-      const rx = (dx * cosY - dz * sinY) / radarRange;
-      const rz = (dx * sinY + dz * cosY) / radarRange;
-      const len = Math.hypot(rx, rz);
-      const clamp = len > 0.94 ? 0.94 / len : 1;
-      return { x: rx * clamp, z: rz * clamp, dy: wy - this.playerPos.y };
-    };
-
-    for (const pt of this.points) {
-      const rel = toLocal(pt.position.x, pt.position.y, pt.position.z);
-      blips.push({ ...rel, kind: 'point', label: pt.id, owner: pt.owner });
-    }
-    const bb = toLocal(this.arena.blueBasePos.x, this.arena.blueBasePos.y, this.arena.blueBasePos.z);
-    blips.push({ ...bb, kind: 'base_blue', label: '蓝' });
-    const rb = toLocal(this.arena.redBasePos.x, this.arena.redBasePos.y, this.arena.redBasePos.z);
-    blips.push({ ...rb, kind: 'base_red', label: '红' });
-
-    for (const s of this.arena.destructibles) {
-      if (!s.alive) continue;
-      const rel = toLocal(s.position.x, s.position.y, s.position.z);
-      blips.push({ ...rel, kind: 'structure' });
-    }
-
-    for (const u of this.aiUnits) {
-      if (!u.alive) continue;
-      if (this.inEmpStorm && u.team !== this.playerTeam) continue;
-      const rel = toLocal(u.pos.x, u.pos.y, u.pos.z);
-      blips.push({
-        ...rel,
-        kind:
-          u.team === this.playerTeam
-            ? u.kind === 'ace'
-              ? 'ally_ace'
-              : 'ally_trooper'
-            : u.kind === 'ace'
-              ? 'enemy_ace'
-              : 'enemy_trooper',
-      });
-    }
-
-    if (this.simSnap) {
-      for (const sh of this.simSnap.shuttles) {
-        const rel = toLocal(sh.position.x, sh.position.y, sh.position.z);
-        blips.push({
-          ...rel,
-          kind: sh.team === 'blue' ? 'shuttle_blue' : 'shuttle_red',
-          owner: sh.team,
-        });
-      }
-      for (const cr of this.simSnap.crates) {
-        const rel = toLocal(cr.position.x, cr.position.y, cr.position.z);
-        blips.push({ ...rel, kind: 'crate' });
-      }
-      if (this.simSnap.activeEvent) {
-        const ep = this.simSnap.activeEvent.position;
-        const rel = toLocal(ep.x, ep.y, ep.z);
-        blips.push({ ...rel, kind: 'event', label: '!' });
-      }
-      for (const ping of this.simSnap.pings) {
-        if (ping.team !== this.playerTeam) continue;
-        const rel = toLocal(ping.position.x, ping.position.y, ping.position.z);
-        blips.push({ ...rel, kind: 'ping', owner: ping.team });
-      }
-    }
-    return blips;
+    return projectRadarBlips(this.getHudProjectionInput());
   }
 
   private emitHud(): void {
@@ -3284,14 +2634,26 @@ export class StarlightEngine {
     let redAliveTroopers = 0;
     let blueAliveAces = 0;
     let redAliveAces = 0;
-    for (const u of this.aiUnits) {
-      if (!u.alive) continue;
-      if (u.team === 'blue') {
-        if (u.kind === 'ace') blueAliveAces++;
-        else blueAliveTroopers++;
+    let spottedEnemyCount = 0;
+    const hudProjInput = this.getHudProjectionInput();
+    for (const ai of snap?.aiUnits ?? []) {
+      if (!ai.alive) continue;
+      if (ai.team === 'blue') {
+        if (ai.archetype === 'patrol') blueAliveTroopers++;
+        else blueAliveAces++;
       } else {
-        if (u.kind === 'ace') redAliveAces++;
-        else redAliveTroopers++;
+        if (ai.archetype === 'patrol') redAliveTroopers++;
+        else redAliveAces++;
+      }
+      if (ai.team !== this.playerTeam) {
+        const spUntil = this.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil;
+        if (checkEnemyDetected(hudProjInput, ai.position, spUntil, ai.markedUntil)) spottedEnemyCount++;
+      }
+    }
+    for (const rp of snap?.players ?? []) {
+      if (!rp.connected || !rp.alive || rp.team === this.playerTeam) continue;
+      if (checkEnemyDetected(hudProjInput, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)) {
+        spottedEnemyCount++;
       }
     }
 
@@ -3308,16 +2670,26 @@ export class StarlightEngine {
 
     const friendlyFaction = snap ? snap.factions[this.playerTeam] : null;
     const onlinePlayers = snap ? snap.players.filter((p) => p.connected).length : 1;
+    const nowTime = snap?.matchTime ?? this.elapsed;
+    const reloadRemaining = Math.max(0, this.reloadingUntil - nowTime);
+    const activeBroadcasts = (snap?.broadcasts ?? []).filter(
+      (b) => b.teamScope === 'all' || b.teamScope === this.playerTeam,
+    );
+    const activeMission =
+      (snap?.missions ?? []).find((m) => m.team === this.playerTeam && !m.completed) ?? null;
 
     this.onHudUpdate({
       phase: this.phase,
       playerTeam: this.playerTeam,
       playerName: this.playerName,
       roomId: this.roomId,
+      isHost: this.net.isHost,
       connectionStatus: this.connectionStatus,
       onlinePlayers,
       latencyMs: this.net.latencyMs,
       qualityTier: this.qualityTier,
+      aiDifficulty: this.aiDifficulty,
+      moduleId: this.moduleId,
       fps: this.currentFps,
       elapsedSec: this.elapsed,
       timeRemainingSec: snap?.timeRemaining ?? STARLIGHT_MATCH_DEFAULTS.matchDurationSec,
@@ -3339,6 +2711,10 @@ export class StarlightEngine {
       maxHp: this.maxHp,
       shield: Math.round(this.shield),
       maxShield: this.maxShield,
+      ammo: this.ammo,
+      maxAmmo: this.maxAmmo,
+      reloading: reloadRemaining > 0,
+      reloadRemaining: Number(reloadRemaining.toFixed(1)),
       energy: Math.round(this.energy),
       maxEnergy: this.maxEnergy,
       barrelGlow: this.arsenal.barrel,
@@ -3362,7 +2738,9 @@ export class StarlightEngine {
       skillAccentCss: skill.accentCss,
       skillKills: this.skillKills,
       skillKillsRequired: skill.killsRequired,
-      skillReady: this.skillKills >= skill.killsRequired && this.skillActiveTimer <= 0,
+      skillCharge: Math.round(this.skillCharge),
+      skillCooldown: Number(this.skillCooldown.toFixed(1)),
+      skillReady: this.skillCharge >= 100 && this.skillCooldown <= 0 && this.skillActiveTimer <= 0,
       skillActiveTimer: Number(this.skillActiveTimer.toFixed(1)),
       skillDuration: skill.durationSec,
       shuttles: snap?.shuttles ?? [],
@@ -3371,6 +2749,9 @@ export class StarlightEngine {
       nextEventCountdown: snap?.nextEventCountdown ?? 0,
       factionUpgrades: friendlyFaction?.upgrades ?? [],
       pings: (snap?.pings ?? []).filter((p) => p.team === this.playerTeam),
+      broadcasts: activeBroadcasts,
+      activeMission,
+      spottedEnemyCount,
       playersContribution: snap?.players ?? [],
       localPlayerId: this.net.playerId,
       credits: this.credits,
@@ -3381,7 +2762,7 @@ export class StarlightEngine {
       structuresTotal: this.arena.destructibles.length,
       captures: this.captures,
       deaths: this.deaths,
-      inFriendlyBase: this.respawnTimer > 0 || distToBase <= this.arena.baseSafeRadius,
+      inFriendlyBase: this.respawnTimer > 0 || distToBase <= this.arena.baseSafeRadius + 24,
       distToFriendlyBase: Math.round(distToBase),
       respawnTimer: Number(this.respawnTimer.toFixed(1)),
       points: pointStates,
@@ -3494,17 +2875,23 @@ export class StarlightEngine {
       this.muzzleGlow.visible = this.muzzleLight.intensity > 1 && this.cameraMode === 'third';
       this.muzzleGlow.material.opacity = Math.min(1, this.muzzleLight.intensity * 0.032);
       this.fx.update(dt, this.playerPos, this.playerVel);
-      this.updateAiUnits(dt);
       this.updateStructuresCombat(dt);
       this.updateProjectiles(dt);
-      this.updateBeamStreaks(dt);
-      this.updateDebris(dt);
-      this.updateBursts(dt);
+      this.vfx.update(dt);
       this.updateControlPoints(dt);
 
-      // Keep shadow frustum centered near player
-      this.sunLight.position.copy(this.playerPos).addScaledVector(KEY_DIRECTION, 180);
-      this.sunLight.target.position.copy(this.playerPos);
+      // Keep shadow frustum centered near player with light-space texel snapping (eliminates armor shadow shimmer while moving)
+      const shadowTexel = (2 * 85) / 1024;
+      const projR = Math.round(this.playerPos.dot(this.sunRight) / shadowTexel) * shadowTexel;
+      const projU = Math.round(this.playerPos.dot(this.sunUp) / shadowTexel) * shadowTexel;
+      const projF = this.playerPos.dot(KEY_DIRECTION);
+      _v1
+        .set(0, 0, 0)
+        .addScaledVector(this.sunRight, projR)
+        .addScaledVector(this.sunUp, projU)
+        .addScaledVector(KEY_DIRECTION, projF);
+      this.sunLight.target.position.copy(_v1);
+      this.sunLight.position.copy(_v1).addScaledVector(KEY_DIRECTION, 180);
 
       // Compute station stock ratios and operational states for industrial 3D visuals
       const stockRatios: Record<ControlPointId, number> = { A: 0, B: 0, C: 0 };
@@ -3518,25 +2905,35 @@ export class StarlightEngine {
       this.arena.updateVisuals(dt, this.elapsed, this.playerPos, owners, contested, locked, stockRatios, stStates);
       this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId);
 
-      // Send authoritative player kinematic + dual-heat snapshot at 15Hz
+      // Stream authoritative player input intent at 30Hz & record predicted pos for latency-compensated reconciliation
       this.netStateAccum += dt;
-      if (this.phase === 'playing' && this.netStateAccum >= 0.066) {
+      if (this.phase === 'playing' && this.netStateAccum >= 0.033) {
+        const inputDt = this.netStateAccum;
         this.netStateAccum = 0;
-        this.net.sendState({
-          position: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
+        const ventNow = this.pendingVent;
+        this.pendingVent = false;
+        const seq = ++this.inputSeq;
+        this.net.sendInput({
+          seq,
+          dt: inputDt,
+          moveX: this.latestInputMove.x,
+          moveY: this.latestInputMove.y,
+          moveZ: this.latestInputMove.z,
           yaw: this.playerYaw,
           pitch: this.playerPitch,
-          form: this.form,
-          boosting: this.wasBoosting,
-          firing: this.firing || this.touchFire,
-          weaponHeat: this.weaponHeat,
-          chassisHeat: this.chassisHeat,
-          weaponOverheated: this.overheated,
-          chassisOverheated: this.chassisOverheated,
-          hp: this.hp,
-          shield: this.shield,
-          alive: this.respawnTimer <= 0,
+          boost: this.wasBoosting,
+          fire: this.firing || this.touchFire,
+          vent: ventNow,
         });
+        this.predictedHistory.push({
+          seq,
+          x: this.playerPos.x,
+          y: this.playerPos.y,
+          z: this.playerPos.z,
+        });
+        if (this.predictedHistory.length > 48) {
+          this.predictedHistory.shift();
+        }
       }
 
       const spec = getUnitSpec(this.chassisId);
@@ -3547,7 +2944,7 @@ export class StarlightEngine {
         this.skillActiveTimer,
         this.playerPos,
         this.camera,
-        this.aiUnits,
+        [],
         this.orbitalBeamGroup,
         cockpit,
         this.playerTeam,
@@ -3610,7 +3007,7 @@ export class StarlightEngine {
     this.projGeoBlue.dispose();
     this.projGeoBlade.dispose();
     this.beamUnitGeo.dispose();
-    this.debrisGeo.dispose();
+    this.vfx.dispose();
     this.projMatBlue.dispose();
     this.projMatRed.dispose();
     this.projMatLaser.dispose();
