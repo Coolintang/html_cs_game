@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as T from 'three';
-import { buildExoStriderUnit } from '../models/exoStriderModel';
-import { createExhaustTexture } from '../starlightModels';
+import { buildTransformableUnit, createExhaustTexture } from '../starlightModels';
 import type { TeamId, UnitForm, UnitSpecDef } from '../starlightTypes';
 
 interface Props {
@@ -16,7 +15,7 @@ function initial(form: UnitForm): View {
 
 // Only render on input or resize. The game keeps its own camera and animation
 // clock while the pilot compares the blueprint with the actual flight rig.
-export function ExoPreview({ unit, form }: Props) {
+export function UnitPreview({ unit, form }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [team, setTeam] = useState<TeamId>('blue');
   const [failed, setFailed] = useState(false);
@@ -56,11 +55,11 @@ export function ExoPreview({ unit, form }: Props) {
     rim.position.set(-4, 2, 3);
     scene.add(key, rim);
     const exhaust = createExhaustTexture();
-    const rigs = new Map<TeamId, ReturnType<typeof buildExoStriderUnit>>();
+    const rigs = new Map<TeamId, ReturnType<typeof buildTransformableUnit>>();
     function selectRig(team: TeamId) {
       let rig = rigs.get(team);
       if (!rig) {
-        rig = buildExoStriderUnit(unit, team, { exhaust }, true);
+        rig = buildTransformableUnit(unit, team, { exhaust }, true);
         rigs.set(team, rig);
         scene.add(rig.root);
       }
@@ -75,9 +74,10 @@ export function ExoPreview({ unit, form }: Props) {
       if (!w || !h) return;
       const ship = mode.current === 'ship';
       const { yaw, pitch, zoom } = view.current;
-      const y = ship ? 0 : -0.82;
+      const y = ship ? 0 : -0.75;
       const aspect = w / h;
-      const height = Math.max(ship ? 5.45 : 5.85, (ship ? 7.08 : 4.02) / aspect) / zoom;
+      const height =
+        Math.max(ship ? 6.5 : 6.12 * unit.scale, (ship ? 9 : unit.id === 'solaris-omega' ? 6.5 : 5.1) / aspect) / zoom;
       camera.top = height / 2;
       camera.bottom = -camera.top;
       camera.right = camera.top * aspect;
@@ -125,7 +125,7 @@ export function ExoPreview({ unit, form }: Props) {
       <canvas
         ref={canvas}
         className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"
-        aria-label="EX-09 实装模型，可拖动旋转"
+        aria-label={`${unit.code} 实装模型，可拖动旋转`}
         onPointerDown={(e) => {
           if (drag.current) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -146,7 +146,7 @@ export function ExoPreview({ unit, form }: Props) {
       />
       {failed ? (
         <div className="absolute inset-0 grid place-items-center text-sm text-slate-200">
-          3D 预览不可用，请返回 2D 蓝图
+          3D 预览不可用，请切换到静态图
         </div>
       ) : (
         <>

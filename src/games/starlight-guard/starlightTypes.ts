@@ -1,3 +1,5 @@
+import { traits } from '../../shared/starlight/roleTraits';
+
 export type TeamId = 'blue' | 'red';
 export type UnitForm = 'mecha' | 'ship';
 export type CameraMode = 'third' | 'first';
@@ -68,7 +70,7 @@ export interface UnitSpecDef {
   weaponStyle: WeaponArchetype;
   skill: UnitSkillDef;
   scale: number;
-  blueprint?: {
+  blueprint: {
     mechaImg: string;
     shipImg: string;
     designTags: string[];
@@ -116,11 +118,10 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'aegis-mk1',
     code: 'MK-I',
     name: '苍穹卫士',
-    role: '初始均衡 · 团队支援',
+    role: '工程支援 · 护航抢修',
     cost: 0,
     loadoutLabel: '连发脉冲子弹炮 + 纳米力场圆盾',
-    description:
-      '蓝方制式双形态战甲。右臂高速连发脉冲子弹炮、左臂搭载能量圆盾，均衡耐打，专属技能可展开大范围纳米修复场为全队回复护盾与装甲。',
+    description: `跟随运输队，用 E 抢修设施和运输艇。等队友靠拢再部署中继塔，给自己和友军补盾。`,
     maxHp: 230,
     maxShield: 150,
     defenseRating: 0.16,
@@ -140,25 +141,30 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     weaponStyle: 'autocannon',
     skill: {
       kind: 'heal',
-      name: '星穹修复脉冲',
-      tag: '群体恢复',
+      name: '中继修复脉冲',
+      tag: '群体补盾',
       killsRequired: 3,
       durationSec: 6,
       colorHex: 0x34d399,
       accentCss: '#34d399',
-      description: '释放 65m 绿色纳米修复穹场，立即回复自身及周边所有友军太空兵与王牌的护盾和装甲，并持续再生 6 秒。',
+      description: `部署 45 秒中继塔，立即为 ${traits.relayReach} 米内己方玩家恢复最多 ${traits.relayShield} 点护盾，并为 130 米内友方据点修复最多 260 点耐久。`,
     },
     scale: 1.0,
+    blueprint: {
+      mechaImg: '/assets/blueprints/aegis-mk1-mecha.webp',
+      shipImg: '/assets/blueprints/aegis-mk1-ship.webp',
+      designTags: ['救援圆盾', '陶瓷圆肩', '双联尾舱', '脉冲炮'],
+      summary: '救援圆盾与双肩的十字标识便于队友识别。舰形把蓝白装甲收成短翼，保留两侧救援标识。',
+    },
   },
   {
     id: 'exoskeleton-ex09',
     code: 'EX-09',
     name: '苍骸猎手',
-    role: '原创原型 · 骨架游骑',
+    role: '机动游击 · 中距追猎',
     cost: 0,
     loadoutLabel: '双联磁轨破甲卡宾 + 腕部矢量动能翼刃',
-    description:
-      '星空守卫原创原型机：采用裸露暗钛液压内骨骼与分层陶瓷白斜切外甲，低伏掠食面罩嵌合高领颈甲，踝部搭载双联磁浮陀螺轮与矢量尾喷；变形战舰时双腿后折锁定为双联加力尾舱。',
+    description: `利用快速变形在矿点之间转场。切回战甲，以磁轨卡宾追击侧翼，保留超频解除过热。`,
     maxHp: 265,
     maxShield: 185,
     defenseRating: 0.22,
@@ -179,12 +185,12 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     skill: {
       kind: 'berserk',
       name: '苍骸液压超频',
-      tag: '骨架暴走',
+      tag: '机动追击',
       killsRequired: 3,
-      durationSec: 7,
+      durationSec: 6.5,
       colorHex: 0x22d3ee,
       accentCss: '#22d3ee',
-      description: '全机身液压内构与踝部陀螺推进器同步超频 7 秒：零过热、无限加力、射速 +55%、伤害 +45%、移速 +38%，磁轨齐射附带穿透电弧光束！',
+      description: `立即解除过热，武器与机体热量各减 38。接下来 6.5 秒内速度上限提高 38%，主武器伤害提高 25%，射击间隔缩短。`,
     },
     scale: 1.04,
     blueprint: {
@@ -198,11 +204,10 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'zephyr-rx07',
     code: 'RX-07',
     name: '疾风游隼',
-    role: '高速突袭 · 光刃狂袭',
+    role: '近战突击 · 侧翼截击',
     cost: 320,
     loadoutLabel: '双持高频等离子光刀 + 极速脉冲机炮',
-    description:
-      '轻型高速截击机甲。双臂装配炽热等离子光刃与高射速腕炮，连射间歇斩出穿透月牙刀波；开启暴走技能后攻速移速全面突破上限。',
+    description: `战甲开火时，双刃能扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。从侧后方贴身切入。`,
     maxHp: 195,
     maxShield: 130,
     defenseRating: 0.1,
@@ -223,29 +228,34 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     skill: {
       kind: 'berserk',
       name: '超频光刃暴走',
-      tag: '暴走',
+      tag: '突袭',
       killsRequired: 4,
-      durationSec: 7,
+      durationSec: 6.5,
       colorHex: 0xf59e0b,
       accentCss: '#fbbf24',
-      description: '进入 7 秒超频暴走：武器零过热、无限冲刺、射速 +55%、伤害 +45%、移速 +38%，每发攻击附带穿透月牙光刃斩波！',
+      description: `立即解除过热，武器与机体热量各减 38。接下来 6.5 秒内速度上限提高 38%，主武器伤害提高 25%，射击间隔缩短。`,
     },
     scale: 0.94,
+    blueprint: {
+      mechaImg: '/assets/blueprints/zephyr-rx07-mecha.webp',
+      shipImg: '/assets/blueprints/zephyr-rx07-ship.webp',
+      designTags: ['双腕光刃', '钩形翼尖', '轻量胫甲', '高速腕炮'],
+      summary: '肩翼上挑，腕炮外侧装有双刃。轻型腿甲让出关节空间，舰形保留向前折回的钩形翼尖。',
+    },
   },
   {
     id: 'valkyrie-vx42',
     code: 'VX-42',
     name: '鹰眼天枢',
-    role: '相控激光 · 电子干扰',
+    role: '远程狙击 · 侦察标记',
     cost: 550,
     loadoutLabel: '高能聚焦激光炮 + 量子干扰波发生器',
-    description:
-      '搭载瞬发高能相控激光炮与左臂干扰波雷达，激光束几乎零散布、指哪打哪；技能可释放广域电磁干扰波瘫痪敌方火力与护盾。',
+    description: `战甲停止加力后，主炮在 ${traits.focusRange} 米及以外命中目标中心，伤害额外提高 ${traits.focusBonus}%。先标记，再集火。`,
     maxHp: 220,
     maxShield: 175,
     defenseRating: 0.17,
-    baseSpeed: 32,
-    boostSpeed: 52,
+    baseSpeed: 34,
+    boostSpeed: 54,
     baseDamage: 22,
     baseFireRate: 7.8,
     heatPerShot: 3.1,
@@ -260,30 +270,35 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     weaponStyle: 'laser_emp',
     skill: {
       kind: 'jam',
-      name: '量子电磁干扰波',
-      tag: '干扰',
+      name: '量子侦察脉冲',
+      tag: '标记干扰',
       killsRequired: 4,
-      durationSec: 6,
+      durationSec: 7.5,
       colorHex: 0xa855f7,
       accentCss: '#c084fc',
-      description: '向 95m 空域爆发量子干扰冲击波，瞬间震碎范围内敌军 75% 护盾并使其武器瘫痪、航速骤降 65%，持续 6 秒。',
+      description: `标记 340 米内敌机 9 秒，使其受到的伤害提高 20%，并让 320 米内敌方运输艇减速 7.5 秒。`,
     },
     scale: 1.02,
+    blueprint: {
+      mechaImg: '/assets/blueprints/valkyrie-vx42-mecha.webp',
+      shipImg: '/assets/blueprints/valkyrie-vx42-ship.webp',
+      designTags: ['聚焦长炮', '背部雷达', '光学单眼', '远距长翼'],
+      summary: '右臂长炮与左侧雷达形成不对称轮廓。切换战舰后，雷达收至机背，长翼沿两侧展开。',
+    },
   },
   {
     id: 'titan-tn99',
     code: 'TN-99',
     name: '泰坦堡垒',
-    role: '重装塔盾 · 火力压制',
+    role: '正面防御 · 据点掩护',
     cost: 800,
     loadoutLabel: '六管重型加特林子弹炮 + 粒子光幕塔盾',
-    description:
-      '攻坚堡垒级重甲。右臂六管重型加特林倾斜炽烈弹雨，左臂重装光幕塔盾提供超高防御；开启技能激活绝对壁垒并反弹周边冲击伤害。',
+    description: `战甲停止加力时，正面 120° 来袭伤害降低 ${traits.guardReduction}%。把塔盾朝向主要火力，防止敌人绕后。`,
     maxHp: 365,
     maxShield: 255,
     defenseRating: 0.34,
     baseSpeed: 24,
-    boostSpeed: 40,
+    boostSpeed: 39,
     baseDamage: 18,
     baseFireRate: 10.5,
     heatPerShot: 2.1,
@@ -298,25 +313,30 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     weaponStyle: 'gatling_shield',
     skill: {
       kind: 'fortress',
-      name: '绝对壁垒穹盾',
-      tag: '绝对防御',
+      name: '重装壁垒穹盾',
+      tag: '防御护航',
       killsRequired: 4,
       durationSec: 8,
       colorHex: 0x38bdf8,
       accentCss: '#38bdf8',
-      description: '展开重型壁垒光穹 8 秒：立即获得 +200 超载护盾、全伤害减免提升至 85%，并周期性震退灼伤贴近的敌方单位。',
+      description: `穹盾持续 8 秒，自身减伤 55%。启动时为自己和 90 米内友方运输艇各补充最多 140 点护盾，自身可超载。`,
     },
     scale: 1.16,
+    blueprint: {
+      mechaImg: '/assets/blueprints/titan-tn99-mecha.webp',
+      shipImg: '/assets/blueprints/titan-tn99-ship.webp',
+      designTags: ['粒子塔盾', '旋转炮组', '重型肩舱', '厚底足甲'],
+      summary: '厚重肩舱、宽脚甲和大面积塔盾构成正面防线。舰形使用宽翼根与装甲引擎舱，保留琥珀色识别线。',
+    },
   },
   {
     id: 'solaris-omega',
     code: 'OMEGA-X',
     name: '星穹裁决',
-    role: '旗舰王牌 · 毁灭光束',
+    role: '火力攻坚 · 截断补给',
     cost: 1200,
     loadoutLabel: '双联天穹棱镜激光炮 + 浮游光刃翼盾',
-    description:
-      '终极旗舰原型机。双联棱镜激光齐射配合背翼浮游光刃阵列，兼顾极速、精准与恐怖倾泻火力；技能召唤毁灭级天穹轨道聚能炮清场。',
+    description: `战甲主炮对敌方据点、中继塔和运输艇伤害提高 ${traits.siegeBonus}%。切断补给后，沿航线纵向释放穿透光束。`,
     maxHp: 325,
     maxShield: 240,
     defenseRating: 0.28,
@@ -337,14 +357,20 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     skill: {
       kind: 'orbital',
       name: '天穹轨道聚能炮',
-      tag: '毁灭伤害',
+      tag: '直线穿透',
       killsRequired: 5,
-      durationSec: 2.4,
+      durationSec: 3,
       colorHex: 0xf43f5e,
       accentCss: '#fb7185',
-      description: '向前方 240m 直线轰出超宽毁灭级天穹聚能光束，持续 2.4 秒贯穿沿途全部敌军与浮空建筑并引发终末星核爆破！',
+      description: `向前方 240 米发射一次贯穿光束，打击沿线的敌方玩家、AI 和运输艇。瞄准多目标重叠的航线再开火。`,
     },
     scale: 1.1,
+    blueprint: {
+      mechaImg: '/assets/blueprints/solaris-omega-mecha.webp',
+      shipImg: '/assets/blueprints/solaris-omega-ship.webp',
+      designTags: ['浮游棱镜', '双臂光炮', '环形冠冕', '放射翼阵'],
+      summary: '金色环冠与放射式棱镜背翼围绕双臂炮展开。舰形将棱镜分列在机翼两侧，保留中心能量环。',
+    },
   },
 ];
 
@@ -530,6 +556,7 @@ export interface StarlightHudSnapshot {
   blueAliveAces: number;
   redAliveAces: number;
   pointerLocked: boolean;
+  traitMessage: string;
   hitFlash: number; // 0..1 player hit marker
   damageFlash: number; // 0..1 player took damage
   damageDir: { front: number; back: number; left: number; right: number };

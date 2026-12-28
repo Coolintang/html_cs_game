@@ -51,6 +51,7 @@ export class Armor {
   constructor(
     readonly low: boolean,
     readonly red: boolean,
+    readonly palette?: ReadonlyMap<number, number>,
   ) {}
   private add(g: T.BufferGeometry, paint: Paint, pos: Point, rot: Point) {
     g.rotateX(rot[0])
@@ -61,7 +62,7 @@ export class Armor {
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
     const channel = typeof paint === 'number' ? 'shell' : paint;
     if (typeof paint === 'number') {
-      const tint = new T.Color(this.red && paint === trim ? 0xf72b48 : paint);
+      const tint = new T.Color(this.red && paint === trim ? 0xf72b48 : (this.palette?.get(paint) ?? paint));
       // Darken the narrow bevels and lower returns to separate overlapping
       // ceramic layers even when the directional key is behind the camera.
       const normals = g.attributes.normal;
@@ -112,11 +113,12 @@ export function panelGroup(
   low: boolean,
   red: boolean,
   build: (a: Armor) => void,
+  palette?: ReadonlyMap<number, number>,
 ) {
   const key = id + (red ? '/red' : '/blue') + (low ? '/low' : '/full');
   let batches = cache.get(key);
   if (!batches) {
-    const a = new Armor(low, red);
+    const a = new Armor(low, red, palette);
     build(a);
     batches = a.finish();
     cache.set(key, batches);

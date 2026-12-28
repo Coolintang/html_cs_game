@@ -16,6 +16,8 @@ export function toPublicPlayer(p: InternalPlayer): RemotePlayerNet {
     role: p.role,
     moduleId: p.moduleId,
     form: p.form,
+    firing: (p.firing && !p.weaponOverheated) || undefined,
+    lastHitGuarded: p.lastHitGuarded || undefined,
     transformPhase: p.transformPhase,
     transformCooldown: Number(p.transformCooldown.toFixed(2)),
     position: {

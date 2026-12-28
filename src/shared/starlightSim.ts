@@ -933,7 +933,7 @@ export class StarlightWarSim {
       redBase: RED_CARRIER_POS,
       targets,
       onAiDamage: (attacker: InternalAiUnit, targetKind, targetId, damage) => {
-        applyAuthoritativeDamageAction(this.ctx, null, targetKind, targetId, damage, 1.0, attacker.team);
+        applyAuthoritativeDamageAction(this.ctx, null, targetKind, targetId, damage, 1.0, attacker.team, attacker.position);
       },
       onAiFire: (attacker: InternalAiUnit, targetPos, targetKind, targetId, hit) => {
         if (attacker.team === 'red') {

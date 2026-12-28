@@ -779,6 +779,11 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </svg>
             )}
           </div>
+          {hud.traitMessage && (
+            <div className="absolute mt-40 text-xs font-bold tabular-nums bg-slate-950/85 text-cyan-200 px-3 py-1 pointer-events-none">
+              {hud.traitMessage}
+            </div>
+          )}
           {hud.damageHint && (
             <div className="absolute -mt-32 flex items-center gap-1.5 px-3 py-1 bg-[#240610]/90 border-l-2 border-r-2 border-rose-500 text-xs font-bold tracking-wider text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.45)]">
               <span className="inline-block w-1.5 h-1.5 bg-rose-400" />

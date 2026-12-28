@@ -1,3 +1,4 @@
+import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
 import { ArsenalFx, crescent, type ShotKind as ProjectileVisualKind } from './arsenalFx';
 import { SkillSpectacle } from './skillSpectacle';
@@ -240,6 +241,8 @@ export class StarlightEngine {
   private captures = 0;
   private deaths = 0;
   private bestScore = 0;
+  private traitMessage = '';
+  private traitUntil = 0;
   private hitFlash = 0;
   private damageFlash = 0;
   private damageDir = { front: 0, back: 0, left: 0, right: 0 };
@@ -523,6 +526,16 @@ export class StarlightEngine {
 
   private handleHitConfirm(receipt: HitConfirmNet): void {
     if (!receipt.hit) return;
+    if (receipt.trait || receipt.guarded) {
+      this.traitMessage = [
+        receipt.trait && traitLabels[receipt.trait],
+        receipt.guarded && '敌方格挡',
+        String(receipt.damageApplied),
+      ].filter(Boolean).join(' · ');
+      this.traitUntil = this.elapsed + 0.55;
+    } else {
+      this.traitUntil = 0;
+    }
     this.hitFlash = receipt.critical ? 1.0 : 0.85;
     this.audio.playHitMarker(receipt.destroyed, receipt.critical);
     // Spawn authoritative hit burst at target world position when available
@@ -618,7 +631,9 @@ export class StarlightEngine {
         if (hpDrop > 1 || shDrop > 1) {
           this.damageFlash = Math.min(1, 0.52 + (hpDrop + shDrop) * 0.012);
           this.audio.playPlayerHit(me.shield > 0);
-          const layerTag = me.shield <= 0 ? '装甲受损' : '护盾受损';
+          const layerTag = me.lastHitGuarded
+            ? `${traitLabels.guard} · 减伤 ${traits.guardReduction}%`
+            : me.shield <= 0 ? '装甲受损' : '护盾受损';
           if (lastAttackerOrigin) {
             _v1.copy(lastAttackerOrigin).sub(this.playerPos);
             this.camera.getWorldDirection(_v2);
@@ -1146,6 +1161,7 @@ export class StarlightEngine {
     this.arsenal.reset();
     this.spectacle.reset();
     this.orbitalBeamGroup.visible = false;
+    this.traitUntil = 0;
     this.hitFlash = 0;
     this.damageFlash = 0;
     this.damageDir = { front: 0, back: 0, left: 0, right: 0 };
@@ -1355,6 +1371,7 @@ export class StarlightEngine {
       this.audio.playTransform(true);
     }
 
+    this.traitUntil = 0;
     this.chassisId = targetId;
     this.pendingUnitId = targetId;
     this.pendingUnitUntil = performance.now() + 2400;
@@ -2009,11 +2026,7 @@ export class StarlightEngine {
     const coolFactor = this.inEmpStorm ? 0.55 : 1.0;
     this.ventCooldown = Math.max(0, this.ventCooldown - dt);
     this.heatCoolDelay = Math.max(0, this.heatCoolDelay - dt);
-    if (berserkActive) {
-      this.weaponHeat = 0;
-      this.overheated = false;
-      this.chassisHeat = Math.min(100, this.chassisHeat + dt * 7.5);
-    } else if (this.overheated) {
+    if (this.overheated) {
       this.weaponHeat = Math.max(0, this.weaponHeat - dt * 32 * coolFactor);
       if (this.weaponHeat <= 16) {
         this.overheated = false;
@@ -2122,7 +2135,11 @@ export class StarlightEngine {
         checkConvergence(s.position.x, s.position.y, s.position.z, s.radius + 2.4);
       }
 
-      if (lockedPoint) {
+      // Preserve the crosshair offset for precision shots. Snapping the ray
+      // to a hinted centre would make every distant hit count as focused.
+      const precisionAim = this.chassisId === 'valkyrie-vx42' && this.form === 'mecha' &&
+        lockedPoint && this.playerPos.distanceTo(lockedPoint) >= traits.focusRange;
+      if (lockedPoint && !precisionAim) {
         _v1.copy(lockedPoint);
       } else {
         _v1.copy(this.camera.position).addScaledVector(camDir, aimDist);
@@ -2262,14 +2279,12 @@ export class StarlightEngine {
       this.recoil = 1;
       this.cameraRecoil = Math.min(1, this.cameraRecoil + (style === 'gatling_shield' ? 0.52 : 0.36));
 
-      if (!berserkActive) {
-        const heatGain = spec.heatPerShot * (this.form === 'ship' ? 0.68 : 1.0);
-        this.weaponHeat = Math.min(100, this.weaponHeat + heatGain);
-        this.heatCoolDelay = 0.28;
-        if (this.weaponHeat >= 99.5) {
-          this.overheated = true;
-          this.pushFeed('武器过热强制冷却中，可按 R 紧急散热或停火控温', 'red');
-        }
+      const heatGain = wpnSpec.heatPerShot * moduleSpec.heatGenMult;
+      this.weaponHeat = Math.min(100, this.weaponHeat + heatGain);
+      this.heatCoolDelay = 0.28;
+      if (this.weaponHeat >= 100) {
+        this.overheated = true;
+        this.pushFeed('武器过热强制冷却中，可按 R 紧急散热或停火控温', 'red');
       }
       this.audio.playWeaponFire(this.form, style, isBladeWaveShot);
     }
@@ -2304,13 +2319,7 @@ export class StarlightEngine {
     this.skillActiveTimer = Math.max(0, this.skillActiveTimer - dt);
     this.skillEffectTick += dt;
 
-    if (this.skillActiveKind === 'heal') {
-      if (this.skillEffectTick >= 0.4) {
-        this.skillEffectTick = 0;
-        this.hp = Math.min(this.maxHp, this.hp + 16);
-        this.shield = Math.min(this.maxShield, this.shield + 20);
-      }
-    } else if (this.skillActiveKind === 'orbital') {
+    if (this.skillActiveKind === 'orbital') {
       // Giant 240m piercing orbital hyper-beam aligned straight down camera aim!
       const aimDir = this.camera.getWorldDirection(_v1);
       _v2.copy(this.playerPos).addScaledVector(aimDir, 4.2);
@@ -2696,15 +2705,6 @@ export class StarlightEngine {
 
     const spec = getUnitSpec(this.chassisId);
     const skill = spec.skill;
-    const roleId = UNIT_ROLE_MAP[this.chassisId];
-    const roleLabelMap: Record<typeof roleId, string> = {
-      engineer: '工程机甲 · 维修与中继',
-      skirmisher: '高机动游击 · 快速抢点与拦截',
-      recon: '侦察机甲 · 扫描标记与干扰',
-      heavy_guard: '重装守卫 · 护盾掩护与抗压',
-      energy_assault: '能量突击 · 高爆发破防',
-    };
-
     const friendlyFaction = snap ? snap.factions[this.playerTeam] : null;
     const onlinePlayers = snap ? snap.players.filter((p) => p.connected).length : 1;
     const nowTime = snap?.matchTime ?? this.elapsed;
@@ -2737,7 +2737,7 @@ export class StarlightEngine {
       redShuttlesDelivered: snap?.factions.red.shuttlesDelivered ?? 0,
       winReason: snap?.winReason ?? null,
       chassisId: this.chassisId,
-      roleLabel: roleLabelMap[roleId],
+      roleLabel: spec.role,
       ownedUnits: this.ownedUnits,
       form: this.form,
       transformPhase: this.transformPhase,
@@ -2810,6 +2810,7 @@ export class StarlightEngine {
       blueAliveAces,
       redAliveAces,
       pointerLocked: this.pointerLocked,
+      traitMessage: this.elapsed < this.traitUntil ? this.traitMessage : '',
       hitFlash: this.hitFlash,
       damageFlash: this.damageFlash,
       damageDir: { ...this.damageDir },

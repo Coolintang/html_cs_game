@@ -2,7 +2,7 @@ import { trim, type Armor, type Paint } from './exoGeometry';
 
 // Dimensions in chassis space. -Z is the mask, +Y points towards the nose
 // after the flight pivot rolls the suit forward by a quarter turn.
-const white = 0xe3edf4,
+export const white = 0xe3edf4,
   pearl = 0xb4c6d5,
   slate = 0x57697d,
   black = 0x101926,
