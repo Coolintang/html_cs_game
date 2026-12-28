@@ -1,3 +1,4 @@
+import { ExoPreview } from './ExoPreview';
 import React, { useEffect, useState } from 'react';
 import {
   STARLIGHT_UNITS,
@@ -29,6 +30,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
 }) => {
   const [blueprintUnit, setBlueprintUnit] = useState<UnitSpecDef | null>(null);
   const [blueprintTab, setBlueprintTab] = useState<'mecha' | 'ship'>('mecha');
+  const [showModel, setShowModel] = useState(false);
   const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
 
   // Preload & decode all blueprint WebP images as soon as Hangar opens so lightbox is instant with zero white flash.
@@ -167,6 +169,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        setShowModel(false);
                         setBlueprintTab('mecha');
                         setBlueprintUnit(unit);
                       }}
@@ -193,7 +196,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                         ORIGINAL BLUEPRINT
                       </div>
                       <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-[11px]">
-                        <span className="text-cyan-200 font-semibold">查看战甲/战舰双形态蓝图</span>
+                        <span className="text-cyan-200 font-semibold">查看双形态蓝图{unit.id === 'exoskeleton-ex09' && ' · 3D 实装'}</span>
                         <span className="text-slate-300 font-mono">放大 ↗</span>
                       </div>
                     </button>
@@ -333,10 +336,20 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                   STARLIGHT GUARD // ORIGINAL MECHA BLUEPRINT
                 </div>
                 <h3 className="text-lg font-bold text-white mt-0.5">
-                  {blueprintUnit.code} {blueprintUnit.name} · 双形态原创设计蓝图
+                  {blueprintUnit.code} {blueprintUnit.name} · {showModel ? '双形态实装模型' : '双形态原创设计蓝图'}
                 </h3>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 max-sm:[&>button]:px-2">
+                {blueprintUnit.id === 'exoskeleton-ex09' && (
+                  <button
+                    type="button"
+                    aria-pressed={showModel}
+                    onClick={() => setShowModel(!showModel)}
+                    className="px-3 py-1.5 text-xs font-bold border border-cyan-300/60 text-cyan-200 bg-cyan-950 hover:bg-cyan-900 cursor-pointer"
+                  >
+                    {showModel ? '返回 2D 蓝图' : '查看 3D 实装'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBlueprintTab('mecha')}
@@ -346,7 +359,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-cyan-400'
                   }`}
                 >
-                  战甲形态蓝图
+                  战甲形态
                 </button>
                 <button
                   type="button"
@@ -357,7 +370,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-cyan-400'
                   }`}
                 >
-                  战舰形态蓝图
+                  战舰形态
                 </button>
                 <button
                   type="button"
@@ -371,48 +384,54 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               <div className="lg:col-span-8 relative min-h-[360px] lg:min-h-[520px] bg-[#040a14] border border-slate-800 flex items-center justify-center overflow-hidden">
-                {!(
-                  blueprintTab === 'mecha'
-                    ? loadedImages[blueprintUnit.blueprint.mechaImg]
-                    : loadedImages[blueprintUnit.blueprint.shipImg]
-                ) && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#040a14] text-xs font-mono text-cyan-300/80">
-                    <span>正在加载高清蓝图...</span>
-                    <div className="w-36 h-1 bg-slate-800 overflow-hidden">
-                      <div className="h-full w-1/2 bg-cyan-400" />
-                    </div>
-                  </div>
+                {showModel && blueprintUnit.id === 'exoskeleton-ex09' ? (
+                  <ExoPreview unit={blueprintUnit} form={blueprintTab} />
+                ) : (
+                  <>
+                    {!(
+                      blueprintTab === 'mecha'
+                        ? loadedImages[blueprintUnit.blueprint.mechaImg]
+                        : loadedImages[blueprintUnit.blueprint.shipImg]
+                    ) && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#040a14] text-xs font-mono text-cyan-300/80">
+                        <span>正在加载高清蓝图...</span>
+                        <div className="w-36 h-1 bg-slate-800 overflow-hidden">
+                          <div className="h-full w-1/2 bg-cyan-400" />
+                        </div>
+                      </div>
+                    )}
+                    <img
+                      src={blueprintUnit.blueprint.mechaImg}
+                      alt={`${blueprintUnit.code} ${blueprintUnit.name} 战甲形态`}
+                      referrerPolicy="no-referrer"
+                      decoding="async"
+                      loading="eager"
+                      onLoad={() => markImageLoaded(blueprintUnit.blueprint!.mechaImg)}
+                      className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
+                        blueprintTab === 'mecha'
+                          ? loadedImages[blueprintUnit.blueprint.mechaImg]
+                            ? 'opacity-100 relative'
+                            : 'opacity-0 relative'
+                          : 'hidden'
+                      }`}
+                    />
+                    <img
+                      src={blueprintUnit.blueprint.shipImg}
+                      alt={`${blueprintUnit.code} ${blueprintUnit.name} 战舰形态`}
+                      referrerPolicy="no-referrer"
+                      decoding="async"
+                      loading="eager"
+                      onLoad={() => markImageLoaded(blueprintUnit.blueprint!.shipImg)}
+                      className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
+                        blueprintTab === 'ship'
+                          ? loadedImages[blueprintUnit.blueprint.shipImg]
+                            ? 'opacity-100 relative'
+                            : 'opacity-0 relative'
+                          : 'hidden'
+                      }`}
+                    />
+                  </>
                 )}
-                <img
-                  src={blueprintUnit.blueprint.mechaImg}
-                  alt={`${blueprintUnit.code} ${blueprintUnit.name} 战甲形态蓝图`}
-                  referrerPolicy="no-referrer"
-                  decoding="async"
-                  loading="eager"
-                  onLoad={() => markImageLoaded(blueprintUnit.blueprint!.mechaImg)}
-                  className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
-                    blueprintTab === 'mecha'
-                      ? loadedImages[blueprintUnit.blueprint.mechaImg]
-                        ? 'opacity-100 relative'
-                        : 'opacity-0 relative'
-                      : 'hidden'
-                  }`}
-                />
-                <img
-                  src={blueprintUnit.blueprint.shipImg}
-                  alt={`${blueprintUnit.code} ${blueprintUnit.name} 战舰形态蓝图`}
-                  referrerPolicy="no-referrer"
-                  decoding="async"
-                  loading="eager"
-                  onLoad={() => markImageLoaded(blueprintUnit.blueprint!.shipImg)}
-                  className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
-                    blueprintTab === 'ship'
-                      ? loadedImages[blueprintUnit.blueprint.shipImg]
-                        ? 'opacity-100 relative'
-                        : 'opacity-0 relative'
-                      : 'hidden'
-                  }`}
-                />
               </div>
               <div className="lg:col-span-4 flex flex-col gap-3">
                 <div className="bg-[#051020] border border-slate-800 p-3">

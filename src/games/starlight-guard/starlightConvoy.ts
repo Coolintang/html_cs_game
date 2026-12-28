@@ -691,7 +691,9 @@ export class StarlightConvoyVisuals {
     elapsed: number,
     snap: StarlightSimSnapshot | null,
     localPlayerId: string,
+    cameraPosition: THREE.Vector3,
   ): void {
+    const detailRangeSq = (this.quality === 'low' ? 65 : this.quality === 'high' ? 155 : 105) ** 2;
     // Animate distant capital fleet subtle orbital hover
     if (this.fleetGroup.visible) {
       for (const s of this.fleetShips) {
@@ -804,6 +806,7 @@ export class StarlightConvoyVisuals {
         p.shield / Math.max(1, p.maxShield),
         p.shieldDomeUntil > snap.matchTime ? (p.team === 'blue' ? BLUE_HEX : RED_HEX) : null,
       );
+      vis.rig.setDetail(vis.rig.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
       vis.rig.updateTemperature(p.weaponHeat / 100, p.chassisHeat / 100, 0);
       vis.shieldDome.visible = p.shieldDomeUntil > snap.matchTime;
       vis.markRing.visible = p.markedUntil > snap.matchTime;
@@ -851,6 +854,7 @@ export class StarlightConvoyVisuals {
           ai.shield / Math.max(1, ai.maxShield),
           ai.markedUntil > snap.matchTime ? VIOLET_HEX : null,
         );
+        vis.rigAce.setDetail(vis.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
       } else if (vis.rigTrooper) {
         const fl = 0.78 + Math.sin(elapsed * 26 + ai.position.x) * 0.22;
         vis.rigTrooper.plumeL.scale.set(1, fl, 1);

@@ -1937,6 +1937,7 @@ export class StarlightEngine {
       moveUp < -0.1,
       this.shield / Math.max(1, this.maxShield),
       activeSkillAura,
+      (this.firing || this.touchFire) && !this.shopOpen && !this.overheated,
     );
 
     // Shield regeneration + Friendly Base Hangar repair (offline fallback only; online uses server authority)
@@ -2939,7 +2940,7 @@ export class StarlightEngine {
         }
       }
       this.arena.updateVisuals(dt, this.elapsed, this.playerPos, owners, contested, locked, stockRatios, stStates);
-      this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId);
+      this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId, this.camera.position);
 
       // Stream authoritative player input intent at 30Hz & record predicted pos for latency-compensated reconciliation
       this.netStateAccum += dt;
