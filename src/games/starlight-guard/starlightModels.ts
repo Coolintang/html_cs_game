@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createTerrainNoise } from './orbitalSky';
+import { buildExoStriderUnit } from './models/exoStriderModel';
 import type { TeamId, UnitSpecDef } from './starlightTypes';
 
 export interface StarlightTexturePack {
@@ -218,6 +219,14 @@ function createSweptWingGeometry(style: UnitSpecDef['wingStyle']): THREE.BufferG
     shape.lineTo(1.85, -0.28);
     shape.lineTo(0.95, -0.72);
     shape.lineTo(0.12, -0.38);
+  } else if (style === 'exo_delta') {
+    shape.moveTo(0.05, 0.34);
+    shape.lineTo(0.88, 0.56);
+    shape.lineTo(3.55, -0.32);
+    shape.lineTo(3.18, -0.84);
+    shape.lineTo(1.72, -0.26);
+    shape.lineTo(0.92, -0.78);
+    shape.lineTo(0.14, -0.52);
   } else {
     shape.moveTo(0.05, 0.28);
     shape.lineTo(0.7, 0.48);
@@ -339,6 +348,9 @@ export function buildTransformableUnit(
   textures: StarlightTexturePack,
   hero = false,
 ): TransformableUnitRig {
+  if (spec.id === 'exoskeleton-ex09') {
+    return buildExoStriderUnit(spec, team, textures, hero);
+  }
   const root = new THREE.Group();
   root.scale.setScalar(spec.scale);
 
@@ -396,6 +408,8 @@ export function buildTransformableUnit(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const muzzleBands = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
+  const radiator = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
 
   const chassisPivot = new THREE.Group();
   root.add(chassisPivot);
@@ -473,7 +487,39 @@ export function buildTransformableUnit(
   );
   skirt.scale.set(bulky, 1, 1);
 
-  if (spec.wingStyle === 'swept') {
+  const isExo = spec.wingStyle === 'exo_delta';
+  if (isExo) {
+    // Exposed dark hydraulic abdominal pistons & articulated collar cowl
+    for (const sx of [-1, 1] as const) {
+      put(chassisPivot, cyl(0.055, 0.05, 0.68, 8), frameMat, sx * 0.28, -0.32, -0.24, 0.14, 0, sx * -0.22);
+      put(chassisPivot, cyl(0.04, 0.04, 0.62, 8), darkMat, sx * 0.38, -0.28, 0.08, -0.1, 0, sx * -0.16);
+      // High muscular armored trapezius collar plates cradling the predator helmet
+      put(
+        chassisPivot,
+        plate('exo-collar', (s) => {
+          s.moveTo(0, 0);
+          s.lineTo(0.44, 0.14);
+          s.lineTo(0.56, -0.14);
+          s.lineTo(0.12, -0.26);
+        }, 0.18),
+        hullMat,
+        sx * 0.28,
+        0.84,
+        -0.02,
+        0.18,
+        sx * -0.42,
+        sx * 0.24,
+        true,
+      );
+      // Dual recessed pectoral radiator louvers
+      put(chassisPivot, cyl(0.045, 0.045, 0.32, 6), darkMat, sx * 0.34, 0.3, -0.56, 0, sx * -0.32, Math.PI / 2);
+      put(chassisPivot, cyl(0.022, 0.022, 0.26, 6), radiator, sx * 0.34, 0.3, -0.61, 0, sx * -0.32, Math.PI / 2);
+    }
+    // Segmented abdominal armor ribs over dark spine
+    for (let r = 0; r < 3; r++) {
+      put(chassisPivot, cyl(0.2 - r * 0.025, 0.18 - r * 0.025, 0.09, 6), hullMat, 0, -0.24 - r * 0.16, -0.32, 0, Math.PI / 6, 0);
+    }
+  } else if (spec.wingStyle === 'swept') {
     for (const sx of [-1, 1] as const) {
       const canard = put(
         chassisPivot,
@@ -567,6 +613,30 @@ export function buildTransformableUnit(
     put(headGroup, sph(0.06, 8, 6), glowMat, 0, 1.22, 0.02);
   } else if (spec.wingStyle === 'solaris') {
     put(headGroup, tor(0.4, 0.028, 8, 24), glowMat, 0, 0.5, 0, Math.PI / 2);
+  } else if (spec.wingStyle === 'exo_delta') {
+    // Low-profile forward-canted predator helmet brow + swept twin crest ears + cyan optic slits
+    helmet.scale.set(0.95, 0.92, 1.06);
+    headGroup.position.set(0, 0.98, -0.14);
+    for (const sx of [-1, 1] as const) {
+      const ear = put(
+        headGroup,
+        plate('exo-ear', (s) => {
+          s.moveTo(0, 0);
+          s.lineTo(0.14, 0.52);
+          s.lineTo(0.03, 0.56);
+          s.lineTo(-0.08, 0.06);
+        }, 0.035),
+        hullMat,
+        sx * 0.22,
+        0.18,
+        0.04,
+        -0.42,
+        sx * -0.22,
+        sx * -0.28,
+      );
+      ear.scale.x = sx;
+      put(headGroup, cyl(0.018, 0.018, 0.14, 6), glowMat, sx * 0.11, 0.04, -0.32, 0, sx * -0.25, Math.PI / 2 + sx * 0.22);
+    }
   } else if (spec.wingStyle === 'swept') {
     const aL = put(headGroup, cyl(0.02, 0.01, 0.42, 5), accentMat, -0.16, 0.42, 0.06);
     aL.rotation.z = 0.85;
@@ -604,8 +674,17 @@ export function buildTransformableUnit(
         ? 2.05
         : spec.weaponStyle === 'prism_array'
           ? 2.15
-          : 1.75;
-  const pauldronScale = spec.wingStyle === 'fortress' ? 1.28 : spec.wingStyle === 'swept' ? 0.82 : 1;
+          : spec.weaponStyle === 'rail_carbine'
+            ? 2.18
+            : 1.75;
+  const pauldronScale =
+    spec.wingStyle === 'fortress'
+      ? 1.28
+      : spec.wingStyle === 'exo_delta'
+        ? 1.14
+        : spec.wingStyle === 'swept'
+          ? 0.82
+          : 1;
 
   const holoShieldMat = new THREE.MeshBasicMaterial({
     color: glowTint,
@@ -622,8 +701,6 @@ export function buildTransformableUnit(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const muzzleBands = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
-  const radiator = new THREE.MeshBasicMaterial({ color: glowTint, toneMapped: false });
   const fins: THREE.Mesh[] = [];
   const cold = new THREE.Color(glowTint),
     hot = new THREE.Color(0xff3c0b),
@@ -640,6 +717,7 @@ export function buildTransformableUnit(
   };
   const rotaryGroups: THREE.Group[] = [];
   const empRings: THREE.Mesh[] = [];
+  const gyroWheels: THREE.Group[] = [];
 
   const buildArm = (armGroup: THREE.Group, side: -1 | 1): THREE.Object3D => {
     put(armGroup, sph(0.22, 12, 8), darkMat, 0, 0.02, 0);
@@ -804,6 +882,59 @@ export function buildTransformableUnit(
         0,
       );
       finBlade.scale.set(1, 0.9, 1);
+    } else if (style === 'rail_carbine') {
+      // EX-09 Original Arsenal: Right Twin-Rail Electromagnetic Accelerator Carbine + Left Hydraulic Claw & Kinetic Fin
+      if (side === 1) {
+        // Upper ceramic rail shroud + twin parallel dark electromagnetic rails + glowing capacitor spine
+        put(armGroup, cyl(0.052, 0.06, barrelLen * 0.96, 8), darkMat, bx, by + 0.075, -0.95 - barrelLen * 0.28, Math.PI / 2, 0, 0, true);
+        put(armGroup, cyl(0.052, 0.06, barrelLen * 0.96, 8), darkMat, bx, by - 0.075, -0.95 - barrelLen * 0.28, Math.PI / 2, 0, 0, true);
+        put(armGroup, cyl(0.026, 0.026, barrelLen * 0.88, 6), muzzleBands, bx, by, -0.98 - barrelLen * 0.28, Math.PI / 2);
+        put(
+          armGroup,
+          plate('rail-shroud', (s) => {
+            s.moveTo(0, 0.14);
+            s.lineTo(1.55, 0.09);
+            s.lineTo(1.75, -0.02);
+            s.lineTo(0.12, -0.06);
+          }, 0.24),
+          hullMat,
+          bx,
+          by + 0.14,
+          -0.78,
+          0,
+          Math.PI / 2,
+          0,
+          true,
+        );
+        for (let r = 0; r < 3; r++) {
+          put(armGroup, tor(0.15, 0.022, 6, 12), accentMat, bx, by, -1.08 - r * 0.44);
+        }
+      } else {
+        // Left forearm: compact sub-rail emitter + swept wrist kinetic stabilizer fin + articulated dark manipulator claws
+        put(armGroup, cyl(0.048, 0.056, barrelLen * 0.72, 8), darkMat, bx, by, -0.92 - barrelLen * 0.22, Math.PI / 2);
+        put(armGroup, cyl(0.022, 0.022, barrelLen * 0.65, 6), glowMat, bx, by + 0.07, -0.92 - barrelLen * 0.22, Math.PI / 2);
+        put(
+          armGroup,
+          plate('wrist-fin', (s) => {
+            s.moveTo(0, 0.06);
+            s.lineTo(0.76, 0.34);
+            s.lineTo(0.88, 0.1);
+            s.lineTo(0.12, -0.14);
+          }, 0.06),
+          hullMat,
+          bx - 0.24,
+          by + 0.1,
+          -0.64,
+          0,
+          Math.PI / 2,
+          0.26,
+          true,
+        );
+        put(armGroup, cyl(0.018, 0.018, 0.56, 6), accentMat, bx - 0.26, by + 0.18, -0.68, Math.PI / 2);
+        for (let c = -1; c <= 1; c++) {
+          put(armGroup, cone(0.032, 0.26, 5), frameMat, bx + c * 0.08, by - 0.08, -1.02, -Math.PI / 2.2);
+        }
+      }
     } else {
       // autocannon (MK-I): Right Twin Pulse Autocannon + Left Hex Nano-Buckler Shield & Pulse Emitter
       if (side === 1) {
@@ -969,6 +1100,20 @@ export function buildTransformableUnit(
       }, .08), accentMat, 0,-1.28,.24);
       guard.rotation.x = -.08;
       for (const h of [-1.05,-1.19,-1.33]) put(legGroup, cyl(.03,.03,.35), frameMat,0,h,.35,0,0,Math.PI/2);
+    }
+    if (isExo) {
+      // Exposed inner-thigh dark hydraulic piston & signature twin ankle gyro-roller thruster wheels
+      put(legGroup, cyl(0.045, 0.045, 0.68, 8), frameMat, -side * 0.16, -0.34, -0.06, 0.06, 0, side * 0.12);
+      put(legGroup, cyl(0.04, 0.04, 0.58, 8), darkMat, side * 0.18, -1.18, 0.14);
+      for (const wx of [-0.26, 0.26]) {
+        const wheel = new THREE.Group();
+        wheel.position.set(wx, -1.8, 0.12);
+        legGroup.add(wheel);
+        gyroWheels.push(wheel);
+        put(wheel, tor(0.22, 0.055, 8, 16), darkMat, 0, 0, 0, 0, Math.PI / 2);
+        put(wheel, cyl(0.14, 0.14, 0.07, 10), frameMat, 0, 0, 0, 0, 0, Math.PI / 2);
+        put(wheel, tor(0.14, 0.018, 6, 14), glowMat, 0, 0, 0, 0, Math.PI / 2);
+      }
     }
     put(legGroup, cyl(0.05, 0.07, 0.36, 8), accentMat, side * 0.28, -1.2, 0.08);
   };
@@ -1153,9 +1298,13 @@ export function buildTransformableUnit(
     leftArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.1;
     rightArm.rotation.x = t * (Math.PI * 0.5) + recoil * 0.1;
 
-    // Spin rotary gatling barrels when firing & pulse EMP rings
+    // Spin rotary gatling barrels when firing, spin EX-09 ankle gyro-wheels, & pulse EMP rings
+    const stepDt = Math.min(0.05, Math.max(0, elapsed - lastPoseTime));
     for (const rg of rotaryGroups) {
-      rg.rotation.z += Math.min(0.05, Math.max(0, elapsed - lastPoseTime)) * (2.4 + recoil * 33);
+      rg.rotation.z += stepDt * (2.4 + recoil * 33);
+    }
+    for (const gw of gyroWheels) {
+      gw.rotation.x += stepDt * (3.2 + thrust * 9 + boost * 16);
     }
     lastPoseTime = elapsed;
     for (let r = 0; r < empRings.length; r++) {

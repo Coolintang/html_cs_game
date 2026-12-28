@@ -10,6 +10,7 @@ import type {
 import {
   buildDefaultLayoutFromProfile,
   clampPlacement,
+  safeSetPointerCapture,
   useFullscreenHelper,
   useGlobalTouchMode,
   useMobileLayoutPersistence,
@@ -150,11 +151,46 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
     const onVis = () => {
       if (document.hidden) releaseAllInputs();
     };
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (editDragRef.current?.pointerId === e.pointerId) {
+        editDragRef.current = null;
+      }
+      if (lookPointerRef.current?.pointerId === e.pointerId) {
+        const wasTap = !lookPointerRef.current.moved;
+        lookPointerRef.current = null;
+        if (wasTap) {
+          profileRef.current.onLookTap?.();
+        }
+      }
+      for (const joy of profileRef.current.joysticks ?? []) {
+        const ptr = joyPointersRef.current[joy.id];
+        if (ptr && ptr.pointerId === e.pointerId) {
+          delete joyPointersRef.current[joy.id];
+          setJoyVisuals((prev) => ({
+            ...prev,
+            [joy.id]: { dx: 0, dy: 0, active: false, sprint: false },
+          }));
+          joy.onChange(0, 0, false);
+        }
+      }
+      for (const act of profileRef.current.actions) {
+        const ptr = actionPointersRef.current[act.id];
+        if (ptr && ptr.pointerId === e.pointerId) {
+          delete actionPointersRef.current[act.id];
+          setPressedMap((prev) => ({ ...prev, [act.id]: false }));
+          act.onRelease?.();
+        }
+      }
+    };
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
     return () => {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
       releaseAllInputs();
     };
   }, [releaseAllInputs]);
@@ -194,7 +230,7 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
       origX: placement.xPct,
       origY: placement.yPct,
     };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
   };
 
   const handleEditPointerMove = (id: string, e: React.PointerEvent<HTMLElement>) => {
@@ -230,7 +266,7 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
       startY: e.clientY,
       moved: false,
     };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
   };
 
   const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -280,7 +316,7 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
       originY,
       radius,
     };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     updateJoystickVector(joy, e.clientX, e.clientY);
   };
 
@@ -348,7 +384,9 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
     if (act.disabled) return;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (act.kind === 'hold') {
+      safeSetPointerCapture(e.currentTarget, e.pointerId);
+    }
 
     if (act.kind === 'tap' || act.kind === 'toggle') {
       setPressedMap((prev) => ({ ...prev, [act.id]: true }));

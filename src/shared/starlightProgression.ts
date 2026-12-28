@@ -65,6 +65,7 @@ export const STARLIGHT_COSMETICS: CosmeticItem[] = [
 
 export const UNIT_UNLOCK_LEVELS: Record<StarlightUnitId, number> = {
   'aegis-mk1': 1,
+  'exoskeleton-ex09': 1,
   'zephyr-rx07': 1,
   'valkyrie-vx42': 2,
   'titan-tn99': 3,
@@ -94,6 +95,7 @@ export function createDefaultProfile(callsign: string): StarlightPlayerProfile {
     losses: 0,
     unitUsage: {
       'aegis-mk1': 0,
+      'exoskeleton-ex09': 0,
       'zephyr-rx07': 0,
       'valkyrie-vx42': 0,
       'titan-tn99': 0,
@@ -106,7 +108,7 @@ export function createDefaultProfile(callsign: string): StarlightPlayerProfile {
     totalEnergyDelivered: 0,
     totalMissionsCompleted: 0,
     bestMatchScore: 0,
-    unlockedUnits: ['aegis-mk1', 'zephyr-rx07'],
+    unlockedUnits: ['aegis-mk1', 'exoskeleton-ex09', 'zephyr-rx07'],
     unlockedCosmetics: ['skin_standard', 'thruster_ion', 'weapon_standard', 'title_cadet'],
     equippedModule: 'thermal_sink',
     equippedTitle: 'title_cadet',

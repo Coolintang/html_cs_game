@@ -73,6 +73,7 @@ export const STATION_BLUEPRINTS: Array<{
 
 export const UNIT_ROLE_MAP: Record<StarlightUnitId, StarlightRoleId> = {
   'aegis-mk1': 'engineer',
+  'exoskeleton-ex09': 'skirmisher',
   'zephyr-rx07': 'skirmisher',
   'valkyrie-vx42': 'recon',
   'titan-tn99': 'heavy_guard',
@@ -135,6 +136,15 @@ export const UNIT_STATS_BASE: Record<
     transformDuration: 0.4,
     transformCooldown: 1.9,
     skillCooldown: 16,
+  },
+  'exoskeleton-ex09': {
+    maxHp: 265,
+    maxShield: 185,
+    baseSpeed: 35,
+    boostSpeed: 58,
+    transformDuration: 0.3,
+    transformCooldown: 1.4,
+    skillCooldown: 13,
   },
 };
 

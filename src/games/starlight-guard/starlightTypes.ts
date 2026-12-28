@@ -4,6 +4,7 @@ export type CameraMode = 'third' | 'first';
 export type ControlPointId = 'A' | 'B' | 'C';
 export type UnitChassisId =
   | 'aegis-mk1'
+  | 'exoskeleton-ex09'
   | 'zephyr-rx07'
   | 'valkyrie-vx42'
   | 'titan-tn99'
@@ -12,7 +13,13 @@ export type UnitChassisId =
 export type MatchPhase = 'setup' | 'playing' | 'victory' | 'defeat';
 
 export type UnitSkillKind = 'heal' | 'berserk' | 'jam' | 'fortress' | 'orbital';
-export type WeaponArchetype = 'autocannon' | 'blade_smg' | 'laser_emp' | 'gatling_shield' | 'prism_array';
+export type WeaponArchetype =
+  | 'autocannon'
+  | 'rail_carbine'
+  | 'blade_smg'
+  | 'laser_emp'
+  | 'gatling_shield'
+  | 'prism_array';
 
 export interface UnitSkillDef {
   kind: UnitSkillKind;
@@ -57,10 +64,16 @@ export interface UnitSpecDef {
   hullColor: number;
   accentColor: number;
   glowColor: number;
-  wingStyle: 'balanced' | 'swept' | 'sniper' | 'fortress' | 'solaris';
+  wingStyle: 'balanced' | 'exo_delta' | 'swept' | 'sniper' | 'fortress' | 'solaris';
   weaponStyle: WeaponArchetype;
   skill: UnitSkillDef;
   scale: number;
+  blueprint?: {
+    mechaImg: string;
+    shipImg: string;
+    designTags: string[];
+    summary: string;
+  };
 }
 
 export const FORM_MODIFIERS: Record<
@@ -136,6 +149,50 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       description: '释放 65m 绿色纳米修复穹场，立即回复自身及周边所有友军太空兵与王牌的护盾和装甲，并持续再生 6 秒。',
     },
     scale: 1.0,
+  },
+  {
+    id: 'exoskeleton-ex09',
+    code: 'EX-09',
+    name: '苍骸猎手',
+    role: '原创原型 · 骨架游骑',
+    cost: 0,
+    loadoutLabel: '双联磁轨破甲卡宾 + 腕部矢量动能翼刃',
+    description:
+      '星空守卫原创原型机：采用裸露暗钛液压内骨骼与分层陶瓷白斜切外甲，低伏掠食面罩嵌合高领颈甲，踝部搭载双联磁浮陀螺轮与矢量尾喷；变形战舰时双腿后折锁定为双联加力尾舱。',
+    maxHp: 265,
+    maxShield: 185,
+    defenseRating: 0.22,
+    baseSpeed: 35,
+    boostSpeed: 58,
+    baseDamage: 19,
+    baseFireRate: 10.6,
+    heatPerShot: 2.35,
+    spreadRad: 0.008,
+    projectileSpeed: 360,
+    energyCapacity: 132,
+    ratings: { speed: 92, attack: 86, accuracy: 91, defense: 82, fireRate: 89 },
+    hullColor: 0xe6edf5,
+    accentColor: 0x2563eb,
+    glowColor: 0x22d3ee,
+    wingStyle: 'exo_delta',
+    weaponStyle: 'rail_carbine',
+    skill: {
+      kind: 'berserk',
+      name: '苍骸液压超频',
+      tag: '骨架暴走',
+      killsRequired: 3,
+      durationSec: 7,
+      colorHex: 0x22d3ee,
+      accentCss: '#22d3ee',
+      description: '全机身液压内构与踝部陀螺推进器同步超频 7 秒：零过热、无限加力、射速 +55%、伤害 +45%、移速 +38%，磁轨齐射附带穿透电弧光束！',
+    },
+    scale: 1.04,
+    blueprint: {
+      mechaImg: '/assets/blueprints/ex09-mecha.webp',
+      shipImg: '/assets/blueprints/ex09-ship.webp',
+      designTags: ['裸露暗钛液压内构', '分层陶瓷白斜切甲', '低伏黑曜石面罩', '踝部陀螺推进轮', '碳陶折翼双形态'],
+      summary: '融合重型仿生外骨骼与星空守卫双形态变体结构：人型以暗色液压骨架与陶瓷外甲形成强烈机械层次，战舰形态将磁轨臂与踝轮尾喷收束为超音速星轨截击机。',
+    },
   },
   {
     id: 'zephyr-rx07',

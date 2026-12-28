@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { safeSetPointerCapture } from '../platform/mobile';
 import {
   CrosshairIcon,
   MapIcon,
@@ -225,7 +226,7 @@ export function MobileControls({
       startXPct: cur.xPct,
       startYPct: cur.yPct,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
   };
 
   const handleEditPointerMove = (e: React.PointerEvent<HTMLElement>) => {
@@ -290,7 +291,7 @@ export function MobileControls({
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     updateJoystick(e.clientX, e.clientY);
   };
 
@@ -321,7 +322,7 @@ export function MobileControls({
     e.preventDefault();
     lookPointerId.current = e.pointerId;
     lookLast.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
   };
 
   const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -350,7 +351,7 @@ export function MobileControls({
     e.stopPropagation();
     rightFirePointerId.current = e.pointerId;
     rightFireLast.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     setFiringRight(true);
     onTouchFire(true);
   };
@@ -393,7 +394,7 @@ export function MobileControls({
     e.preventDefault();
     e.stopPropagation();
     leftFirePointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     setFiringLeft(true);
     onTouchFire(true);
   };
@@ -421,7 +422,7 @@ export function MobileControls({
     e.preventDefault();
     e.stopPropagation();
     secondaryPointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     setSecondaryHeld(true);
     onTouchSecondary(true);
   };

@@ -205,6 +205,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   const handleBuyOrEquip = (id: UnitChassisId) => {
     const res = engineRef.current?.purchaseOrEquipUnit(id);
     if (!res) return;
+    if (res.ok) {
+      setShopOpen(false);
+      engineRef.current?.setShopOpen(false);
+      setShopToast(null);
+      return;
+    }
     setShopToast(res.message);
     window.setTimeout(() => setShopToast(null), 2400);
   };

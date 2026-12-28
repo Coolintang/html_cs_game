@@ -2,6 +2,7 @@ export type StarlightTeam = 'blue' | 'red';
 export type StarlightForm = 'mecha' | 'ship';
 export type StarlightUnitId =
   | 'aegis-mk1'
+  | 'exoskeleton-ex09'
   | 'zephyr-rx07'
   | 'valkyrie-vx42'
   | 'titan-tn99'
@@ -576,6 +577,19 @@ export const STARLIGHT_WEAPONS: Record<StarlightUnitId, WeaponSpecServer> = {
     reloadSec: 1.6,
     critMultiplier: 1.4,
     shieldMultiplier: 1.2,
+  },
+  'exoskeleton-ex09': {
+    weaponId: 'wpn_ex09_railcarbine',
+    unitId: 'exoskeleton-ex09',
+    damage: 24,
+    fireIntervalSec: 0.1,
+    heatPerShot: 2.75,
+    maxRange: 380,
+    projectileRadius: 6.2,
+    ammoCapacity: 38,
+    reloadSec: 1.4,
+    critMultiplier: 1.42,
+    shieldMultiplier: 1.12,
   },
 };
 

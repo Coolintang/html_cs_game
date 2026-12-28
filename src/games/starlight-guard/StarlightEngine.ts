@@ -139,7 +139,9 @@ export class StarlightEngine {
   private playerName = '星穹指挥官';
   private setupOrbitTime = 0;
   private chassisId: UnitChassisId = 'aegis-mk1';
-  private ownedUnits: UnitChassisId[] = ['aegis-mk1'];
+  private pendingUnitId: UnitChassisId | null = null;
+  private pendingUnitUntil = 0;
+  private ownedUnits: UnitChassisId[] = ['aegis-mk1', 'exoskeleton-ex09'];
   private form: UnitForm = 'mecha';
   private morphT = 0;
   private cameraMode: CameraMode = 'third';
@@ -752,7 +754,13 @@ export class StarlightEngine {
       }
 
       // Sync authoritative vitals, ammo, dual-heat, skill, unit & module
-      if (me.unitId !== this.chassisId) {
+      const nowPerf = performance.now();
+      if (this.pendingUnitId && me.unitId === this.pendingUnitId) {
+        this.pendingUnitId = null;
+        this.pendingUnitUntil = 0;
+      }
+      const awaitingUnitAck = this.pendingUnitId !== null && nowPerf < this.pendingUnitUntil;
+      if (!awaitingUnitAck && me.unitId !== this.chassisId) {
         this.chassisId = me.unitId;
         if (!this.ownedUnits.includes(me.unitId)) this.ownedUnits = [...this.ownedUnits, me.unitId];
         this.buildPlayerRig(me.unitId);
@@ -930,6 +938,8 @@ export class StarlightEngine {
     this.spectacle.reset();
     this.playerRig = buildTransformableUnit(spec, this.playerTeam, this.textures, true);
     this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+    this.playerRig.applyMorph(this.morphT, this.elapsed, 0, 0, 0, 0, false, false, 1, null);
     this.scene.add(this.playerRig.root);
 
     this.maxHp = spec.maxHp;
@@ -1102,7 +1112,7 @@ export class StarlightEngine {
     this.structuresDestroyed = 0;
     this.captures = 0;
     this.deaths = 0;
-    this.ownedUnits = ['aegis-mk1'];
+    this.ownedUnits = ['aegis-mk1', 'exoskeleton-ex09'];
     this.chassisId = 'aegis-mk1';
     this.form = 'mecha';
     this.morphT = 0;
@@ -1346,12 +1356,15 @@ export class StarlightEngine {
     }
 
     this.chassisId = targetId;
+    this.pendingUnitId = targetId;
+    this.pendingUnitUntil = performance.now() + 2400;
     this.skillActiveTimer = 0;
     this.skillActiveKind = null;
     this.orbitalBeamGroup.visible = false;
     this.buildPlayerRig(targetId);
     this.playerRig.root.visible = this.respawnTimer <= 0 && this.cameraMode === 'third';
     this.net.sendUnitSelect(targetId, this.moduleId);
+    this.pushFeed(`已切换驾驶 ${spec.code} ${spec.name}`, 'cyan');
     this.emitHud();
     return { ok: true, message: `已装备 ${spec.code} ${spec.name}` };
   }
@@ -2198,6 +2211,29 @@ export class StarlightEngine {
           spec.projectileSpeed,
           0x67e8f9,
         );
+      } else if (style === 'rail_carbine') {
+        flashColor = berserkActive ? 0x67e8f9 : 0x22d3ee;
+        const arcPulse = berserkActive || this.shotCounter % 3 === 0;
+        if (this.form === 'ship' || arcPulse) {
+          fireFromNode(
+            this.playerRig.muzzleRight,
+            'prism',
+            dmg * (this.form === 'ship' ? 0.62 : 0.78),
+            spec.projectileSpeed,
+            0x22d3ee,
+          );
+          fireFromNode(
+            this.playerRig.muzzleLeft,
+            'bolt',
+            dmg * (this.form === 'ship' ? 0.58 : 0.42),
+            spec.projectileSpeed * 1.04,
+            arcPulse ? 0x38bdf8 : undefined,
+          );
+        } else {
+          const node = this.altMuzzle ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight;
+          this.altMuzzle = !this.altMuzzle;
+          fireFromNode(node, 'bolt', dmg, spec.projectileSpeed, 0x22d3ee);
+        }
       } else {
         // autocannon
         flashColor = 0x5ee6ff;

@@ -28,6 +28,29 @@ export function isIosDevice(): boolean {
   );
 }
 
+/**
+ * Safely attempts element.setPointerCapture without throwing InvalidStateError
+ * (e.g. when Pointer Lock is active, element is detaching, or synthetic touch pointers are used).
+ */
+export function safeSetPointerCapture(el: Element | null | undefined, pointerId: number): boolean {
+  if (!el || typeof el.setPointerCapture !== 'function') return false;
+  if (typeof document !== 'undefined' && document.pointerLockElement) {
+    try {
+      document.exitPointerLock?.();
+    } catch {
+      // ignore exitPointerLock errors
+    }
+    return false;
+  }
+  try {
+    if (!el.isConnected) return false;
+    el.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getGlobalTouchMode(): TouchControlMode {
   if (typeof window === 'undefined') return 'auto';
   try {

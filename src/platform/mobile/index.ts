@@ -8,6 +8,7 @@ export {
   getGlobalTouchMode,
   isIosDevice,
   loadGameMobileLayout,
+  safeSetPointerCapture,
   saveGameMobileLayout,
   setGlobalTouchMode,
   useFullscreenHelper,

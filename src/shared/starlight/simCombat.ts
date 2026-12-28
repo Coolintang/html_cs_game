@@ -411,7 +411,7 @@ export function applyAuthoritativeDamageAction(
     const armorMit =
       target.unitId === 'titan-tn99'
         ? 0.84
-        : target.unitId === 'solaris-omega'
+        : target.unitId === 'solaris-omega' || target.unitId === 'exoskeleton-ex09'
           ? 0.9
           : target.unitId === 'aegis-mk1'
             ? 0.92

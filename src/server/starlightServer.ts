@@ -42,6 +42,7 @@ interface StarlightRoomRecord {
 
 const VALID_UNITS = new Set<StarlightUnitId>([
   'aegis-mk1',
+  'exoskeleton-ex09',
   'zephyr-rx07',
   'valkyrie-vx42',
   'titan-tn99',

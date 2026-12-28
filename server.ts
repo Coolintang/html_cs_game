@@ -28,6 +28,15 @@ async function startServer() {
 
   const server = http.createServer(app);
 
+  // Serve compressed blueprint artwork directly with immutable caching so dev/prod viewers never stall or flash white.
+  app.use(
+    '/assets/blueprints',
+    express.static(path.resolve(__dirname, 'public/assets/blueprints'), {
+      maxAge: '7d',
+      immutable: true,
+    }),
+  );
+
   if (IS_PROD) {
     app.use(express.static(DIST_DIR));
     app.get('*', (_req, res) => {
@@ -38,7 +47,9 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+        allowedHosts: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : true,
+        ws: { server },
       },
       appType: 'spa',
     });
@@ -47,6 +58,7 @@ async function startServer() {
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+    const protocol = request.headers['sec-websocket-protocol'];
     if (pathname === '/ws') {
       saltlineServer.wss.handleUpgrade(request, socket, head, (ws) => {
         saltlineServer.wss.emit('connection', ws, request);
@@ -55,7 +67,7 @@ async function startServer() {
       starlightServer.wss.handleUpgrade(request, socket, head, (ws) => {
         starlightServer.wss.emit('connection', ws, request);
       });
-    } else if (IS_PROD) {
+    } else if (IS_PROD || (protocol !== 'vite-hmr' && protocol !== 'vite-ping')) {
       socket.destroy();
     }
   });
