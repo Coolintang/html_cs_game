@@ -25,6 +25,10 @@
 | `R` / `F` / `Q` | 换弹 / 检视武器 / 快速切换上把武器 |
 | `Tab` / `Esc` | 按住查看战绩积分榜 / 返回菜单 |
 
+## 给美术与开发 Agent
+
+[项目美术指导](docs/art-direction/README.md) 说明如何看实渲、诊断视觉问题和验收。可从[项目与专题](docs/art-direction/catalog.md)选取适用章节，或运行 `node scripts/art-brief.mjs --list` 生成可选项目清单。例如 `node scripts/art-brief.mjs starlight-guard map model hud` 会输出一份可直接交给其他 Agent 的资源站设计指令。工具只读取文档，不参与游戏运行。
+
 ## 本地开发
 
 ```bash
