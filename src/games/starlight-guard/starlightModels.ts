@@ -23,6 +23,18 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, ctx];
 }
 
+export function createExhaustTexture() {
+  const [jet, jetCtx] = makeCanvas(8,128);
+  const fade = jetCtx.createLinearGradient(0,0,0,128);
+  fade.addColorStop(0,'#ffffff00');
+  fade.addColorStop(.55,'#ffffff46');
+  fade.addColorStop(1,'#ffffffff');
+  jetCtx.fillStyle = fade;
+  jetCtx.fillRect(0,0,8,128);
+  const exhaust = new THREE.CanvasTexture(jet);
+  return exhaust;
+}
+
 export function createStarlightTextures(maxAniso: number): StarlightTexturePack {
   // 1. Aerospace Hull Panel Albedo + Bump
   const [hullC, hCtx] = makeCanvas(512, 512);
@@ -167,14 +179,7 @@ export function createStarlightTextures(maxAniso: number): StarlightTexturePack 
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, 128, 128);
   const flare = new THREE.CanvasTexture(glow);
-  const [jet, jetCtx] = makeCanvas(8,128);
-  const fade = jetCtx.createLinearGradient(0,0,0,128);
-  fade.addColorStop(0,'#ffffff00');
-  fade.addColorStop(.55,'#ffffff46');
-  fade.addColorStop(1,'#ffffffff');
-  jetCtx.fillStyle = fade;
-  jetCtx.fillRect(0,0,8,128);
-  const exhaust = new THREE.CanvasTexture(jet);
+  const exhaust = createExhaustTexture();
   return {
     hullPanelMap, hullBumpMap, stationDeckMap, noise, rock, flare, exhaust,
     dispose: () => {
@@ -339,6 +344,7 @@ export interface TransformableUnitRig {
     descend: boolean,
     shieldRatio: number,
     skillAuraColor?: number | null,
+    firing?: boolean,
   ) => void;
 }
 
