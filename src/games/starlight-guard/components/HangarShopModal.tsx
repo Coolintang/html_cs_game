@@ -1,15 +1,7 @@
-import { ExoPreview } from './ExoPreview';
-import React, { useEffect, useState } from 'react';
-import {
-  STARLIGHT_UNITS,
-  type StarlightHudSnapshot,
-  type UnitChassisId,
-  type UnitSpecDef,
-} from '../starlightTypes';
-import {
-  STARLIGHT_MECHA_MODULES,
-  type MechaModuleId,
-} from '../../../shared/starlightProtocol';
+import { UnitPreview } from './UnitPreview';
+import React, { useState } from 'react';
+import { STARLIGHT_UNITS, type StarlightHudSnapshot, type UnitChassisId, type UnitSpecDef } from '../starlightTypes';
+import { STARLIGHT_MECHA_MODULES, type MechaModuleId } from '../../../shared/starlightProtocol';
 
 export interface HangarShopModalProps {
   hud: StarlightHudSnapshot;
@@ -33,35 +25,42 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
   const [showModel, setShowModel] = useState(false);
   const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
 
-  // Preload & decode all blueprint WebP images as soon as Hangar opens so lightbox is instant with zero white flash.
-  useEffect(() => {
-    let cancelled = false;
-    const urls: string[] = [];
-    for (const u of STARLIGHT_UNITS) {
-      if (u.blueprint) {
-        urls.push(u.blueprint.mechaImg, u.blueprint.shipImg);
-      }
-    }
-    const markReady = (url: string) => {
-      if (cancelled) return;
-      setLoadedImages((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
-    };
-    urls.forEach((url) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      if (img.complete && img.naturalWidth > 0) {
-        markReady(url);
-      } else {
-        const done = () => markReady(url);
-        img.onload = done;
-        img.decode?.().then(done).catch(() => {});
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  function equipButton(unit: UnitSpecDef) {
+    const owned = hud.ownedUnits.includes(unit.id);
+    const equipped = hud.chassisId === unit.id;
+    const canAfford = hud.credits >= unit.cost;
+    return (
+      <button
+        type="button"
+        disabled={equipped || !hud.inFriendlyBase || (!owned && !canAfford)}
+        onClick={() => {
+          onBuyOrEquip(unit.id);
+          setBlueprintUnit(null);
+        }}
+        className={`w-full py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+          equipped
+            ? 'bg-sky-500/20 border border-sky-400/60 text-sky-200 cursor-default'
+            : !hud.inFriendlyBase
+              ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+              : owned
+                ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer'
+                : canAfford
+                  ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
+                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+        }`}
+      >
+        {equipped
+          ? `当前驾驶 ${unit.code} ${unit.name}`
+          : !hud.inFriendlyBase
+            ? '需返回出生点机库'
+            : owned
+              ? `切换驾驶 ${unit.code}`
+              : canAfford
+                ? `消耗 ${unit.cost} 积分购置并换装 ${unit.code}`
+                : `积分不足 (差 ${unit.cost - hud.credits})`}
+      </button>
+    );
+  }
 
   const markImageLoaded = (url: string) => {
     setLoadedImages((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
@@ -83,9 +82,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
           <div className="flex items-center gap-4">
             <div className="text-right">
               <div className="text-[11px] text-slate-400">当前可用积分</div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-300">
-                {hud.credits}
-              </div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-amber-300">{hud.credits}</div>
             </div>
             <button
               type="button"
@@ -100,7 +97,8 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
         {!hud.inFriendlyBase && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-950/40 border border-amber-500/50 px-4 py-3 text-xs text-amber-200">
             <span>
-              你当前位于轨道空域（距离{hud.playerTeam === 'blue' ? '蓝方' : '红方'}出生点机库 {hud.distToFriendlyBase}m），需返回母舰机库空域才能更换机体或模组。
+              你当前位于轨道空域（距离{hud.playerTeam === 'blue' ? '蓝方' : '红方'}出生点机库 {hud.distToFriendlyBase}
+              m），需返回母舰机库空域才能更换机体或模组。
             </span>
             <button
               type="button"
@@ -143,115 +141,71 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
         </div>
 
         {shopToast && (
-          <div className="px-4 py-2 bg-sky-950/80 border border-sky-400/70 text-xs text-sky-200">
-            {shopToast}
-          </div>
+          <div className="px-4 py-2 bg-sky-950/80 border border-sky-400/70 text-xs text-sky-200">{shopToast}</div>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {STARLIGHT_UNITS.map((unit) => {
-            const owned = hud.ownedUnits.includes(unit.id);
+            const concept = unit.id === 'exoskeleton-ex09';
             const equipped = hud.chassisId === unit.id;
-            const canAfford = hud.credits >= unit.cost;
             return (
               <div
                 key={unit.id}
                 className={`p-4 border flex flex-col justify-between gap-4 ${
-                  equipped
-                    ? 'bg-[#0b1d38] border-sky-400'
-                    : unit.blueprint
-                      ? 'bg-[#09182e] border-cyan-500/60'
-                      : 'bg-[#091529] border-slate-700/80'
+                  equipped ? 'bg-[#0b1d38] border-sky-400' : 'bg-[#09182e] border-cyan-500/60'
                 }`}
               >
                 <div>
-                  {unit.blueprint ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowModel(false);
-                        setBlueprintTab('mecha');
-                        setBlueprintUnit(unit);
-                      }}
-                      className="group relative w-full h-36 mb-3 overflow-hidden border border-cyan-400/40 bg-[#061120] cursor-pointer text-left"
-                    >
-                      <img
-                        src={unit.blueprint.mechaImg}
-                        alt={`${unit.code} ${unit.name} 原创机甲设计蓝图`}
-                        referrerPolicy="no-referrer"
-                        decoding="async"
-                        loading="eager"
-                        onLoad={() => markImageLoaded(unit.blueprint!.mechaImg)}
-                        className={`w-full h-full object-cover object-top transition-all duration-300 group-hover:scale-105 ${
-                          loadedImages[unit.blueprint.mechaImg] ? 'opacity-100' : 'opacity-0'
-                        }`}
-                      />
-                      {!loadedImages[unit.blueprint.mechaImg] && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-[#061120] text-[11px] font-mono text-cyan-300/75">
-                          BLUEPRINT LOADING...
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#040c18]/90 via-transparent to-transparent" />
-                      <div className="absolute top-2 left-2 px-2 py-0.5 bg-cyan-500/20 border border-cyan-400/60 text-[10px] font-mono text-cyan-200 tracking-wider">
-                        ORIGINAL BLUEPRINT
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModel(!concept);
+                      setBlueprintTab('mecha');
+                      setBlueprintUnit(unit);
+                    }}
+                    className="group relative w-full h-48 mb-3 overflow-hidden border border-cyan-400/40 bg-[#061120] cursor-pointer text-left"
+                  >
+                    <img
+                      src={unit.blueprint.mechaImg}
+                      alt={`${unit.code} ${unit.name} 战甲预览`}
+                      referrerPolicy="no-referrer"
+                      decoding="async"
+                      loading="eager"
+                      onLoad={() => markImageLoaded(unit.blueprint.mechaImg)}
+                      className={`w-full h-full ${concept ? 'object-cover object-top' : 'object-contain bg-[#202c36]'} transition-all duration-300 group-hover:scale-105 ${
+                        loadedImages[unit.blueprint.mechaImg] ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    {!loadedImages[unit.blueprint.mechaImg] && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-[#061120] text-[11px] font-mono text-cyan-300/75">
+                        LOADING…
                       </div>
-                      <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-[11px]">
-                        <span className="text-cyan-200 font-semibold">查看双形态蓝图{unit.id === 'exoskeleton-ex09' && ' · 3D 实装'}</span>
-                        <span className="text-slate-300 font-mono">放大 ↗</span>
-                      </div>
-                    </button>
-                  ) : (
-                    <svg viewBox="-112 -33 224 66" className="w-full h-16 mb-3" aria-hidden="true">
-                      <defs>
-                        <pattern id={unit.id} width="12" height="12" patternUnits="userSpaceOnUse">
-                          <path d="M12 0H0V12" fill="none" stroke="#77b9ee36" strokeWidth=".5" />
-                        </pattern>
-                      </defs>
-                      <rect x="-112" y="-33" width="224" height="66" fill={`url(#${unit.id})`} />
-                      {[1, -1].map((side) => (
-                        <g
-                          key={side}
-                          transform={`scale(${side},1)`}
-                          fill="#244863"
-                          stroke="#9ed4fc"
-                          strokeWidth=".85"
-                        >
-                          <path
-                            d={
-                              {
-                                balanced: 'M5 -4L48 10L48 16L18 12L8 17Z',
-                                exo_delta: 'M5 -10L56 10L50 20L24 9L14 19L7 14Z',
-                                swept: 'M4 -12L39 21L36 26L12 12L6 15Z',
-                                fortress: 'M5 -9L32 -3L33 14L25 20L9 16Z',
-                                solaris: 'M4 -6L48 -14L34 1L10 6L43 18L30 21L7 14Z',
-                                sniper: 'M6 -3L63 6L62 11L14 8L7 13Z',
-                              }[unit.wingStyle]
-                            }
-                          />
-                          <path d="M0 -28L8 -3L8 19L3 23L0 17" fill="#436480" />
-                          <path d="M11 -12V19H15V-6Z" fill="#122c44" />
-                          <path
-                            d="M3 23H8L5 31Z"
-                            fill={`#${unit.glowColor.toString(16).padStart(6, '0')}`}
-                            stroke="none"
-                          />
-                        </g>
-                      ))}
-                    </svg>
-                  )}
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#040c18]/90 via-transparent to-transparent" />
+                    <div className="absolute top-2 left-2 px-2 py-0.5 bg-cyan-500/20 border border-cyan-400/60 text-[10px] font-mono text-cyan-200 tracking-wider">
+                      {concept ? 'ORIGINAL BLUEPRINT' : unit.code}
+                    </div>
+                    <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-[11px]">
+                      <span className="text-cyan-200 font-semibold">
+                        {concept ? '查看双形态蓝图' : '查看双形态'} · 3D 实装
+                      </span>
+                      <span className="text-slate-300 font-mono">放大 ↗</span>
+                    </div>
+                  </button>
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-base font-bold text-white">
                       {unit.code} {unit.name}
                     </h3>
                     <span className="text-xs font-mono tabular-nums font-semibold text-amber-300 whitespace-nowrap">
-                      {unit.cost === 0 ? (unit.blueprint ? '原创试驾免费' : '初始免费') : `${unit.cost} 积分`}
+                      {unit.cost === 0 ? '免费' : `${unit.cost} 积分`}
                     </span>
                   </div>
                   <div className="text-xs text-sky-300 mt-0.5">
                     {unit.role} · 装甲 {unit.maxHp} / 护盾 {unit.maxShield}
                   </div>
                   <div className="mt-2 px-2.5 py-1.5 bg-[#061022] border-l-2 border-cyan-400 text-[11px] text-cyan-200">
-                    武装：{unit.loadoutLabel}
+                    {unit.loadoutLabel}
+                    <p className="text-slate-200 leading-relaxed mt-1">{unit.description}</p>
                   </div>
                   <div
                     className="mt-1.5 px-2.5 py-1.5 bg-[#061022] border-l-2 text-[11px]"
@@ -261,9 +215,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       <span style={{ color: unit.skill.accentCss }}>
                         [F] {unit.skill.name} · {unit.skill.tag}
                       </span>
-                      <span className="text-slate-400 font-mono whitespace-nowrap">
-                        需 {unit.skill.killsRequired} 击杀
-                      </span>
+                      <span className="text-slate-400 font-mono whitespace-nowrap">充能 100%</span>
                     </div>
                     <p className="text-slate-300 leading-relaxed mt-0.5">{unit.skill.description}</p>
                   </div>
@@ -289,32 +241,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={equipped || !hud.inFriendlyBase || (!owned && !canAfford)}
-                  onClick={() => onBuyOrEquip(unit.id)}
-                  className={`w-full py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                    equipped
-                      ? 'bg-sky-500/20 border border-sky-400/60 text-sky-200 cursor-default'
-                      : !hud.inFriendlyBase
-                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        : owned
-                          ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer'
-                          : canAfford
-                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
-                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                  }`}
-                >
-                  {equipped
-                    ? '当前驾驶'
-                    : !hud.inFriendlyBase
-                      ? '需返回出生点机库'
-                      : owned
-                        ? '切换驾驶此机体'
-                        : canAfford
-                          ? `消耗 ${unit.cost} 积分购置并换装`
-                          : `积分不足 (差 ${unit.cost - hud.credits})`}
-                </button>
+                {equipButton(unit)}
               </div>
             );
           })}
@@ -333,23 +260,30 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
               <div>
                 <div className="text-[10px] font-mono tracking-[0.24em] text-cyan-300">
-                  STARLIGHT GUARD // ORIGINAL MECHA BLUEPRINT
+                  STARLIGHT GUARD // CHASSIS PREVIEW
                 </div>
                 <h3 className="text-lg font-bold text-white mt-0.5">
-                  {blueprintUnit.code} {blueprintUnit.name} · {showModel ? '双形态实装模型' : '双形态原创设计蓝图'}
+                  {blueprintUnit.code} {blueprintUnit.name} ·{' '}
+                  {showModel
+                    ? '双形态实装模型'
+                    : blueprintUnit.id === 'exoskeleton-ex09'
+                      ? '双形态原创设计蓝图'
+                      : '双形态实渲图'}
                 </h3>
               </div>
               <div className="flex flex-wrap items-center gap-2 max-sm:[&>button]:px-2">
-                {blueprintUnit.id === 'exoskeleton-ex09' && (
-                  <button
-                    type="button"
-                    aria-pressed={showModel}
-                    onClick={() => setShowModel(!showModel)}
-                    className="px-3 py-1.5 text-xs font-bold border border-cyan-300/60 text-cyan-200 bg-cyan-950 hover:bg-cyan-900 cursor-pointer"
-                  >
-                    {showModel ? '返回 2D 蓝图' : '查看 3D 实装'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-pressed={showModel}
+                  onClick={() => setShowModel(!showModel)}
+                  className="px-3 py-1.5 text-xs font-bold border border-cyan-300/60 text-cyan-200 bg-cyan-950 hover:bg-cyan-900 cursor-pointer"
+                >
+                  {showModel
+                    ? blueprintUnit.id === 'exoskeleton-ex09'
+                      ? '返回 2D 蓝图'
+                      : '查看实渲图'
+                    : '查看 3D 实装'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setBlueprintTab('mecha')}
@@ -384,17 +318,15 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               <div className="lg:col-span-8 relative min-h-[360px] lg:min-h-[520px] bg-[#040a14] border border-slate-800 flex items-center justify-center overflow-hidden">
-                {showModel && blueprintUnit.id === 'exoskeleton-ex09' ? (
-                  <ExoPreview unit={blueprintUnit} form={blueprintTab} />
+                {showModel ? (
+                  <UnitPreview unit={blueprintUnit} form={blueprintTab} />
                 ) : (
                   <>
-                    {!(
-                      blueprintTab === 'mecha'
-                        ? loadedImages[blueprintUnit.blueprint.mechaImg]
-                        : loadedImages[blueprintUnit.blueprint.shipImg]
-                    ) && (
+                    {!(blueprintTab === 'mecha'
+                      ? loadedImages[blueprintUnit.blueprint.mechaImg]
+                      : loadedImages[blueprintUnit.blueprint.shipImg]) && (
                       <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#040a14] text-xs font-mono text-cyan-300/80">
-                        <span>正在加载高清蓝图...</span>
+                        <span>正在加载机体图…</span>
                         <div className="w-36 h-1 bg-slate-800 overflow-hidden">
                           <div className="h-full w-1/2 bg-cyan-400" />
                         </div>
@@ -406,7 +338,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       referrerPolicy="no-referrer"
                       decoding="async"
                       loading="eager"
-                      onLoad={() => markImageLoaded(blueprintUnit.blueprint!.mechaImg)}
+                      onLoad={() => markImageLoaded(blueprintUnit.blueprint.mechaImg)}
                       className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
                         blueprintTab === 'mecha'
                           ? loadedImages[blueprintUnit.blueprint.mechaImg]
@@ -421,7 +353,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       referrerPolicy="no-referrer"
                       decoding="async"
                       loading="eager"
-                      onLoad={() => markImageLoaded(blueprintUnit.blueprint!.shipImg)}
+                      onLoad={() => markImageLoaded(blueprintUnit.blueprint.shipImg)}
                       className={`w-full max-h-[62vh] object-contain transition-opacity duration-200 ${
                         blueprintTab === 'ship'
                           ? loadedImages[blueprintUnit.blueprint.shipImg]
@@ -435,10 +367,9 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
               </div>
               <div className="lg:col-span-4 flex flex-col gap-3">
                 <div className="bg-[#051020] border border-slate-800 p-3">
-                  <div className="text-xs font-bold text-cyan-300 mb-1.5">结构设计解析</div>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {blueprintUnit.blueprint.summary}
-                  </p>
+                  <div className="text-xs font-bold text-cyan-300 mb-1.5">{blueprintUnit.role}</div>
+                  <p className="text-xs text-slate-100 mb-2 leading-relaxed">{blueprintUnit.description}</p>
+                  <p className="text-xs text-slate-300 leading-relaxed">{blueprintUnit.blueprint.summary}</p>
                 </div>
                 <div className="bg-[#051020] border border-slate-800 p-3">
                   <div className="text-xs font-bold text-cyan-300 mb-2">核心机械特征</div>
@@ -460,9 +391,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                   </div>
                   <div>
                     <span className="text-slate-400">专属技能：</span>
-                    <span style={{ color: blueprintUnit.skill.accentCss }}>
-                      {blueprintUnit.skill.name}
-                    </span>
+                    <span style={{ color: blueprintUnit.skill.accentCss }}>{blueprintUnit.skill.name}</span>
                   </div>
                   <div>
                     <span className="text-slate-400">机身参数：</span>
@@ -471,27 +400,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={hud.chassisId === blueprintUnit.id || !hud.inFriendlyBase}
-                  onClick={() => {
-                    onBuyOrEquip(blueprintUnit.id);
-                    setBlueprintUnit(null);
-                  }}
-                  className={`w-full py-2.5 text-xs font-bold ${
-                    hud.chassisId === blueprintUnit.id
-                      ? 'bg-sky-500/20 border border-sky-400/60 text-sky-200 cursor-default'
-                      : hud.inFriendlyBase
-                        ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                  }`}
-                >
-                  {hud.chassisId === blueprintUnit.id
-                    ? '当前正在驾驶 EX-09 苍骸猎手'
-                    : hud.inFriendlyBase
-                      ? '立即切换驾驶 EX-09 苍骸猎手'
-                      : '返回母舰机库后即可切换驾驶'}
-                </button>
+                {equipButton(blueprintUnit)}
               </div>
             </div>
           </div>

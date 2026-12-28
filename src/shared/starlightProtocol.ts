@@ -305,6 +305,8 @@ export interface RemotePlayerNet {
   role: StarlightRoleId;
   moduleId: MechaModuleId;
   form: StarlightForm;
+  firing?: boolean;
+  lastHitGuarded?: boolean;
   transformPhase: TransformPhase;
   transformCooldown: number;
   position: Vec3Net;
@@ -469,6 +471,8 @@ export type StarlightClientMessage =
     };
 
 export interface HitConfirmNet {
+  trait?: 'blade' | 'focus' | 'siege';
+  guarded?: boolean;
   shotSeq: number;
   hit: boolean;
   targetKind?: 'player' | 'ai' | 'shuttle' | 'station' | 'relay' | 'event_node';

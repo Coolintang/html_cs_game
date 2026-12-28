@@ -1,3 +1,4 @@
+import { bearing, facingSource, shotTrait, traits } from './roleTraits.ts';
 import {
   STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
@@ -224,6 +225,7 @@ export function processFireShotAction(
     id: string;
     dist: number;
     centerRatio: number;
+    assisted?: boolean;
     pos: Vec3Net;
   };
   let best: HitCandidate | null = null;
@@ -234,8 +236,16 @@ export function processFireShotAction(
     radius: number,
   ) => {
     const hit = intersectRaySphere(attacker.position, dir, center, radius + wpn.projectileRadius * 0.65, wpn.maxRange);
-    if (hit && (!best || hit.dist < best.dist)) {
-      best = { kind, id, dist: hit.dist, centerRatio: hit.centerRatio, pos: center };
+    // A short dual-blade sweep can catch a crossing fighter outside the
+    // wrist gun ray. Keep a single nearest hit, ammo cost and fire interval.
+    const blade = attacker.unitId === 'zephyr-rx07' && attacker.form === 'mecha' &&
+      (kind === 'player' || kind === 'ai');
+    const distance = blade ? dist3(attacker.position, center) : Infinity;
+    const sweep = distance <= traits.bladeReach && bearing(attacker.position, center, dir) >= traits.bladeCos;
+    if (!hit && !sweep) return;
+    const dist = sweep ? distance : hit!.dist;
+    if (!best || dist < best.dist) {
+      best = { kind, id, dist, centerRatio: hit?.centerRatio ?? 1, pos: center };
     }
   };
 
@@ -314,6 +324,7 @@ export function processFireShotAction(
             dist: d,
             centerRatio: clamp((1 - dot) / 0.06, 0.25, 0.95),
             pos: hintCenter,
+            assisted: true,
           };
         }
       }
@@ -348,8 +359,19 @@ export function processFireShotAction(
   const formDmgMult = attacker.form === 'mecha' ? 1.18 : 0.88;
   const overdriveDmgMult = attacker.overdriveUntil > ctx.matchTime ? 1.25 : 1.0;
   const critical = chosen.centerRatio < 0.34;
+  const trait = attacker.form === 'mecha'
+    ? shotTrait(
+        attacker.unitId,
+        chosen.kind,
+        dist3(attacker.position, chosen.pos),
+        bearing(attacker.position, chosen.pos, dir),
+        attacker.boosting,
+        critical && !chosen.assisted,
+      )
+    : undefined;
+  const bonus = trait ? traits[`${trait}Bonus`] / 100 : 0;
   const baseDamage = Math.round(
-    wpn.damage * formDmgMult * overdriveDmgMult * (critical ? wpn.critMultiplier : 1.0),
+    wpn.damage * formDmgMult * overdriveDmgMult * (critical ? wpn.critMultiplier : 1.0) * (1 + bonus),
   );
 
   const outcome = applyAuthoritativeDamageAction(
@@ -377,6 +399,8 @@ export function processFireShotAction(
     hit: outcome.applied > 0,
     targetKind: chosen.kind,
     targetId: chosen.id,
+    trait,
+    guarded: outcome.guarded,
     damageApplied: outcome.applied,
     shieldAbsorbed: outcome.shieldAbsorbed,
     critical,
@@ -393,7 +417,8 @@ export function applyAuthoritativeDamageAction(
   rawDamage: number,
   shieldMult = 1.0,
   attackerTeamOverride?: StarlightTeam,
-): { applied: number; shieldAbsorbed: number; destroyed: boolean; creditsAwarded: number } {
+  source = attacker?.position,
+): { guarded?: boolean; applied: number; shieldAbsorbed: number; destroyed: boolean; creditsAwarded: number } {
   if (ctx.winner) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
   const attackerTeam = attacker?.team ?? attackerTeamOverride;
   if (!attackerTeam) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
@@ -418,7 +443,11 @@ export function applyAuthoritativeDamageAction(
             : 0.96;
     const domeMit = target.shieldDomeUntil > ctx.matchTime ? 0.45 : 1.0;
     const markedMult = target.markedUntil > ctx.matchTime ? 1.2 : 1.0;
-    let dmg = Math.max(1, Math.round(rawDamage * formMit * armorMit * domeMit * markedMult));
+    const guarded = target.unitId === 'titan-tn99' && target.form === 'mecha' && !target.boosting &&
+      !!source && facingSource(target, source);
+    target.lastHitGuarded = guarded;
+    const directional = guarded ? 1 - traits.guardReduction / 100 : 1;
+    let dmg = Math.max(1, Math.round(rawDamage * formMit * armorMit * domeMit * markedMult * directional));
     let shieldAbsorbed = 0;
     if (target.shield > 0) {
       const effShieldDmg = Math.round(dmg * shieldMult);
@@ -451,7 +480,7 @@ export function applyAuthoritativeDamageAction(
         ctx.pushLog(`${attacker.name} 击毁了敌方机甲 ${target.name}（+180 积分）`, attacker.team);
       }
     }
-    return { applied: total, shieldAbsorbed, destroyed, creditsAwarded };
+    return { applied: total, shieldAbsorbed, destroyed, creditsAwarded, guarded };
   }
 
   if (targetKind === 'ai') {
@@ -688,6 +717,14 @@ export function activatePlayerSkillAction(
 
   if (p.role === 'engineer') {
     p.skillActiveUntil = ctx.matchTime + 6;
+    let restored = 0;
+    for (const ally of ctx.players.values()) {
+      if (ally.team !== p.team || !ally.connected || !ally.alive || dist3(origin, ally.position) > traits.relayReach) continue;
+      // Do not clip a Titan's temporary overshield.
+      const amount = Math.max(0, Math.min(traits.relayShield, ally.maxShield - ally.shield));
+      ally.shield += amount;
+      restored += amount;
+    }
     const existing = ctx.relays.filter((r) => r.ownerId === p.id);
     if (existing.length >= 2) {
       const idx = ctx.relays.findIndex((r) => r.id === existing[0].id);
@@ -711,7 +748,7 @@ export function activatePlayerSkillAction(
         if (st.hp >= st.maxHp * 0.45 && st.state === 'damaged') st.state = 'repairing';
       }
     }
-    ctx.pushLog(`${p.name} 部署战术中继塔并紧急抢修周边设施！`, p.team);
+    ctx.pushLog(`${p.name} 部署战术中继塔，抢修周边设施，恢复 ${Math.round(restored)} 点护盾`, p.team);
     return { ok: true };
   }
 

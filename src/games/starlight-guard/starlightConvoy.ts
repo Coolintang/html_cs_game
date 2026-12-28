@@ -805,6 +805,7 @@ export class StarlightConvoyVisuals {
         false,
         p.shield / Math.max(1, p.maxShield),
         p.shieldDomeUntil > snap.matchTime ? (p.team === 'blue' ? BLUE_HEX : RED_HEX) : null,
+        p.firing,
       );
       vis.rig.setDetail(vis.rig.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
       vis.rig.updateTemperature(p.weaponHeat / 100, p.chassisHeat / 100, 0);
@@ -853,6 +854,7 @@ export class StarlightConvoyVisuals {
           false,
           ai.shield / Math.max(1, ai.maxShield),
           ai.markedUntil > snap.matchTime ? VIOLET_HEX : null,
+          ai.state === 'attack' || ai.state === 'defend',
         );
         vis.rigAce.setDetail(vis.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
       } else if (vis.rigTrooper) {
