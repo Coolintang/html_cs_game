@@ -4,15 +4,17 @@ import type { DestructibleStructureNode } from './starlightArena';
 import type { ControlPointId } from './starlightTypes';
 
 const tau = Math.PI * 2;
-const navy = 0x17253e,
+const navy = 0x162238,
+  slate = 0x35465e,
   titanium = 0x8097b4,
-  porcelain = 0xd2e1ec,
-  brass = 0xe89541,
+  porcelain = 0xe0eaf4,
+  brass = 0xf09b3e,
+  solar = 0x1f3f85,
   lit = -1;
 type Kind = DestructibleStructureNode['kind'];
 
-// Bake the smaller mechanical details into the hull. Only the emitter needs
-// its own material to respond to impacts, ownership changes and power pulses.
+// Bake smaller mechanical details into merged hull batches with directional bevel shading.
+// Only the emitter retains its own live material to respond to impacts, ownership, and pulses.
 function foundry() {
   const parts: THREE.BufferGeometry[][] = [[], []];
   const pose = new THREE.Object3D();
@@ -22,11 +24,20 @@ function foundry() {
     pose.updateMatrix();
     const geo = geometry.index ? geometry.toNonIndexed() : geometry;
     geo.applyMatrix4(pose.matrix);
+    if (!geo.attributes.normal) geo.computeVertexNormals();
     geo.deleteAttribute('uv');
     if (color !== lit) {
       const rgb = new THREE.Color(color);
-      const colors = new Float32Array(geo.attributes.position.count * 3);
-      for (let i = 0; i < colors.length; i += 3) rgb.toArray(colors, i);
+      const norms = geo.attributes.normal;
+      const count = geo.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const ny = norms.getY(i);
+        const shade = 0.8 + 0.18 * ny - 0.22 * Math.max(0, -ny);
+        colors[i * 3] = Math.min(1, rgb.r * shade);
+        colors[i * 3 + 1] = Math.min(1, rgb.g * shade);
+        colors[i * 3 + 2] = Math.min(1, rgb.b * shade);
+      }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
     parts[Number(color === lit)].push(geo);
@@ -45,18 +56,44 @@ function foundry() {
   ) {
     add(new THREE.BoxGeometry(w, h, d), c, x, y, z, rx, ry, rz);
   }
+  function bevelPlate(
+    c: number,
+    pts: Array<[number, number]>,
+    depth: number,
+    x = 0,
+    y = 0,
+    z = 0,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+    bevel = 0.12,
+  ) {
+    const shape = new THREE.Shape();
+    pts.forEach(([px, py], i) => (i === 0 ? shape.moveTo(px, py) : shape.lineTo(px, py)));
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: bevel > 0,
+      bevelThickness: Math.min(bevel, depth * 0.45),
+      bevelSize: Math.min(bevel * 0.85, depth * 0.45),
+      bevelSegments: 1,
+      curveSegments: 4,
+    });
+    g.translate(0, 0, -depth / 2);
+    add(g, c, x, y, z, rx, ry, rz);
+  }
   function row(n: number, r: number, y: number, w: number, h: number, d: number, c: number, tilt = 0) {
     for (let i = 0; i < n; i++) {
       const a = (tau * i) / n;
       plate(c, w, h, d, Math.sin(a) * r, y, Math.cos(a) * r, tilt, a);
     }
   }
-  function drum(c: number, r: number, b: number, h: number, y: number) {
-    add(new THREE.CylinderGeometry(r, b, h, 12), c, 0, y);
+  function drum(c: number, r: number, b: number, h: number, y: number, seg = 12) {
+    add(new THREE.CylinderGeometry(r, b, h, seg), c, 0, y);
   }
   function finish() {
     const geometry = parts.map((p) => (p.length ? mergeGeometries(p) : null));
-    const alloy = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.56, roughness: 0.35 });
+    const alloy = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.34 });
     return (group: THREE.Group, glow: THREE.Material) => {
       geometry.forEach((g, i) => {
         if (!g) return;
@@ -66,70 +103,195 @@ function foundry() {
       });
     };
   }
-  return { add, plate, row, drum, finish };
+  return { add, plate, bevelPlate, row, drum, finish };
 }
 
 function fixture(kind: Kind) {
   const base = foundry(),
     rotor = foundry();
-  // Thruster stack, magnetic lift shoes and an exposed heat sink.
-  base.drum(navy, 2.65, 1.3, 1.65, -2.88);
-  base.drum(lit, 1.4, 1.05, 0.4, -3.85);
-  base.drum(titanium, 1.12, 0.59, 0.57, -4.27);
-  base.row(12, 2.15, -2.92, 0.8, 1.64, 0.34, porcelain, 0.58);
-  base.row(12, 2.43, -2.86, 0.48, 0.5, 0.1, navy, 0.58);
-  base.drum(lit, 2.56, 2.52, 0.17, -2.06);
-  base.drum(navy, 2.82, 2.8, 0.42, -1.8);
+
+  // Shared sci-fi orbital stabilizer thruster pedestal & radiator skirt (clean grounding silhouette)
+  base.drum(navy, 2.7, 1.35, 1.6, -2.9, 10);
+  base.drum(lit, 1.42, 1.05, 0.36, -3.86, 10);
+  base.drum(titanium, 1.08, 0.56, 0.6, -4.3, 10);
+  base.row(8, 2.22, -2.88, 0.92, 1.75, 0.38, porcelain, 0.55);
+  base.row(8, 2.52, -2.82, 0.42, 0.65, 0.14, navy, 0.55);
+  base.drum(lit, 2.6, 2.55, 0.16, -2.04, 12);
+  base.drum(navy, 2.95, 2.86, 0.48, -1.74, 12);
+  // 4 canted magnetic gyro-stabilizer fins around the lower hull
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    base.bevelPlate(
+      titanium,
+      [
+        [0, -1.2],
+        [1.45, -1.85],
+        [1.15, 0.4],
+        [0, 0.85],
+      ],
+      0.26,
+      Math.sin(a) * 2.45,
+      -2.3,
+      Math.cos(a) * 2.45,
+      0,
+      a - Math.PI / 2,
+      0,
+      0.06,
+    );
+  }
+
   if (kind === 'sentry_turret') {
-    base.drum(titanium, 2.45, 2.7, 1.07, -1.08);
-    base.row(8, 2.66, -1.12, 1.32, 0.84, 0.55, navy);
-    base.row(8, 2.96, -1.12, 0.99, 0.18, 0.08, lit);
-    rotor.drum(navy, 1.34, 2.1, 2.64, 0.82);
-    rotor.drum(lit, 1.4, 1.55, 0.37, 1.82);
-    rotor.drum(titanium, 1, 1.78, 0.7, 2.37);
-    rotor.add(new THREE.OctahedronGeometry(0.88), lit, 0, 1, 1.55);
-    for (const s of [-1, 1]) {
-      rotor.plate(porcelain, 1.22, 2.9, 3.1, 2.04 * s, 1, -0.54, -0.18, 0, 0.23 * s);
-      rotor.plate(navy, 1.44, 1.73, 2.95, 2.23 * s, 0.91, 0.68);
-      rotor.plate(lit, 0.13, 0.33, 2.41, 2.97 * s, 1, 0.6);
-      rotor.plate(brass, 0.39, 2.96, 0.71, s * 2.38, 2.35, -1.38, -0.38);
-      for (const y of [0.55, 1.38]) {
-        rotor.add(new THREE.CylinderGeometry(0.34, 0.39, 2.72, 8), navy, s * 2.21, y, 3.2, Math.PI / 2);
-        rotor.add(new THREE.CylinderGeometry(0.39, 0.41, 0.54, 8), titanium, s * 2.21, y, 4.06, Math.PI / 2);
-        rotor.add(new THREE.CylinderGeometry(0.24, 0.21, 0.1, 8), lit, s * 2.21, y, 4.58, Math.PI / 2);
+    // =========================================================================
+    // SENTRY TURRET · 浮空哨戒塔 — Sculpted Twin-Rail Orbital Defense Turret
+    // Preserves exact radius 4.8 & +Z aiming forward axis on spinPart!
+    // =========================================================================
+    base.drum(slate, 2.55, 2.8, 1.08, -1.05, 8);
+    base.row(8, 2.78, -1.08, 1.38, 0.86, 0.56, porcelain);
+    base.row(8, 3.08, -1.08, 0.96, 0.2, 0.12, lit);
+
+    // Armored turntable yoke & central optical fire-control core
+    rotor.drum(navy, 1.55, 2.2, 2.45, 0.72, 10);
+    rotor.drum(lit, 1.52, 1.66, 0.34, 1.85, 10);
+    rotor.drum(porcelain, 1.1, 1.82, 0.82, 2.42, 8);
+    // Recessed predator optical targeting lens (+Z forward!)
+    rotor.plate(navy, 1.65, 1.25, 1.2, 0, 1.1, 1.35);
+    rotor.add(new THREE.OctahedronGeometry(0.76), lit, 0, 1.1, 1.85);
+    // Dorsal counter-weighted radar spine fin
+    rotor.bevelPlate(
+      porcelain,
+      [
+        [-2.0, 0],
+        [1.2, 0],
+        [-0.9, 1.75],
+        [-2.4, 1.45],
+      ],
+      0.42,
+      0,
+      2.65,
+      -0.35,
+      0,
+      -Math.PI / 2,
+      0,
+      0.08,
+    );
+    rotor.plate(brass, 0.52, 1.25, 0.24, 0, 3.3, -1.35);
+
+    // Sculpted chamfered twin gun-pod cheeks + stacked quad electromagnetic rail barrels!
+    for (const s of [-1, 1] as const) {
+      rotor.bevelPlate(
+        porcelain,
+        [
+          [-2.3, -1.3],
+          [1.8, -1.2],
+          [2.4, 0.35],
+          [1.3, 1.45],
+          [-2.0, 1.45],
+        ],
+        1.1,
+        2.15 * s,
+        1.05,
+        -0.1,
+        0,
+        -Math.PI / 2,
+        0.18 * s,
+        0.14,
+      );
+      rotor.plate(navy, 1.35, 1.7, 2.95, 2.25 * s, 0.92, 0.65);
+      rotor.plate(lit, 0.15, 0.32, 2.55, 2.98 * s, 1.02, 0.62);
+      // Angled twin comms/heat-sink vanes behind each gun pod
+      rotor.plate(brass, 0.34, 2.85, 0.68, s * 2.38, 2.35, -1.48, -0.35);
+      for (const y of [0.56, 1.42]) {
+        rotor.add(new THREE.CylinderGeometry(0.32, 0.38, 2.9, 10), navy, s * 2.22, y, 3.22, Math.PI / 2);
+        rotor.add(new THREE.CylinderGeometry(0.42, 0.44, 0.62, 10), titanium, s * 2.22, y, 4.12, Math.PI / 2);
+        rotor.add(new THREE.CylinderGeometry(0.24, 0.22, 0.14, 10), lit, s * 2.22, y, 4.72, Math.PI / 2);
       }
     }
   } else if (kind === 'supply_buoy') {
-    // Suspended cryogenic energy cell with a medical cross on each clamp.
-    base.drum(lit, 1.21, 1.21, 3.87, 0.39);
-    base.drum(navy, 2.61, 2.54, 0.42, 2.53);
-    base.drum(lit, 2.44, 2.44, 0.14, 2.81);
-    base.drum(porcelain, 1.54, 2.62, 0.84, 3.3);
-    base.drum(navy, 0.76, 1.55, 0.32, 3.87);
-    base.drum(lit, 0.31, 0.51, 0.5, 4.23);
-    for (const y of [-1, 0.38, 1.76]) base.drum(titanium, 1.36, 1.36, 0.15, y);
-    rotor.row(3, 3.01, 0.38, 1.71, 4.9, 0.77, navy);
-    rotor.row(3, 3.34, 0.38, 1.5, 3.62, 0.34, porcelain);
-    rotor.row(3, 3.57, 0.38, 1.48, 1.56, 0.16, navy);
-    rotor.row(3, 3.66, 0.38, 1.09, 0.32, 0.1, lit);
-    rotor.row(3, 3.66, 0.38, 0.32, 1.09, 0.1, lit);
+    // =========================================================================
+    // SUPPLY BUOY · 中立能源补给仓 — Sculpted Cryo-Repair & Energy Cell Station
+    // =========================================================================
+    base.drum(lit, 1.24, 1.24, 4.1, 0.42, 12);
+    base.drum(navy, 2.68, 2.58, 0.46, 2.58, 12);
+    base.drum(lit, 2.48, 2.48, 0.16, 2.86, 12);
+    base.drum(porcelain, 1.56, 2.66, 0.92, 3.38, 12);
+    base.drum(navy, 0.8, 1.58, 0.36, 3.96, 10);
+    base.drum(lit, 0.34, 0.54, 0.62, 4.35, 10);
+    for (const y of [-1.0, 0.4, 1.8]) {
+      base.add(new THREE.TorusGeometry(1.48, 0.12, 6, 24), titanium, 0, y, 0, Math.PI / 2);
+    }
+
+    // 3 Sculpted Ceramic Containment Arches + high-contrast repair cross emblems
+    for (let i = 0; i < 3; i++) {
+      const a = (tau * i) / 3;
+      const sx = Math.sin(a), sz = Math.cos(a);
+      rotor.bevelPlate(
+        porcelain,
+        [
+          [-0.78, -2.45],
+          [0.78, -2.45],
+          [0.95, 0],
+          [0.78, 2.45],
+          [-0.78, 2.45],
+          [-0.95, 0],
+        ],
+        0.52,
+        sx * 3.22,
+        0.4,
+        sz * 3.22,
+        0,
+        a,
+        0,
+        0.1,
+      );
+      rotor.plate(navy, 1.48, 1.58, 0.18, sx * 3.55, 0.4, sz * 3.55, 0, a);
+      rotor.plate(lit, 1.12, 0.32, 0.12, sx * 3.66, 0.4, sz * 3.66, 0, a);
+      rotor.plate(lit, 0.32, 1.12, 0.12, sx * 3.66, 0.4, sz * 3.66, 0, a);
+    }
     for (const sign of [-1, 1]) {
-      rotor.row(3, 2.5, 0.38 + sign * 2.25, 1.73, 0.64, 2.26, titanium, 0.37 * sign);
-      rotor.row(3, 3.36, 0.38 + sign * 1.63, 1.52, 0.2, 0.38, lit);
-      rotor.add(new THREE.TorusGeometry(2.09, 0.074, 6, 36), lit, 0, 0.38 + sign * 0.96, 0, Math.PI / 2);
+      rotor.row(3, 2.48, 0.4 + sign * 2.28, 1.76, 0.66, 2.28, titanium, 0.38 * sign);
+      rotor.row(3, 3.36, 0.4 + sign * 1.66, 1.54, 0.22, 0.38, lit);
+      rotor.add(new THREE.TorusGeometry(2.14, 0.085, 6, 36), lit, 0, 0.4 + sign * 0.98, 0, Math.PI / 2);
     }
   } else {
-    base.drum(navy, 1.34, 2.51, 1.5, -0.87);
-    base.drum(lit, 0.23, 0.51, 4.17, 1.91);
-    rotor.add(new THREE.OctahedronGeometry(1.27).scale(1, 1.64, 1), lit, 0, 1.4);
-    rotor.add(new THREE.TorusGeometry(2.28, 0.21, 6, 36), brass, 0, 1.41);
-    for (const s of [-1, 1]) {
-      rotor.plate(navy, 3.4, 0.61, 0.78, 2.77 * s, -0.59, 0, 0, 0, 0.32 * s);
-      rotor.plate(brass, 2.04, 4.44, 0.42, 3.52 * s, 1.47, 0, 0, 0, -0.2 * s);
+    // =========================================================================
+    // RELAY POD · 浮空轨道中继舱 — Sculpted Orbital Sensor & Solar Array Pod
+    // =========================================================================
+    base.drum(slate, 1.42, 2.56, 1.54, -0.86, 10);
+    base.drum(porcelain, 1.12, 1.45, 0.72, 0.2, 10);
+    base.drum(lit, 0.26, 0.54, 4.35, 1.98, 10);
+
+    // Central glowing quantum transceiver core + tilted amber gyro collar
+    rotor.add(new THREE.OctahedronGeometry(1.32).scale(1, 1.68, 1), lit, 0, 1.45);
+    rotor.add(new THREE.TorusGeometry(2.38, 0.24, 8, 36), brass, 0, 1.45, 0, 0.22);
+    rotor.add(new THREE.TorusGeometry(2.05, 0.1, 6, 32), porcelain, 0, 1.45, 0, -0.35);
+
+    // Sculpted Twin Canted Photovoltaic / Sensor Wing Arrays
+    for (const s of [-1, 1] as const) {
+      rotor.plate(navy, 3.45, 0.62, 0.82, 2.75 * s, -0.58, 0, 0, 0, 0.32 * s);
+      rotor.bevelPlate(
+        porcelain,
+        [
+          [-1.12, -2.35],
+          [1.12, -2.35],
+          [1.26, 1.95],
+          [0.72, 2.48],
+          [-0.72, 2.48],
+          [-1.26, 1.95],
+        ],
+        0.34,
+        3.58 * s,
+        1.52,
+        0,
+        0,
+        0,
+        -0.2 * s,
+        0.08,
+      );
       for (let i = -2; i <= 2; i++) {
-        rotor.plate(0x294493, 1.84, 0.74, 0.5, (3.52 + i * 0.166) * s, 1.47 + i * 0.818, 0, 0, 0, -0.2 * s);
+        rotor.plate(solar, 1.88, 0.74, 0.48, (3.58 + i * 0.166) * s, 1.52 + i * 0.82, 0, 0, 0, -0.2 * s);
       }
-      rotor.plate(lit, 0.11, 4.3, 0.57, 3.52 * s, 1.47, 0, 0, 0, -0.2 * s);
+      rotor.plate(brass, 2.15, 0.28, 0.54, 3.58 * s, 3.85, 0, 0, 0, -0.2 * s);
+      rotor.plate(lit, 0.12, 4.35, 0.58, 3.58 * s, 1.52, 0, 0, 0, -0.2 * s);
     }
   }
   return [base.finish(), rotor.finish()];
@@ -142,7 +304,7 @@ function bloom(group: THREE.Group, map: THREE.Texture, color: THREE.Color, y: nu
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.64,
     }),
   );
   halo.material.color = color;
@@ -151,6 +313,7 @@ function bloom(group: THREE.Group, map: THREE.Texture, color: THREE.Color, y: nu
   group.add(halo);
   return halo;
 }
+
 export function installationFactory(flare: THREE.Texture) {
   const fixtures = {
     sentry_turret: fixture('sentry_turret'),
@@ -164,14 +327,16 @@ export function installationFactory(flare: THREE.Texture) {
     base(group, glow);
     rotor(spin, glow);
     const eye = kind === 'sentry_turret';
-    const halo = bloom(spin, flare, glow.emissive, eye ? 1 : kind === 'relay_pod' ? 1.4 : 0.38, eye ? 7 : 13);
-    if (eye) halo.position.z = 2.28;
+    const halo = bloom(spin, flare, glow.emissive, eye ? 1.1 : kind === 'relay_pod' ? 1.45 : 0.4, eye ? 7 : 12.5);
+    if (eye) halo.position.z = 2.25;
     return spin;
   };
 }
 
-// A faceted transmission crystal, B confined plasma, C a cluster of raw ore.
-// Inner light describes the resource. The outer bands follow the capture team.
+// A faceted transmission crystal (seated at y = +9 inside refinery spine),
+// B confined fusion plasma (seated at y = +1.5 inside lower reactor cradle, keeping the y = +18 through-port 100% open!),
+// C a cluster of raw ore crystals (seated at y = +9.5 above the mining claw shaft).
+// Inner light describes the resource; outer bands follow the capture team.
 export function resourceCore(
   site: THREE.Group,
   id: ControlPointId,
@@ -184,16 +349,16 @@ export function resourceCore(
   const alert = { value: 0 };
   const tint = new THREE.Color(id === 'A' ? 0x15dfff : id === 'B' ? 0xff822b : 0xf7a32d);
   const gyroGroup = new THREE.Group();
-  gyroGroup.position.y = 14;
+  gyroGroup.position.y = id === 'B' ? 1.5 : id === 'A' ? 9.5 : 9.0;
   site.add(gyroGroup);
   const cage = foundry();
   if (id === 'B') {
     for (const slope of [-1, 1]) {
-      cage.add(new THREE.TorusGeometry(6.4, 0.34, 8, 64), navy, 0, 0, 0, Math.PI / 2 + slope * 0.69);
-      cage.add(new THREE.TorusGeometry(5.97, 0.12, 6, 64), lit, 0, 0, 0, Math.PI / 2 + slope * 0.69);
+      cage.add(new THREE.TorusGeometry(6.8, 0.38, 8, 64), navy, 0, 0, 0, Math.PI / 2 + slope * 0.69);
+      cage.add(new THREE.TorusGeometry(6.35, 0.14, 6, 64), lit, 0, 0, 0, Math.PI / 2 + slope * 0.69);
     }
-    cage.row(8, 6.72, 0, 1.31, 1.38, 1.13, titanium);
-    cage.row(8, 7.32, 0, 0.62, 0.98, 0.14, lit);
+    cage.row(8, 7.1, 0, 1.35, 1.42, 1.15, porcelain);
+    cage.row(8, 7.72, 0, 0.64, 1.0, 0.16, lit);
   } else if (id === 'A') {
     for (const s of [-1, 1]) {
       cage.row(6, 4.63, 2.31 * s, 1.5, 3.21, 0.7, porcelain, -s * 0.52);
@@ -235,7 +400,7 @@ export function resourceCore(
   const crystal = new THREE.Group();
   gyroGroup.add(crystal);
   if (id === 'B') {
-    crystal.add(new THREE.Mesh(new THREE.SphereGeometry(3.83, 40, 32), emitter));
+    crystal.add(new THREE.Mesh(new THREE.SphereGeometry(4.0, 36, 28), emitter));
   } else {
     const shard = new THREE.OctahedronGeometry(1);
     for (let i = 0; i < (id === 'C' ? 6 : 1); i++) {
@@ -249,7 +414,7 @@ export function resourceCore(
       crystal.add(rock);
     }
   }
-  const halo = bloom(gyroGroup, flare, tint, 0, 31);
+  const halo = bloom(gyroGroup, flare, tint, 0, id === 'B' ? 32 : 28);
   const perimeter = new THREE.Mesh(
     new THREE.CylinderGeometry(radius, radius, 3, 128, 1, true),
     new THREE.ShaderMaterial({
@@ -280,7 +445,7 @@ export function resourceCore(
       alert.value = contested ? 0.55 + 0.4 * Math.sin(t * 8) : 0;
       crystal.position.y = 0.48 * Math.sin(t * 1.8);
       crystal.rotation.y = -t * 1.03;
-      halo.material.opacity = 0.66 + 0.14 * Math.cos(t * 2.5) + alert.value * 0.19;
+      halo.material.opacity = 0.62 + 0.14 * Math.cos(t * 2.5) + alert.value * 0.19;
     },
   };
 }

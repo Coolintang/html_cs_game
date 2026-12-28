@@ -38,6 +38,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   const recordedMatchRef = useRef<boolean>(false);
   const [hud, setHud] = useState<StarlightHudSnapshot | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [markersVisible, setMarkersVisible] = useState(true);
   const [shopOpen, setShopOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [shopToast, setShopToast] = useState<string | null>(null);
@@ -121,6 +122,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         setShopOpen((prev) => !prev);
       } else if (e.code === 'KeyH') {
         setDockCollapsed((prev) => !prev);
+      } else if (e.code === 'KeyN') {
+        setMarkersVisible((prev) => !prev);
       } else if (e.code === 'Escape' && shopOpen) {
         setShopOpen(false);
       }
@@ -380,13 +383,18 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           onClick: () => engineRef.current?.toggleCameraMode(),
         },
         {
+          id: 'markers',
+          label: markersVisible ? '藏标点' : '显标点',
+          onClick: () => setMarkersVisible((v) => !v),
+        },
+        {
           id: 'ping',
           label: '标记',
           onClick: () => engineRef.current?.sendTacticalPing('attack'),
         },
       ],
     }),
-    [hud],
+    [hud, markersVisible],
   );
 
   return (
@@ -479,11 +487,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       )}
 
       {/* 3D Projected World Waypoints, Shuttles, Crates, Events, Pings & Remote Pilots */}
-      {hud && hud.phase === 'playing' && !shopOpen && (
+      {hud && hud.phase === 'playing' && !shopOpen && markersVisible && (
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           {hud.markers.map((m) => {
             const left = `${m.x * 100}%`;
             const top = `${m.y * 100}%`;
+            const fadeCls = m.nearCenter ? 'opacity-35' : 'opacity-100';
             if (m.kind === 'point') {
               const colorClass = m.contested
                 ? 'border-amber-400 text-amber-300 bg-[#071022]/85'
@@ -495,20 +504,23 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div className={`w-5 h-5 rotate-45 border flex items-center justify-center ${colorClass}`}>
                     <span className="-rotate-45 text-xs font-bold tabular-nums">{m.label}</span>
                   </div>
-                  <span className="mt-1 text-[11px] font-mono tabular-nums text-slate-200 drop-shadow whitespace-nowrap">
-                    {m.subLabel}
-                    {m.lockTimer && m.lockTimer > 0
-                      ? ` · 锁 ${m.lockTimer}s`
-                      : m.contested
-                        ? ' · 争夺'
-                        : ''}
-                  </span>
+                  {!m.compact && (
+                    <span className="mt-1 text-[11px] font-mono tabular-nums text-slate-200 drop-shadow whitespace-nowrap">
+                      {m.offscreen ? (m.x <= 0.05 ? '◂ ' : m.x >= 0.95 ? '▸ ' : '') : ''}
+                      {m.subLabel}
+                      {m.lockTimer && m.lockTimer > 0
+                        ? ` · 锁 ${m.lockTimer}s`
+                        : m.contested
+                          ? ' · 争夺'
+                          : ''}
+                    </span>
+                  )}
                 </div>
               );
             }
@@ -517,7 +529,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div
@@ -527,7 +539,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                         : 'border-rose-400 bg-[#250914]/90 text-rose-200'
                     }`}
                   >
-                    ▲ {m.label} · {m.subLabel} · {m.distance}m
+                    ▲ {m.compact ? `${m.owner === 'blue' ? '蓝' : '红'}运 ${m.distance}m` : `${m.label} · ${m.subLabel} · ${m.distance}m`}
                   </div>
                   {m.hpRatio !== undefined && (
                     <div className="mt-0.5 w-16 h-1 bg-slate-950 overflow-hidden">
@@ -618,7 +630,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div
@@ -628,7 +640,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                         : 'border-sky-400/80 bg-[#061326]/85 text-sky-200'
                     }`}
                   >
-                    {m.label} · {m.subLabel}
+                    {m.compact ? m.label : `${m.label} · ${m.subLabel}`}
                   </div>
                 </div>
               );
@@ -637,14 +649,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <span
                     className="text-[10px] whitespace-nowrap px-1 bg-[#041020cc] text-white"
                     style={{ borderLeft: '2px solid ' + m.signal }}
                   >
-                    {m.label} · {m.distance}m
+                    {m.compact ? `${m.distance}m` : `${m.label} · ${m.distance}m`}
                   </span>
                   {m.hpRatio !== undefined && (
                     <div className="mt-1 w-10 h-1 bg-slate-900/90 overflow-hidden">
@@ -769,14 +781,34 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               </svg>
             )}
             {hud.hitFlash > 0.05 && (
-              <svg viewBox="0 0 64 64" className="absolute w-10 h-10" style={{ opacity: hud.hitFlash }}>
-                <path
-                  d="M18 18 L27 27 M46 18 L37 27 M18 46 L27 37 M46 46 L37 37"
-                  stroke="#fbbf24"
-                  strokeWidth="2.6"
-                  strokeLinecap="square"
-                />
-              </svg>
+              hud.hitKind === 'guarded' ? (
+                <svg viewBox="0 0 64 64" className="absolute w-11 h-11" style={{ opacity: hud.hitFlash }}>
+                  <path
+                    d="M22 18 L15 32 L22 46 M42 18 L49 32 L42 46"
+                    fill="none"
+                    stroke="#7dd3fc"
+                    strokeWidth="2.4"
+                    strokeLinecap="square"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 64 64" className="absolute w-10 h-10" style={{ opacity: hud.hitFlash }}>
+                  <path
+                    d="M18 18 L27 27 M46 18 L37 27 M18 46 L27 37 M46 46 L37 37"
+                    stroke={hud.hitKind === 'critical' ? '#fbbf24' : '#f8fafc'}
+                    strokeWidth={hud.hitKind === 'critical' ? '3.1' : '2.3'}
+                    strokeLinecap="square"
+                  />
+                  {hud.hitKind === 'critical' && (
+                    <path
+                      d="M13 13 L18 18 M51 13 L46 18 M13 51 L18 46 M51 51 L46 46"
+                      stroke="#f59e0b"
+                      strokeWidth="2"
+                      strokeLinecap="square"
+                    />
+                  )}
+                </svg>
+              )
             )}
           </div>
           {hud.traitMessage && (
@@ -808,6 +840,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           engine={engineRef.current}
           collapsed={dockCollapsed}
           touchControlsActive={touchControlsActive}
+          markersVisible={markersVisible}
+          onToggleMarkers={() => setMarkersVisible((v) => !v)}
           toggle={() => setDockCollapsed((v) => !v)}
           hangar={() => setShopOpen(true)}
           exit={onExitToPlatform}

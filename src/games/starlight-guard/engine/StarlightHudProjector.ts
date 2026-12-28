@@ -79,6 +79,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
     const p = projectWorld(_v1);
     if (!p.visible) continue;
     const dist = Math.round(input.playerPos.distanceTo(pt.position));
+    const offscreen = p.x < 0.04 || p.x > 0.96 || p.y < 0.09 || p.y > 0.9;
     markers.push({
       id: `pt-${pt.id}`,
       label: pt.id,
@@ -90,6 +91,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       owner: pt.owner,
       contested: pt.contested,
       lockTimer: Math.ceil(pt.lockTimer),
+      offscreen,
     });
   }
 
@@ -99,6 +101,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
   const bp = projectWorld(_v1);
   if (bp.visible && input.playerPos.distanceTo(input.friendlyBasePos) > input.arena.baseSafeRadius) {
     const dist = Math.round(input.playerPos.distanceTo(input.friendlyBasePos));
+    const offscreen = bp.x < 0.04 || bp.x > 0.96 || bp.y < 0.09 || bp.y > 0.9;
     markers.push({
       id: 'friendly-base',
       label: input.playerTeam === 'blue' ? '蓝方机库' : '红方机库',
@@ -108,6 +111,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       distance: dist,
       kind: 'base',
       owner: input.playerTeam,
+      offscreen,
     });
   }
 
@@ -143,6 +147,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       const sp = projectWorld(_v1);
       if (!sp.visible) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
+      const offscreen = sp.x < 0.05 || sp.x > 0.95 || sp.y < 0.09 || sp.y > 0.9;
       markers.push({
         id: sh.id,
         label: `${sh.team === 'blue' ? '蓝方' : '红方'}运输艇 (${sh.cargoEnergy})`,
@@ -160,6 +165,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
         kind: 'shuttle',
         owner: sh.team,
         hpRatio: Math.max(0, (sh.hp + sh.shield) / Math.max(1, sh.maxHp + sh.maxShield)),
+        offscreen,
       });
     }
 
@@ -168,6 +174,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       const cp = projectWorld(_v1);
       if (!cp.visible) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
+      const offscreen = cp.x < 0.05 || cp.x > 0.95 || cp.y < 0.09 || cp.y > 0.9;
       markers.push({
         id: cr.id,
         label: `能源货箱 +${cr.energyValue}`,
@@ -182,6 +189,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
         owner: cr.claimingTeam ?? 'neutral',
         hpRatio: cr.claimProgress,
         ttl: cr.ttl,
+        offscreen,
       });
     }
 
@@ -191,6 +199,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       const ep = projectWorld(_v1);
       if (ep.visible) {
         const dist = Math.round(input.playerPos.distanceTo(_v1));
+        const offscreen = ep.x < 0.06 || ep.x > 0.94 || ep.y < 0.1 || ep.y > 0.88;
         markers.push({
           id: ev.id,
           label: `${ev.phase === 'telegraph' ? '预警 · ' : ''}${ev.title}`,
@@ -200,6 +209,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
           distance: dist,
           kind: 'event',
           hpRatio: ev.maxHp ? (ev.hp ?? 0) / ev.maxHp : undefined,
+          offscreen,
         });
       }
     }
@@ -210,6 +220,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       const pp = projectWorld(_v1);
       if (!pp.visible) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
+      const offscreen = pp.x < 0.05 || pp.x > 0.95 || pp.y < 0.09 || pp.y > 0.9;
       markers.push({
         id: ping.id,
         label: `${ping.label} · ${ping.senderName}`,
@@ -220,6 +231,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
         kind: 'ping',
         owner: ping.team,
         ttl: Math.ceil(ping.ttl),
+        offscreen,
       });
     }
 
@@ -282,7 +294,109 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
     }
   }
 
-  return markers;
+  return resolveMarkerOverlaps(markers, input.playerTeam);
+}
+
+const MARKER_SEP_X = 0.072;
+const MARKER_SEP_Y = 0.044;
+const NUDGE_OFFSETS = [-0.046, 0.046, -0.092, 0.092, -0.138, 0.138];
+
+function markerPriority(m: ProjectedMarker, playerTeam: TeamId): number {
+  const isHostile = Boolean(m.owner && m.owner !== 'neutral' && m.owner !== playerTeam);
+  switch (m.kind) {
+    case 'event':
+      return 100;
+    case 'shuttle':
+      return 90;
+    case 'point':
+      return 80;
+    case 'crate':
+      return 70;
+    case 'remote_player':
+    case 'ai_unit':
+      return isHostile ? 65 : 45;
+    case 'ping':
+      return 60;
+    case 'base':
+      return 40;
+    case 'structure':
+      return 30;
+    default:
+      return 50;
+  }
+}
+
+/**
+ * Deterministic screen-space anti-overlap & center-reticle protection pass.
+ * Keeps highest-priority tactical markers anchored while nudging or compacting
+ * secondary overlapping labels, and marks non-hostile markers inside the center reticle cone.
+ */
+export function resolveMarkerOverlaps(
+  markers: ProjectedMarker[],
+  playerTeam: TeamId,
+): ProjectedMarker[] {
+  const ordered = [...markers].sort((a, b) => {
+    const dp = markerPriority(b, playerTeam) - markerPriority(a, playerTeam);
+    if (dp !== 0) return dp;
+    return a.distance - b.distance;
+  });
+
+  const placed: ProjectedMarker[] = [];
+
+  for (const m of ordered) {
+    const collidesAt = (cx: number, cy: number): boolean =>
+      placed.some(
+        (p) => Math.abs(cx - p.x) < MARKER_SEP_X && Math.abs(cy - p.y) < MARKER_SEP_Y,
+      );
+
+    let finalY = m.y;
+    let compact = false;
+
+    if (collidesAt(m.x, finalY)) {
+      let resolved = false;
+      for (const dy of NUDGE_OFFSETS) {
+        const candY = THREE.MathUtils.clamp(m.y + dy, 0.085, 0.905);
+        if (!collidesAt(m.x, candY)) {
+          finalY = candY;
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) {
+        // Extreme crowding: pick candidate maximizing clearance & collapse sub-label
+        let bestY = finalY;
+        let bestClear = -1;
+        for (const dy of NUDGE_OFFSETS) {
+          const candY = THREE.MathUtils.clamp(m.y + dy, 0.085, 0.905);
+          let minDist = Infinity;
+          for (const p of placed) {
+            const d = Math.hypot((m.x - p.x) / MARKER_SEP_X, (candY - p.y) / MARKER_SEP_Y);
+            if (d < minDist) minDist = d;
+          }
+          if (minDist > bestClear) {
+            bestClear = minDist;
+            bestY = candY;
+          }
+        }
+        finalY = bestY;
+        compact = true;
+      }
+    }
+
+    const isHostile =
+      (m.kind === 'remote_player' || m.kind === 'ai_unit' || m.kind === 'enemy_ace' || m.kind === 'enemy_trooper') &&
+      m.owner !== playerTeam;
+    const nearCenter = !isHostile && Math.hypot(m.x - 0.5, finalY - 0.5) < 0.088;
+
+    placed.push({
+      ...m,
+      y: finalY,
+      compact: compact || m.compact,
+      nearCenter,
+    });
+  }
+
+  return placed;
 }
 
 export function buildRadarBlips(input: HudProjectionInput): RadarBlip[] {

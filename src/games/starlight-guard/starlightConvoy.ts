@@ -18,6 +18,7 @@ import {
   type TransformableUnitRig,
 } from './starlightModels';
 import { getUnitSpec } from './starlightTypes';
+import { buildShuttleFreighter } from './orbitalArchitecture';
 
 interface ShuttleVisual {
   id: string;
@@ -27,6 +28,7 @@ interface ShuttleVisual {
   targetYaw: number;
   plumeMat: THREE.MeshBasicMaterial;
   shieldMesh: THREE.Mesh;
+  shieldMat: THREE.ShaderMaterial;
   cargoMat: THREE.MeshStandardMaterial;
   beamMesh: THREE.Mesh;
 }
@@ -176,8 +178,10 @@ export class StarlightConvoyVisuals {
     this.fleetGroup.visible = tier !== 'low';
     this.laneGroup.visible = true;
     this.laneGroup.children.forEach((child, idx) => {
-      // On low quality keep core route lines, hide extra beacon rings
-      if (child.userData.cosmeticBeacon) {
+      // Keep station-entrance approach gates visible across all quality tiers for marker-free navigation!
+      if (child.userData.entryGate) {
+        child.visible = true;
+      } else if (child.userData.cosmeticBeacon) {
         child.visible = tier === 'high';
       } else {
         child.visible = tier !== 'low' || idx % 2 === 0;
@@ -188,7 +192,8 @@ export class StarlightConvoyVisuals {
   private buildConvoyLanes(): void {
     const stations: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
     const teams: Array<'blue' | 'red'> = ['blue', 'red'];
-    const beaconGeo = new THREE.TorusGeometry(4.2, 0.12, 6, 18);
+    const beaconGeo = new THREE.TorusGeometry(4.6, 0.14, 6, 20);
+    const entryArcGeo = new THREE.TorusGeometry(6.8, 0.22, 6, 28, Math.PI * 1.35);
 
     for (const st of stations) {
       for (const team of teams) {
@@ -199,18 +204,33 @@ export class StarlightConvoyVisuals {
         const lineMat = new THREE.LineBasicMaterial({
           color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
           transparent: true,
-          opacity: 0.24,
+          opacity: st === 'B' ? 0.34 : 0.24,
         });
         const line = new THREE.Line(lineGeo, lineMat);
         this.laneGroup.add(line);
 
-        // Route gate rings along convoy corridor
+        // Station departure & approach gate (t = 0.10): physical landmark guiding players to shuttle entrances when markers are OFF
+        const entryMat = new THREE.MeshBasicMaterial({
+          color: st === 'B' ? GOLD_HEX : team === 'blue' ? 0x38bdf8 : 0xf43f5e,
+          transparent: true,
+          opacity: 0.42,
+        });
+        const ep = curve.getPointAt(0.1);
+        const etan = curve.getTangentAt(0.1);
+        const entryGate = new THREE.Mesh(entryArcGeo, entryMat);
+        entryGate.position.copy(ep);
+        entryGate.lookAt(ep.clone().add(etan));
+        entryGate.rotateZ(-Math.PI * 0.175);
+        entryGate.userData.entryGate = true;
+        this.laneGroup.add(entryGate);
+
+        // Mid-lane route gate rings along convoy corridor
         const ringMat = new THREE.MeshBasicMaterial({
           color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
           transparent: true,
           opacity: 0.28,
         });
-        for (const t of [0.3, 0.65]) {
+        for (const t of [0.35, 0.68]) {
           const p = curve.getPointAt(t);
           const tan = curve.getTangentAt(t);
           const ring = new THREE.Mesh(beaconGeo, ringMat);
@@ -414,95 +434,7 @@ export class StarlightConvoyVisuals {
   }
 
   private createShuttleVisual(sh: TransportShuttleNet): ShuttleVisual {
-    const g = new THREE.Group();
-    const teamHex = sh.team === 'blue' ? BLUE_HEX : RED_HEX;
-
-    // Industrial twin-boom automated transport hull
-    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.4, 15.5), this.hullMat);
-    g.add(fuselage);
-
-    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 4.2), this.darkMat);
-    cockpit.position.set(0, 1.3, 5.4);
-    g.add(cockpit);
-
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.85, 0.6),
-      new THREE.MeshBasicMaterial({ color: teamHex }),
-    );
-    visor.position.set(0, 1.5, 7.6);
-    g.add(visor);
-
-    // Side armored energy cargo pods
-    const cargoMat = new THREE.MeshStandardMaterial({
-      color: teamHex,
-      emissive: teamHex,
-      emissiveIntensity: 1.15,
-      metalness: 0.35,
-      roughness: 0.25,
-    });
-    for (const sx of [-3.9, 3.9]) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 9.2), this.darkMat);
-      frame.position.set(sx, -0.3, -0.6);
-      g.add(frame);
-
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 7.6, 8), cargoMat);
-      pod.rotation.x = Math.PI / 2;
-      pod.position.set(sx, -0.3, -0.6);
-      g.add(pod);
-
-      // Rear thruster pod
-      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 2.4, 10), this.darkMat);
-      nozzle.rotation.x = Math.PI / 2;
-      nozzle.position.set(sx * 0.65, -0.1, -8.5);
-      g.add(nozzle);
-    }
-
-    // Twin engine plumes
-    const plumeMat = new THREE.MeshBasicMaterial({
-      color: sh.team === 'blue' ? 0x67e8f9 : 0xfb7185,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    for (const sx of [-2.5, 2.5]) {
-      const plume = new THREE.Mesh(new THREE.ConeGeometry(1.15, 7.5, 8), plumeMat);
-      plume.rotation.x = -Math.PI / 2;
-      plume.position.set(sx, -0.1, -13.2);
-      g.add(plume);
-    }
-
-    // Protective shield dome (visible when shielded by Heavy Guard / Shield Overcharge)
-    const shieldMesh = new THREE.Mesh(
-      this.shieldGeo,
-      new THREE.MeshBasicMaterial({
-        color: teamHex,
-        transparent: true,
-        opacity: 0.18,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    shieldMesh.scale.set(8.8, 6.2, 12.2);
-    shieldMesh.visible = false;
-    g.add(shieldMesh);
-
-    // Loading / Docking downward energy tractor beam
-    const beamMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.2, 4.6, 20, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: GOLD_HEX,
-        transparent: true,
-        opacity: 0.3,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    beamMesh.position.y = -11;
-    beamMesh.visible = false;
-    g.add(beamMesh);
+    const { group: g, plumeMat, shieldMesh, shieldMat, cargoMat, beamMesh } = buildShuttleFreighter(sh.team);
 
     g.position.set(sh.position.x, sh.position.y, sh.position.z);
     g.rotation.y = sh.yaw;
@@ -516,6 +448,7 @@ export class StarlightConvoyVisuals {
       targetYaw: sh.yaw,
       plumeMat,
       shieldMesh,
+      shieldMat,
       cargoMat,
       beamMesh,
     };
@@ -717,8 +650,14 @@ export class StarlightConvoyVisuals {
       vis.group.position.lerp(vis.targetPos, Math.min(1, dt * 8));
       vis.group.rotation.y = vis.targetYaw;
       vis.group.position.y += Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.06;
-      vis.shieldMesh.visible = sh.shieldedByUnit || sh.shield > 0;
-      vis.shieldMesh.scale.setScalar(sh.shieldedByUnit ? 1.0 : 0.86);
+      const shieldActive = sh.shieldedByUnit || sh.shield > 0;
+      vis.shieldMesh.visible = shieldActive;
+      if (shieldActive) {
+        const s = sh.shieldedByUnit ? 1.06 : 0.96;
+        vis.shieldMesh.scale.set(9.2 * s, 6.4 * s, 12.8 * s);
+        vis.shieldMat.uniforms.uTime.value = elapsed;
+        vis.shieldMat.uniforms.uBoost.value = sh.shieldedByUnit ? 1 : 0;
+      }
       vis.beamMesh.visible = sh.status === 'loading' || sh.status === 'docking';
       vis.plumeMat.opacity = sh.status === 'en_route' ? 0.82 + Math.sin(elapsed * 24) * 0.14 : 0.25;
       vis.cargoMat.emissiveIntensity = sh.underAttack ? 2.4 : 1.15;

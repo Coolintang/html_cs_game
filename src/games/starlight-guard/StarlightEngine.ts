@@ -244,6 +244,7 @@ export class StarlightEngine {
   private traitMessage = '';
   private traitUntil = 0;
   private hitFlash = 0;
+  private hitKind: 'normal' | 'critical' | 'guarded' | null = null;
   private damageFlash = 0;
   private damageDir = { front: 0, back: 0, left: 0, right: 0 };
   private damageAngleRad: number | null = null;
@@ -536,7 +537,12 @@ export class StarlightEngine {
     } else {
       this.traitUntil = 0;
     }
-    this.hitFlash = receipt.critical ? 1.0 : 0.85;
+    this.hitKind = receipt.guarded
+      ? 'guarded'
+      : receipt.critical || Boolean(receipt.trait)
+        ? 'critical'
+        : 'normal';
+    this.hitFlash = receipt.guarded ? 0.72 : receipt.critical ? 1.0 : 0.85;
     this.audio.playHitMarker(receipt.destroyed, receipt.critical);
     // Spawn authoritative hit burst at target world position when available
     if (receipt.targetKind && receipt.targetId && this.simSnap) {
@@ -1163,6 +1169,7 @@ export class StarlightEngine {
     this.orbitalBeamGroup.visible = false;
     this.traitUntil = 0;
     this.hitFlash = 0;
+    this.hitKind = null;
     this.damageFlash = 0;
     this.damageDir = { front: 0, back: 0, left: 0, right: 0 };
     this.damageAngleRad = null;
@@ -2363,6 +2370,7 @@ export class StarlightEngine {
     s.hitFlash = 1;
     if (fromPlayer) {
       this.hitFlash = 0.78;
+      this.hitKind = 'normal';
     }
     if (s.hp <= 0) {
       s.alive = false;
@@ -2812,6 +2820,7 @@ export class StarlightEngine {
       pointerLocked: this.pointerLocked,
       traitMessage: this.elapsed < this.traitUntil ? this.traitMessage : '',
       hitFlash: this.hitFlash,
+      hitKind: this.hitFlash > 0.05 ? this.hitKind : null,
       damageFlash: this.damageFlash,
       damageDir: { ...this.damageDir },
       damageAngleRad: this.damageAngleRad,
@@ -2889,6 +2898,7 @@ export class StarlightEngine {
       }
 
       this.hitFlash = Math.max(0, this.hitFlash - dt * 4.5);
+      if (this.hitFlash <= 0) this.hitKind = null;
       this.damageFlash = Math.max(0, this.damageFlash - dt * 2.8);
       this.damageDir.front = Math.max(0, this.damageDir.front - dt * 2.15);
       this.damageDir.back = Math.max(0, this.damageDir.back - dt * 2.15);

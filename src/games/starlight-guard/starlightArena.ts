@@ -1,5 +1,6 @@
 import { installationFactory, resourceCore } from './resourceWorks';
 import { buildWorks } from './orbitalWorks';
+import { buildCarrierCitadel, buildStationArchitecture } from './orbitalArchitecture';
 import * as THREE from 'three';
 import { orbitalSky } from './orbitalSky';
 import type { ControlPointId, TeamId } from './starlightTypes';
@@ -127,103 +128,23 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   );
   group.add(starPoints);
 
-  // Shared Orbital Architecture Materials
-  const steelMat = new THREE.MeshStandardMaterial({
-    color: 0x7a899f,
-    map: textures.hullPanelMap,
-    bumpMap: textures.hullBumpMap,
-    bumpScale: 0.05,
-    metalness: 0.72,
-    roughness: 0.38,
-  });
-  const darkTrussMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4759,
-    metalness: 0.82,
-    roughness: 0.45,
-  });
-  const deckMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    map: textures.stationDeckMap,
-    metalness: 0.45,
-    roughness: 0.56,
-  });
-
-  // 4. Build Blue & Red Orbital Carrier Spawn Bases (grand interstellar sector scale)
+  // 4. Build Blue & Red Orbital Carrier Spawn Bases (sculpted futuristic citadels & shuttle drydocks)
   const blueBasePos = new THREE.Vector3(0, 18, 480);
   const redBasePos = new THREE.Vector3(0, 18, -480);
   const baseSafeRadius = 54;
 
   const buildCarrierBase = (pos: THREE.Vector3, team: TeamId) => {
-    const carrier = new THREE.Group();
+    const carrier = buildCarrierCitadel(team, textures);
     carrier.position.copy(pos);
     // Face center (0,0,0)
     carrier.rotation.y = team === 'blue' ? 0 : Math.PI;
 
-    const accentHex = team === 'blue' ? 0x38bdf8 : 0xf43f5e;
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: accentHex,
-      emissive: accentHex,
-      emissiveIntensity: 0.35,
-      metalness: 0.5,
-      roughness: 0.35,
-    });
-    const beaconMat = new THREE.MeshBasicMaterial({ color: accentHex });
-
-    // Twin heavy launch deck pontoons (leaving central hangar launch bay open)
+    // Preserve exact world-space colliders for twin launch pontoons
     for (const sx of [-18, 18]) {
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(11, 8, 44), steelMat);
-      hull.position.set(sx, -2, 8);
-      hull.castShadow = true;
-      hull.receiveShadow = true;
-      carrier.add(hull);
-
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.09, 42), beaconMat);
-      stripe.position.set(sx + (sx > 0 ? -5.6 : 5.6), 0.2, 8);
-      carrier.add(stripe);
-
-      // Rear fusion engine bells
-      const engine = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.1, 6, 12), darkTrussMat);
-      engine.rotation.x = Math.PI / 2;
-      engine.position.set(sx, -2, 32);
-      carrier.add(engine);
-
-      const engineGlow = new THREE.Mesh(new THREE.CircleGeometry(3.0, 12), beaconMat);
-      engineGlow.position.set(sx, -2, 35.1);
-      carrier.add(engineGlow);
-
-      // Register world-space collider for each pontoon
       const worldX = pos.x + (team === 'blue' ? sx : -sx);
       const worldZ = pos.z + (team === 'blue' ? 12 : -12);
       colliders.push({ x: worldX, y: pos.y - 2, z: worldZ, radius: 10.5 });
     }
-
-    // Lower flight deck floor
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(36, 2.5, 42), deckMat);
-    deck.position.set(0, -7.2, 8);
-    deck.receiveShadow = true;
-    carrier.add(deck);
-
-    // Overhead Command Bridge Arch
-    const arch = new THREE.Mesh(new THREE.BoxGeometry(46, 5.5, 11), steelMat);
-    arch.position.set(0, 12.5, 18);
-    carrier.add(arch);
-
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(14, 6.5, 9), accentMat);
-    bridge.position.set(0, 18, 18);
-    carrier.add(bridge);
-
-    // Holographic Hangar Safe-Zone Field Ring (Blue base shows armory dock zone)
-    const hangarRing = new THREE.Mesh(
-      new THREE.TorusGeometry(22, 0.05, 10, 48),
-      new THREE.MeshBasicMaterial({
-        color: accentHex,
-        transparent: true,
-        opacity: 0.55,
-      }),
-    );
-    hangarRing.rotation.x = Math.PI / 2;
-    hangarRing.position.set(0, -5.5, -2);
-    carrier.add(hangarRing);
 
     group.add(carrier);
   };
@@ -265,71 +186,10 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       roughness: 0.22,
     });
 
-    // Central Orbital Reactor Spire
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 18, 12), steelMat);
-    spire.castShadow = true;
-    spire.receiveShadow = true;
-    ptGroup.add(spire);
+    // Distinct sci-fi station architecture (A: vertical refinery spire, B: horizontal through-port, C: 3-arm asteroid claw)
+    // Includes 4 sculpted chamfered cover bastions matching the exact existing collision footprint!
+    const { animate: archAnimate } = buildStationArchitecture(ptGroup, cfg.id, cfg.radius, coreMat);
     colliders.push({ x: cfg.pos.x, y: cfg.pos.y, z: cfg.pos.z, radius: 5.5 });
-
-    // Industrial Sub-Modules: Rotating Mining Drill Arm, Translucent Ore Silo, Loading Gantry Crane, Bottom Thruster Ring
-    const drillArmGroup = new THREE.Group();
-    drillArmGroup.position.y = -11.5;
-    for (let d = 0; d < 3; d++) {
-      const ang = (d * Math.PI * 2) / 3;
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.2, 1.4), darkTrussMat);
-      strut.position.set(Math.cos(ang) * 4.8, -1.2, Math.sin(ang) * 4.8);
-      strut.rotation.z = Math.cos(ang) * 0.22;
-      drillArmGroup.add(strut);
-
-      const drillHead = new THREE.Mesh(new THREE.ConeGeometry(1.3, 4.5, 6), steelMat);
-      drillHead.rotation.x = Math.PI;
-      drillHead.position.set(Math.cos(ang) * 4.2, -5.8, Math.sin(ang) * 4.2);
-      drillArmGroup.add(drillHead);
-    }
-    ptGroup.add(drillArmGroup);
-
-    // Translucent Energy/Ore Storage Silos (scale Y with stock level!)
-    const siloFillMat = new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.05,
-      roughness: 0.25,
-      metalness: 0.3,
-    });
-    const siloFills: THREE.Mesh[] = [];
-    for (const sx of [-7.5, 7.5]) {
-      const glassCage = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.05, 2.05, 11.2, 10),
-        new THREE.MeshBasicMaterial({
-          color: 0x94a3b8,
-          wireframe: true,
-          transparent: true,
-          opacity: 0.35,
-        }),
-      );
-      glassCage.position.set(sx, 1.5, 0);
-      ptGroup.add(glassCage);
-
-      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.65, 10.2, 10), siloFillMat);
-      fill.position.set(sx, -3.5, 0);
-      fill.scale.y = 0.08;
-      ptGroup.add(fill);
-      siloFills.push(fill);
-    }
-
-    // Upper Transport Shuttle Loading Gantry Crane
-    const gantryGroup = new THREE.Group();
-    gantryGroup.position.y = 19.5;
-    const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(14, 1.2, 2.2), darkTrussMat);
-    gantryGroup.add(gantryBeam);
-    const gantryLightMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
-    for (const sx of [-6.5, 6.5]) {
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.6, 0.9), gantryLightMat);
-      tip.position.set(sx, -1.2, 0);
-      gantryGroup.add(tip);
-    }
-    ptGroup.add(gantryGroup);
 
     const { gyroGroup, animate: coreAnimate } = resourceCore(
       ptGroup,
@@ -347,34 +207,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       stationState?: string,
     ) => {
       coreAnimate(time, contested);
-      const isActiveIndustrial =
-        stationState === 'mining' ||
-        stationState === 'refining' ||
-        stationState === 'loading' ||
-        stationState === 'dispatching';
-      drillArmGroup.rotation.y = time * (isActiveIndustrial ? 1.45 : 0.25);
-      gantryGroup.rotation.y =
-        stationState === 'loading' || stationState === 'dispatching'
-          ? Math.sin(time * 2.4) * 0.65
-          : time * 0.18;
-      const clampedStock = Math.max(0.06, Math.min(1, stockRatio));
-      for (const fill of siloFills) {
-        fill.scale.y = clampedStock;
-        fill.position.y = -3.5 + clampedStock * 5.1;
-      }
-      if (stationState === 'damaged') {
-        siloFillMat.emissive.setHex(0xef4444);
-        gantryLightMat.color.setHex(0xef4444);
-      } else if (stationState === 'repairing') {
-        siloFillMat.emissive.setHex(0x34d399);
-        gantryLightMat.color.setHex(0x34d399);
-      } else if (stationState === 'loading' || stationState === 'dispatching') {
-        siloFillMat.emissive.setHex(0xfbbf24);
-        gantryLightMat.color.setHex(0xfbbf24);
-      } else {
-        siloFillMat.emissive.setHex(0x38bdf8);
-        gantryLightMat.color.setHex(0x38bdf8);
-      }
+      archAnimate(time, contested, stockRatio, stationState);
     };
 
     // Capture Radius Boundary Ring
@@ -383,24 +216,17 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     ringMesh.position.y = -3.5;
     ptGroup.add(ringMesh);
 
-    // Vertical Holographic Beacon Beam (visible across entire interstellar sector)
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.92, 138, 8, 1, true), beaconMat);
+    // Vertical Holographic Beacon Beam (kept restrained so sculpted station skylines remain crisp!)
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.85, 132, 8, 1, true), beaconMat);
     ptGroup.add(beam);
 
-    // 4 Floating Armored Cover Bulkheads around the Resource Point
+    // Preserve exact 4 Armored Cover Bulkhead colliders around each station
     for (let i = 0; i < 4; i++) {
       const ang = (i * Math.PI) / 2 + Math.PI / 4;
       const dist = cfg.radius * 0.62;
       const bx = Math.cos(ang) * dist;
       const bz = Math.sin(ang) * dist;
       const by = i % 2 === 0 ? 4.5 : -4.5;
-
-      const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(12, 7.5, 3.2), steelMat);
-      bulkhead.position.set(bx, by, bz);
-      bulkhead.rotation.y = Math.atan2(-bx, -bz);
-      bulkhead.castShadow = true;
-      bulkhead.receiveShadow = true;
-      ptGroup.add(bulkhead);
 
       colliders.push({
         x: cfg.pos.x + bx,
@@ -641,12 +467,12 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       pt.coreMat.emissive.lerp(targetColor, Math.min(1, dt * 6));
       pt.coreMat.emissiveIntensity = locked ? 1.25 + Math.sin(elapsed * 5) * 0.25 : 0.85;
       pt.beaconMat.opacity = contested
-        ? 0.24 + Math.sin(elapsed * 8) * 0.08
+        ? 0.2 + Math.sin(elapsed * 8) * 0.06
         : locked
-          ? 0.3 + Math.sin(elapsed * 4) * 0.05
+          ? 0.24 + Math.sin(elapsed * 4) * 0.04
           : owner === 'neutral'
-            ? 0.14
-            : 0.22;
+            ? 0.1
+            : 0.17;
     }
 
     for (const s of destructibles) {

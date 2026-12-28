@@ -17,6 +17,8 @@ type Controls = {
   engine: StarlightEngine | null;
   collapsed: boolean;
   touchControlsActive?: boolean;
+  markersVisible?: boolean;
+  onToggleMarkers?: () => void;
   toggle: () => void;
   hangar: () => void;
   exit: () => void;
@@ -166,7 +168,17 @@ export function formatClock(seconds: number) {
   return [Math.floor(safe / 60), safe % 60].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
-export function FlightHud({ hud: h, engine, collapsed, touchControlsActive = false, toggle, hangar, exit }: Controls) {
+export function FlightHud({
+  hud: h,
+  engine,
+  collapsed,
+  touchControlsActive = false,
+  markersVisible = true,
+  onToggleMarkers,
+  toggle,
+  hangar,
+  exit,
+}: Controls) {
   const unit = getUnitSpec(h.chassisId);
   const remainClock = formatClock(h.timeRemainingSec);
   const mod = FORM_MODIFIERS[h.form];
@@ -553,13 +565,22 @@ export function FlightHud({ hud: h, engine, collapsed, touchControlsActive = fal
                 <kbd>V</kbd>
                 {h.cameraMode === 'first' ? '追尾' : '座舱'}
               </button>
+              {onToggleMarkers && (
+                <button
+                  onClick={onToggleMarkers}
+                  title="开关三维世界标点（按 N 隐藏标点，仅凭建筑天际线与航道灯门导航）"
+                >
+                  <kbd>N</kbd>
+                  {markersVisible ? '藏标点' : '显标点'}
+                </button>
+              )}
               <button onClick={() => engine?.toggleMute()}>
                 <kbd>M</kbd>
                 {h.muted ? '开声音' : '静音'}
               </button>
             </div>
             <small className="sg-keys">
-              WASD 移动 · 空格/C 升降 · Shift 加力 · Q 变形 · F 技能 · E 抢修 · R 散热 · 1-5/T 战术标记
+              WASD 移动 · 空格/C 升降 · Shift 加力 · Q 变形 · F 技能 · E 抢修 · R 散热 · N 标点开关 · 1-5/T 战术标记
             </small>
           </>
         )}
