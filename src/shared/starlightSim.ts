@@ -60,6 +60,7 @@ import {
   updateShuttlesSystem,
   updateStationsSystem,
 } from './starlight/simEconomy.ts';
+import { resolveArenaCollision, resolveMechSeparation } from './starlight/arenaCollision.ts';
 import {
   checkMissionProgressOnEventComplete,
   checkMissionProgressOnShuttleDelivered,
@@ -345,9 +346,15 @@ export class StarlightWarSim {
 
   private getTeamSpawn(team: StarlightTeam): Vec3Net {
     const base = team === 'blue' ? BLUE_CARRIER_POS : RED_CARRIER_POS;
-    const jitterX = (this.randFn() - 0.5) * 20;
-    const zOff = team === 'blue' ? -26 : 26;
-    return { x: base.x + jitterX, y: base.y + 4, z: base.z + zOff };
+    const jitterX = (this.randFn() - 0.5) * 16;
+    const zOff = team === 'blue' ? -48 : 48;
+    const pos: Vec3Net = { x: base.x + jitterX, y: base.y + 5.5, z: base.z + zOff };
+    resolveArenaCollision(pos, null, 2.5, {
+      shuttles: this.shuttles,
+      relays: this.relays,
+      activeEvent: this.activeEvent,
+    });
+    return pos;
   }
 
   private pushLog(text: string, tone: StarlightEventLogEntry['tone']): void {
@@ -860,6 +867,20 @@ export class StarlightWarSim {
     updateShuttlesSystem(this.ctx, dt);
     updateCratesSystem(this.ctx, dt);
     updateDynamicEventsSystem(this.ctx, dt);
+    // Keep even stationary/idling players clear of moving shuttles, relays, and active event cores
+    const allPlayers = Array.from(this.players.values());
+    for (const p of allPlayers) {
+      if (!p.connected || !p.alive) continue;
+      resolveArenaCollision(p.position, p.velocity, 2.3, {
+        shuttles: this.shuttles,
+        relays: this.relays,
+        activeEvent: this.activeEvent,
+      });
+      resolveMechSeparation(p.position, p.velocity, allPlayers, p.id, 2.3, 2.3);
+      if (this.enableAi) {
+        resolveMechSeparation(p.position, p.velocity, this.aiDirector.units, p.id, 2.3, 2.3);
+      }
+    }
     updateSensorsAndVisibilitySystem(this.ctx);
     updateTacticalMissionsSystem(this.ctx, dt);
     this.updatePingsAndBroadcasts(dt);
@@ -925,6 +946,7 @@ export class StarlightWarSim {
       matchTime: this.matchTime,
       stations: this.stations,
       shuttles: this.shuttles,
+      relays: this.relays,
       crates: this.crates,
       activeEvent: this.activeEvent,
       blueEnergy: this.factions.blue.bankedEnergy,

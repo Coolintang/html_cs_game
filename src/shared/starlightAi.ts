@@ -4,13 +4,15 @@ import type {
   AiFsmState,
   AiUnitNet,
   CargoCrateNet,
+  DeployableRelayNet,
   DynamicEventNet,
   ResourceStationNet,
   StarlightTeam,
   StarlightUnitId,
   TransportShuttleNet,
   Vec3Net,
-} from './starlightProtocol';
+} from './starlightProtocol.ts';
+import { resolveArenaCollision, resolveMechSeparation } from './starlight/arenaCollision.ts';
 
 export interface AiCombatTarget {
   id: string;
@@ -26,6 +28,7 @@ export interface AiContext {
   matchTime: number;
   stations: ResourceStationNet[];
   shuttles: TransportShuttleNet[];
+  relays?: DeployableRelayNet[];
   crates: CargoCrateNet[];
   activeEvent: DynamicEventNet | null;
   blueEnergy: number;
@@ -198,9 +201,10 @@ export class StarlightAiDirector {
         const spec = ARCHETYPE_SPECS[entry.archetype];
         const spawn: Vec3Net = {
           x: base.x + (idx - 1.5) * 28,
-          y: base.y + 8,
-          z: base.z + (team === 'blue' ? -40 : 40),
+          y: base.y + 10,
+          z: base.z + (team === 'blue' ? -48 : 48),
         };
+        resolveArenaCollision(spawn, null, 2.5);
         this.units.push({
           id: `ai-${team}-${entry.archetype}-${idx + 1}`,
           name: `${prefix}${entry.code}`,
@@ -288,10 +292,15 @@ export class StarlightAiDirector {
           u.shield = u.maxShield;
           u.state = 'regroup';
           u.position = {
-            x: base.x + (this.rand() - 0.5) * 60,
-            y: base.y + 8,
-            z: base.z + (u.team === 'blue' ? -42 : 42),
+            x: base.x + (this.rand() - 0.5) * 52,
+            y: base.y + 10,
+            z: base.z + (u.team === 'blue' ? -48 : 48),
           };
+          resolveArenaCollision(u.position, null, 2.5, {
+            shuttles: ctx.shuttles,
+            relays: ctx.relays,
+            activeEvent: ctx.activeEvent,
+          });
           u.waypoint = { ...u.position };
         }
         continue;
@@ -311,12 +320,18 @@ export class StarlightAiDirector {
       const dy = u.waypoint.y - u.position.y;
       const dz = u.waypoint.z - u.position.z;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const lockedTarget =
+        u.targetId && u.targetKind && u.state !== 'retreat'
+          ? ctx.targets.find((t) => t.id === u.targetId && t.kind === u.targetKind && t.hp > 0 && t.team !== u.team)
+          : undefined;
       if (d > 4) {
         const moveStep = Math.min(d, spec.speed * dt);
         u.position.x = clamp(u.position.x + (dx / d) * moveStep, -820, 820);
         u.position.y = clamp(u.position.y + (dy / d) * moveStep, -210, 240);
         u.position.z = clamp(u.position.z + (dz / d) * moveStep, -820, 820);
-        u.yaw = Math.atan2(-dx, -dz);
+        if (!lockedTarget) {
+          u.yaw = Math.atan2(-dx, -dz);
+        }
       }
 
       // Evasive lateral weave for Elite/Ace when attacking or retreating
@@ -325,24 +340,47 @@ export class StarlightAiDirector {
         u.position.x = clamp(u.position.x + Math.cos(u.yaw) * lateral * u.strafeSign, -820, 820);
       }
 
-      // Execute combat shot if target is locked and in range
-      if (u.targetId && u.targetKind && u.fireCooldown <= 0 && u.state !== 'retreat') {
-        const target = ctx.targets.find((t) => t.id === u.targetId && t.kind === u.targetKind);
-        if (target && target.hp > 0 && target.team !== u.team) {
-          const dist = dist3(u.position, target.position);
-          const effectiveRange = target.kind === 'player' ? Math.min(spec.range, 168) : spec.range;
-          if (dist <= effectiveRange) {
-            u.yaw = Math.atan2(-(target.position.x - u.position.x), -(target.position.z - u.position.z));
-            u.fireCooldown = tuning.reactionFireDelay * (u.archetype === 'assault' ? 0.85 : 1.0);
-            const hitRoll = this.rand();
-            const rangeFalloff = clamp(1 - (dist / effectiveRange) * 0.28, 0.48, 1);
-            const didHit = hitRoll <= tuning.accuracy * rangeFalloff;
-            ctx.onAiFire?.(u, target.position, target.kind, target.id, didHit);
-            if (didHit) {
-              const dmg =
-                target.kind === 'player' ? Math.max(4, Math.round(spec.damage * 0.65)) : spec.damage;
-              ctx.onAiDamage(u, target.kind, target.id, dmg);
-            }
+      // Keep AI mechs outside carriers, stations, cover asteroids, shuttles, relays, event cores, and peer mechs
+      resolveArenaCollision(u.position, null, 2.3, {
+        shuttles: ctx.shuttles,
+        relays: ctx.relays,
+        activeEvent: ctx.activeEvent,
+      });
+      resolveMechSeparation(u.position, null, this.units, u.id, 2.3, 2.3);
+      for (let ti = 0; ti < ctx.targets.length; ti++) {
+        const tgt = ctx.targets[ti];
+        if (tgt.kind !== 'player' || tgt.hp <= 0) continue;
+        const px = u.position.x - tgt.position.x;
+        const py = u.position.y - tgt.position.y;
+        const pz = u.position.z - tgt.position.z;
+        const distSq = px * px + py * py + pz * pz;
+        const minD = 4.6;
+        if (distSq < minD * minD && distSq > 1e-6) {
+          const dist = Math.sqrt(distSq);
+          const push = minD - dist;
+          u.position.x += (px / dist) * push;
+          u.position.y += (py / dist) * push;
+          u.position.z += (pz / dist) * push;
+        }
+      }
+
+      // Keep stable heading toward locked combat target & fire when cooldown permits
+      if (lockedTarget) {
+        const dist = dist3(u.position, lockedTarget.position);
+        const effectiveRange = lockedTarget.kind === 'player' ? Math.min(spec.range, 168) : spec.range;
+        if (dist <= effectiveRange + 35) {
+          u.yaw = Math.atan2(-(lockedTarget.position.x - u.position.x), -(lockedTarget.position.z - u.position.z));
+        }
+        if (u.fireCooldown <= 0 && dist <= effectiveRange) {
+          u.fireCooldown = tuning.reactionFireDelay * (u.archetype === 'assault' ? 0.85 : 1.0);
+          const hitRoll = this.rand();
+          const rangeFalloff = clamp(1 - (dist / effectiveRange) * 0.28, 0.48, 1);
+          const didHit = hitRoll <= tuning.accuracy * rangeFalloff;
+          ctx.onAiFire?.(u, lockedTarget.position, lockedTarget.kind, lockedTarget.id, didHit);
+          if (didHit) {
+            const dmg =
+              lockedTarget.kind === 'player' ? Math.max(4, Math.round(spec.damage * 0.65)) : spec.damage;
+            ctx.onAiDamage(u, lockedTarget.kind, lockedTarget.id, dmg);
           }
         }
       }
@@ -400,9 +438,9 @@ export class StarlightAiDirector {
           u.targetId = null;
           u.targetKind = null;
           u.waypoint = {
-            x: friendlyBase.x + (u.strafeSign * 26),
-            y: friendlyBase.y + 10,
-            z: friendlyBase.z + (team === 'blue' ? -24 : 24),
+            x: friendlyBase.x + u.strafeSign * 22,
+            y: friendlyBase.y + 12,
+            z: friendlyBase.z + (team === 'blue' ? -52 : 52),
           };
           continue;
         }
@@ -515,9 +553,9 @@ export class StarlightAiDirector {
           const distToSt = dist3(u.position, targetStation.position);
           u.assignedStationId = targetStation.id;
           u.waypoint = {
-            x: targetStation.position.x + u.strafeSign * 26,
-            y: targetStation.position.y + 10,
-            z: targetStation.position.z + (team === 'blue' ? 20 : -20),
+            x: targetStation.position.x + u.strafeSign * 30,
+            y: targetStation.position.y + 16,
+            z: targetStation.position.z + (team === 'blue' ? 28 : -28),
           };
           if (closestEnemy && closestEnemy.dist <= spec.range) {
             u.state = 'attack';
@@ -543,10 +581,16 @@ export class StarlightAiDirector {
           u.state = 'defend';
           u.targetId = closestEnemy.target.id;
           u.targetKind = closestEnemy.target.kind;
+          const midX = (guardStation.position.x + closestEnemy.target.position.x) * 0.5;
+          const midZ = (guardStation.position.z + closestEnemy.target.position.z) * 0.5;
+          const offX = midX - guardStation.position.x;
+          const offZ = midZ - guardStation.position.z;
+          const offDist = Math.hypot(offX, offZ);
+          const safeScale = offDist > 0.1 && offDist < 34 ? 34 / offDist : 1;
           u.waypoint = {
-            x: (guardStation.position.x + closestEnemy.target.position.x) * 0.5,
-            y: guardStation.position.y + 16,
-            z: (guardStation.position.z + closestEnemy.target.position.z) * 0.5,
+            x: guardStation.position.x + (offDist > 0.1 ? offX * safeScale : u.strafeSign * 34),
+            y: guardStation.position.y + 18,
+            z: guardStation.position.z + (offDist > 0.1 ? offZ * safeScale : 24),
           };
           if (u.alertCooldown <= 0) {
             u.alertCooldown = 16;

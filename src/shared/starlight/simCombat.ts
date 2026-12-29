@@ -19,6 +19,7 @@ import {
 import { clamp, dist3, intersectRaySphere, normalizeVec3 } from './simMath.ts';
 import { destroyShuttleAndDropCrateAction } from './simEconomy.ts';
 import { checkMissionProgressOnRepair } from './simEvents.ts';
+import { resolveArenaCollision, resolveMechSeparation } from './arenaCollision.ts';
 
 /**
  * Authoritative movement, dual heat, cooling vent, and boundary integration from player intent.
@@ -142,6 +143,20 @@ export function applyPlayerInputAction(
     -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
     STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
   );
+
+  // Authoritative obstacle, station, carrier, shuttle, and mech-to-mech collision resolution
+  resolveArenaCollision(p.position, p.velocity, 2.3, {
+    shuttles: ctx.shuttles,
+    relays: ctx.relays,
+    activeEvent: ctx.activeEvent,
+  });
+  resolveMechSeparation(p.position, p.velocity, Array.from(ctx.players.values()), p.id, 2.3, 2.3);
+  if (ctx.enableAi) {
+    resolveMechSeparation(p.position, p.velocity, ctx.aiDirector.units, p.id, 2.3, 2.3);
+  }
+  p.position.x = clamp(p.position.x, -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ, STARLIGHT_MATCH_DEFAULTS.worldBoundXZ);
+  p.position.y = clamp(p.position.y, STARLIGHT_MATCH_DEFAULTS.worldBoundYMin, STARLIGHT_MATCH_DEFAULTS.worldBoundYMax);
+  p.position.z = clamp(p.position.z, -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ, STARLIGHT_MATCH_DEFAULTS.worldBoundXZ);
 
   if (canBoost) {
     p.chassisHeat = clamp(p.chassisHeat + 23 * mod.heatGenMult * dt, 0, 100);

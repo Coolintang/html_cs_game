@@ -60,6 +60,12 @@ import {
   classifyHitFeedbackKind,
   isEnemyDetected as checkEnemyDetected,
 } from './engine/StarlightHudProjector';
+import {
+  resolveArenaCollision,
+  resolveCameraObstruction,
+  resolveMechSeparation,
+  type SphereSolid,
+} from '../../shared/starlight/arenaCollision';
 
 const BEST_SCORE_STORAGE_KEY = 'saltline_starlight_guard_best_score_v1';
 const PLAYER_NAME_STORAGE_KEY = 'saltline_starlight_guard_player_name_v1';
@@ -73,8 +79,10 @@ const _vForward = new THREE.Vector3();
 const _vRight = new THREE.Vector3();
 const _vUp = new THREE.Vector3(0, 1, 0);
 const _vCamTarget = new THREE.Vector3();
+const _vCamResolved = new THREE.Vector3();
 const _vLookAt = new THREE.Vector3();
 const _vProj = new THREE.Vector3();
+const _vLockedPoint = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -148,7 +156,10 @@ export class StarlightEngine {
   private pendingUnitUntil = 0;
   private ownedUnits: UnitChassisId[] = ['aegis-mk1', 'exoskeleton-ex09'];
   private form: UnitForm = 'mecha';
+  private pendingTransformTarget: UnitForm | null = null;
+  private pendingTransformUntil = 0;
   private morphT = 0;
+  private destructibleSolidScratch: SphereSolid[] = [];
   private cameraMode: CameraMode = 'third';
   private playerRig!: TransformableUnitRig;
   private playerPos = new THREE.Vector3(0, 12, 268);
@@ -777,7 +788,7 @@ export class StarlightEngine {
             this.camCurrentLook.z += dz;
             this.reconcileError.set(0, 0, 0);
             this.predictedHistory.length = 0;
-          } else if (errDist > 1.4) {
+          } else if (errDist > 1.8) {
             // Queue smooth per-frame correction applied inside updatePlayer(dt)
             this.reconcileError.set(errX, errY, errZ);
           } else {
@@ -818,7 +829,19 @@ export class StarlightEngine {
         this.chassisHeat += (me.chassisHeat - this.chassisHeat) * 0.35;
       }
       this.chassisOverheated = me.chassisOverheated;
-      this.form = me.form;
+      if (
+        this.pendingTransformTarget &&
+        (me.form === this.pendingTransformTarget ||
+          (nowPerf >= this.pendingTransformUntil && me.transformPhase === 'idle'))
+      ) {
+        this.pendingTransformTarget = null;
+        this.pendingTransformUntil = 0;
+      }
+      const awaitingTransformAck =
+        this.pendingTransformTarget !== null && nowPerf < this.pendingTransformUntil;
+      if (!awaitingTransformAck) {
+        this.form = me.form;
+      }
       this.transformPhase = me.transformPhase;
       this.transformCooldown = me.transformCooldown;
       this.credits = me.credits;
@@ -1231,8 +1254,8 @@ export class StarlightEngine {
 
   private respawnPlayerImmediate(): void {
     const base = this.getFriendlyBasePos();
-    const inwardZ = this.playerTeam === 'blue' ? -15 : 15;
-    this.playerPos.set(base.x, base.y + 1.5, base.z + inwardZ);
+    const inwardZ = this.playerTeam === 'blue' ? -48 : 48;
+    this.playerPos.set(base.x, base.y + 5.5, base.z + inwardZ);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = this.playerTeam === 'blue' ? 0 : Math.PI;
     this.playerPitch = 0;
@@ -1296,6 +1319,8 @@ export class StarlightEngine {
     const nextForm: UnitForm = this.form === 'mecha' ? 'ship' : 'mecha';
     const role = UNIT_ROLE_MAP[this.chassisId];
     this.form = nextForm;
+    this.pendingTransformTarget = nextForm;
+    this.pendingTransformUntil = performance.now() + 1200;
     this.transformPhase = 'entering';
     this.transformTimer = role === 'skirmisher' ? 0.24 : 0.45;
     this.transformCooldown = role === 'skirmisher' ? 1.05 : 2.1;
@@ -1702,40 +1727,37 @@ export class StarlightEngine {
   }
 
   private resolveSphereColliders(pos: THREE.Vector3, vel: THREE.Vector3, unitRadius: number): void {
-    const pushFromSphere = (cx: number, cy: number, cz: number, cr: number) => {
-      const dx = pos.x - cx;
-      const dy = pos.y - cy;
-      const dz = pos.z - cz;
-      const minD = cr + unitRadius;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq < minD * minD && distSq > 0.0001) {
-        const dist = Math.sqrt(distSq);
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const nz = dz / dist;
-        const push = minD - dist;
-        pos.x += nx * push;
-        pos.y += ny * push;
-        pos.z += nz * push;
-        const vn = vel.x * nx + vel.y * ny + vel.z * nz;
-        if (vn < 0) {
-          vel.x -= nx * vn * 1.2;
-          vel.y -= ny * vn * 1.2;
-          vel.z -= nz * vn * 1.2;
-        }
-      }
-    };
-
-    const cols = this.arena.colliders;
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      pushFromSphere(c.x, c.y, c.z, c.radius);
-    }
     const structs = this.arena.destructibles;
+    let activeCount = 0;
     for (let i = 0; i < structs.length; i++) {
       const s = structs[i];
       if (!s.alive) continue;
-      pushFromSphere(s.position.x, s.position.y, s.position.z, s.radius);
+      let slot = this.destructibleSolidScratch[activeCount];
+      if (!slot) {
+        slot = { x: s.position.x, y: s.position.y, z: s.position.z, r: s.radius };
+        this.destructibleSolidScratch[activeCount] = slot;
+      } else {
+        slot.x = s.position.x;
+        slot.y = s.position.y;
+        slot.z = s.position.z;
+        slot.r = s.radius;
+      }
+      activeCount++;
+    }
+    this.destructibleSolidScratch.length = activeCount;
+
+    // Unified static + dynamic collision identical to server (carriers, stations, asteroids, shuttles, relays, events, destructibles)
+    resolveArenaCollision(pos, vel, unitRadius, {
+      shuttles: this.simSnap?.shuttles,
+      relays: this.simSnap?.relays,
+      activeEvent: this.simSnap?.activeEvent,
+      extraSpheres: this.destructibleSolidScratch,
+    });
+    if (this.simSnap) {
+      resolveMechSeparation(pos, vel, this.simSnap.players, this.net.playerId, unitRadius, 2.3);
+      if (this.simSnap.aiUnits) {
+        resolveMechSeparation(pos, vel, this.simSnap.aiUnits, this.net.playerId, unitRadius, 2.3);
+      }
     }
 
     // Soft interstellar orbital sector bounds
@@ -1901,9 +1923,9 @@ export class StarlightEngine {
 
     const curSpeed = this.playerVel.length();
     if (curSpeed > targetMaxSpeed) {
-      this.playerVel.multiplyScalar(
-        THREE.MathUtils.damp(curSpeed, targetMaxSpeed, 5.5, dt) / curSpeed,
-      );
+      const dampedSpd = THREE.MathUtils.damp(curSpeed, targetMaxSpeed, 5.5, dt);
+      const clampedSpd = Math.min(dampedSpd, targetMaxSpeed * 1.15);
+      this.playerVel.multiplyScalar(clampedSpd / curSpeed);
     }
 
     // Apply displacement + smooth per-frame server reconciliation (camera moves in lockstep -> zero flicker!)
@@ -2010,9 +2032,12 @@ export class StarlightEngine {
         .addScaledVector(_vUp, camUp)
         .addScaledVector(_vRight, 2.25 * Math.min(1, this.camera.aspect) * (1 - this.morphT * 0.85));
 
-      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _vCamTarget.x, 12, dt);
-      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _vCamTarget.y, 12, dt);
-      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _vCamTarget.z, 12, dt);
+      // Prevent third-person camera from clipping into carrier decks, station bulkheads, or asteroids
+      const camObstructed = resolveCameraObstruction(this.playerPos, _vCamTarget, _vCamResolved, 0.85, 3.6);
+      const camDamp = camObstructed ? 24 : 12;
+      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _vCamResolved.x, camDamp, dt);
+      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _vCamResolved.y, camDamp, dt);
+      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _vCamResolved.z, camDamp, dt);
       this.camera.position.copy(this.camCurrentPos);
 
       _vLookAt.copy(this.playerPos).addScaledVector(_vForward, 58);
@@ -2091,11 +2116,11 @@ export class StarlightEngine {
             if (hintKind && hintId) {
               targetHintKind = hintKind;
               targetHintId = hintId;
-              lockedPoint = new THREE.Vector3(wx, wy, wz);
+              lockedPoint = _vLockedPoint.set(wx, wy, wz);
             } else {
               targetHintKind = undefined;
               targetHintId = undefined;
-              lockedPoint = new THREE.Vector3(wx, wy, wz);
+              lockedPoint = _vLockedPoint.set(wx, wy, wz);
             }
           }
         }
@@ -2932,17 +2957,18 @@ export class StarlightEngine {
       this.vfx.update(dt);
       this.updateControlPoints(dt);
 
-      // Keep shadow frustum centered near player with light-space texel snapping (eliminates armor shadow shimmer while moving)
+      // Keep shadow frustum centered near player with light-space texel snapping (eliminates shadow shimmer while moving)
       const shadowTexel = (2 * 85) / 1024;
       const projR = Math.round(this.playerPos.dot(this.sunRight) / shadowTexel) * shadowTexel;
       const projU = Math.round(this.playerPos.dot(this.sunUp) / shadowTexel) * shadowTexel;
-      const projF = this.playerPos.dot(KEY_DIRECTION);
+      const projF = Math.round(this.playerPos.dot(KEY_DIRECTION) / shadowTexel) * shadowTexel;
       _v1
         .set(0, 0, 0)
         .addScaledVector(this.sunRight, projR)
         .addScaledVector(this.sunUp, projU)
         .addScaledVector(KEY_DIRECTION, projF);
       this.sunLight.target.position.copy(_v1);
+      this.sunLight.target.updateMatrixWorld();
       this.sunLight.position.copy(_v1).addScaledVector(KEY_DIRECTION, 180);
 
       // Compute station stock ratios and operational states for industrial 3D visuals
@@ -2960,7 +2986,7 @@ export class StarlightEngine {
       // Stream authoritative player input intent at 30Hz & record predicted pos for latency-compensated reconciliation
       this.netStateAccum += dt;
       if (this.phase === 'playing' && this.netStateAccum >= 0.033) {
-        const inputDt = this.netStateAccum;
+        const inputDt = Math.min(0.12, this.netStateAccum);
         this.netStateAccum = 0;
         const ventNow = this.pendingVent;
         this.pendingVent = false;

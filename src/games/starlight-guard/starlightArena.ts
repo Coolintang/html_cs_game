@@ -76,6 +76,7 @@ const COLOR_NEUTRAL = new THREE.Color(0x94a3b8);
 const COLOR_BLUE = new THREE.Color(0x38bdf8);
 const COLOR_RED = new THREE.Color(0xf43f5e);
 const COLOR_CONTEST = new THREE.Color(0xfbbf24);
+const COLOR_DAMAGED = new THREE.Color(0xef4444);
 
 export function buildStarlightArena(textures: StarlightTexturePack): StarlightArenaResult {
   const group = new THREE.Group();
@@ -457,7 +458,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       pt.animate(elapsed, contested, pointStockRatios?.[pt.id] ?? 0, stState);
       const targetColor =
         stState === 'damaged'
-          ? new THREE.Color(0xef4444)
+          ? COLOR_DAMAGED
           : contested
             ? COLOR_CONTEST
             : owner === 'blue'

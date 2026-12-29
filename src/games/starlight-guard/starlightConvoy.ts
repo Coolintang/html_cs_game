@@ -24,6 +24,7 @@ interface ShuttleVisual {
   id: string;
   team: 'blue' | 'red';
   group: THREE.Group;
+  basePos: THREE.Vector3;
   targetPos: THREE.Vector3;
   currentYaw: number;
   currentPitch: number;
@@ -104,9 +105,12 @@ interface RemotePilotVisual {
   team: 'blue' | 'red';
   rig: TransformableUnitRig;
   targetPos: THREE.Vector3;
+  currentYaw: number;
+  currentPitch: number;
   targetYaw: number;
   targetPitch: number;
   morphT: number;
+  isHighDetail: boolean;
   shieldDome: THREE.Mesh;
   markRing: THREE.Mesh;
 }
@@ -120,9 +124,11 @@ interface AiUnitVisual {
   rigAce?: TransformableUnitRig;
   rigTrooper?: SpaceTrooperRig;
   targetPos: THREE.Vector3;
+  currentYaw: number;
   targetYaw: number;
   targetPitch: number;
   morphT: number;
+  isHighDetail: boolean;
   markRing: THREE.Mesh;
 }
 
@@ -499,6 +505,7 @@ export class StarlightConvoyVisuals {
       id: sh.id,
       team: sh.team,
       group: g,
+      basePos: new THREE.Vector3(sh.position.x, sh.position.y, sh.position.z),
       targetPos: new THREE.Vector3(sh.position.x, sh.position.y, sh.position.z),
       currentYaw: initialPose.yaw,
       currentPitch: initialPose.pitch,
@@ -628,9 +635,12 @@ export class StarlightConvoyVisuals {
       team: p.team,
       rig,
       targetPos: new THREE.Vector3(p.position.x, p.position.y, p.position.z),
+      currentYaw: p.yaw,
+      currentPitch: p.pitch,
       targetYaw: p.yaw,
       targetPitch: p.pitch,
       morphT: p.form === 'ship' ? 1 : 0,
+      isHighDetail: true,
       shieldDome,
       markRing,
     };
@@ -673,9 +683,11 @@ export class StarlightConvoyVisuals {
       rigAce,
       rigTrooper,
       targetPos: new THREE.Vector3(ai.position.x, ai.position.y, ai.position.z),
+      currentYaw: ai.yaw,
       targetYaw: ai.yaw,
       targetPitch: 0,
       morphT: ai.state === 'retreat' || ai.state === 'regroup' ? 1 : 0,
+      isHighDetail: true,
       markRing,
     };
   }
@@ -688,6 +700,8 @@ export class StarlightConvoyVisuals {
     cameraPosition: THREE.Vector3,
   ): void {
     const detailRangeSq = (this.quality === 'low' ? 65 : this.quality === 'high' ? 155 : 105) ** 2;
+    const detailOffSq = detailRangeSq * 1.38;
+    const orientBlend = 1 - Math.exp(-12 * Math.max(0.001, dt));
     // Animate distant capital fleet subtle orbital hover
     if (this.fleetGroup.visible) {
       for (const s of this.fleetShips) {
@@ -711,14 +725,14 @@ export class StarlightConvoyVisuals {
       vis.targetYaw = desired.yaw;
       vis.targetPitch = desired.pitch;
 
-      if (vis.group.position.distanceToSquared(vis.targetPos) > 90 * 90) {
+      if (vis.basePos.distanceToSquared(vis.targetPos) > 90 * 90) {
         // Large snap (e.g. reconnect / teleport): jump cleanly without sweeping through geometry
-        vis.group.position.copy(vis.targetPos);
+        vis.basePos.copy(vis.targetPos);
         vis.currentYaw = vis.targetYaw;
         vis.currentPitch = vis.targetPitch;
         vis.currentRoll = 0;
       } else {
-        vis.group.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        vis.basePos.lerp(vis.targetPos, Math.min(1, dt * 10));
         const yawErr = wrapAngle(vis.targetYaw - vis.currentYaw);
         const yawBlend = 1 - Math.exp(-8.5 * Math.max(0.001, dt));
         vis.currentYaw = wrapAngle(vis.currentYaw + yawErr * yawBlend);
@@ -734,8 +748,9 @@ export class StarlightConvoyVisuals {
         vis.currentRoll += (targetRoll - vis.currentRoll) * rollBlend;
       }
 
+      const hoverBob = Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.05;
+      vis.group.position.set(vis.basePos.x, vis.basePos.y + hoverBob, vis.basePos.z);
       vis.group.rotation.set(vis.currentPitch, vis.currentYaw, vis.currentRoll, 'YXZ');
-      vis.group.position.y += Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.05;
 
       const shieldActive = sh.shieldedByUnit || sh.shield > 0;
       vis.shieldMesh.visible = shieldActive;
@@ -830,10 +845,20 @@ export class StarlightConvoyVisuals {
       vis.rig.root.visible = p.alive;
       if (!p.alive) continue;
       vis.targetPos.set(p.position.x, p.position.y, p.position.z);
-      vis.rig.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
-      vis.rig.root.rotation.set(p.pitch * 0.45, p.yaw, 0, 'YXZ');
+      if (vis.rig.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
+        vis.rig.root.position.copy(vis.targetPos);
+        vis.currentYaw = p.yaw;
+        vis.currentPitch = p.pitch;
+      } else {
+        vis.rig.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(p.yaw - vis.currentYaw) * orientBlend);
+        vis.currentPitch += (p.pitch - vis.currentPitch) * orientBlend;
+      }
+      vis.rig.root.rotation.set(vis.currentPitch * 0.45, vis.currentYaw, 0, 'YXZ');
       const targetMorph = p.form === 'ship' ? 1 : 0;
       vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
+      const distSq = vis.rig.root.position.distanceToSquared(cameraPosition);
+      vis.isHighDetail = vis.isHighDetail ? distSq < detailOffSq : distSq < detailRangeSq;
       vis.rig.applyMorph(
         vis.morphT,
         elapsed,
@@ -847,7 +872,7 @@ export class StarlightConvoyVisuals {
         p.shieldDomeUntil > snap.matchTime ? (p.team === 'blue' ? BLUE_HEX : RED_HEX) : null,
         p.firing,
       );
-      vis.rig.setDetail(vis.rig.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
+      vis.rig.setDetail(vis.isHighDetail, vis.morphT);
       vis.rig.updateTemperature(p.weaponHeat / 100, p.chassisHeat / 100, 0);
       vis.shieldDome.visible = p.shieldDomeUntil > snap.matchTime;
       vis.markRing.visible = p.markedUntil > snap.matchTime;
@@ -875,14 +900,18 @@ export class StarlightConvoyVisuals {
       vis.targetPos.set(ai.position.x, ai.position.y, ai.position.z);
       if (vis.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
         vis.root.position.copy(vis.targetPos);
+        vis.currentYaw = ai.yaw;
       } else {
         vis.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(ai.yaw - vis.currentYaw) * orientBlend);
       }
-      vis.root.rotation.set(0, ai.yaw, 0, 'YXZ');
+      vis.root.rotation.set(0, vis.currentYaw, 0, 'YXZ');
       if (vis.rigAce) {
         const isCruising = ai.state === 'retreat' || ai.state === 'regroup' || ai.state === 'escort';
         const targetMorph = isCruising ? 1 : 0;
         vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
+        const distSq = vis.root.position.distanceToSquared(cameraPosition);
+        vis.isHighDetail = vis.isHighDetail ? distSq < detailOffSq : distSq < detailRangeSq;
         vis.rigAce.applyMorph(
           vis.morphT,
           elapsed,
@@ -896,7 +925,7 @@ export class StarlightConvoyVisuals {
           ai.markedUntil > snap.matchTime ? VIOLET_HEX : null,
           ai.state === 'attack' || ai.state === 'defend',
         );
-        vis.rigAce.setDetail(vis.root.position.distanceToSquared(cameraPosition) < detailRangeSq, vis.morphT);
+        vis.rigAce.setDetail(vis.isHighDetail, vis.morphT);
       } else if (vis.rigTrooper) {
         const fl = 0.78 + Math.sin(elapsed * 26 + ai.position.x) * 0.22;
         vis.rigTrooper.plumeL.scale.set(1, fl, 1);
