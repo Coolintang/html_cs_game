@@ -55,6 +55,7 @@ import { StarlightVfxPool } from './engine/StarlightVfxPool';
 import {
   buildProjectedMarkers as projectHudMarkers,
   buildRadarBlips as projectRadarBlips,
+  classifyHitFeedbackKind,
   isEnemyDetected as checkEnemyDetected,
 } from './engine/StarlightHudProjector';
 
@@ -244,7 +245,7 @@ export class StarlightEngine {
   private traitMessage = '';
   private traitUntil = 0;
   private hitFlash = 0;
-  private hitKind: 'normal' | 'critical' | 'guarded' | null = null;
+  private hitKind: 'normal' | 'trait' | 'critical' | 'guarded' | null = null;
   private damageFlash = 0;
   private damageDir = { front: 0, back: 0, left: 0, right: 0 };
   private damageAngleRad: number | null = null;
@@ -537,12 +538,8 @@ export class StarlightEngine {
     } else {
       this.traitUntil = 0;
     }
-    this.hitKind = receipt.guarded
-      ? 'guarded'
-      : receipt.critical || Boolean(receipt.trait)
-        ? 'critical'
-        : 'normal';
-    this.hitFlash = receipt.guarded ? 0.72 : receipt.critical ? 1.0 : 0.85;
+    this.hitKind = classifyHitFeedbackKind(receipt);
+    this.hitFlash = receipt.guarded ? 0.72 : receipt.critical ? 1.0 : receipt.trait ? 0.9 : 0.85;
     this.audio.playHitMarker(receipt.destroyed, receipt.critical);
     // Spawn authoritative hit burst at target world position when available
     if (receipt.targetKind && receipt.targetId && this.simSnap) {
@@ -2635,6 +2632,8 @@ export class StarlightEngine {
       arena: this.arena,
       friendlyBasePos: this.getFriendlyBasePos(),
       simSnap: this.simSnap,
+      viewportWidth: this.renderer.domElement.clientWidth || window.innerWidth || 1366,
+      viewportHeight: this.renderer.domElement.clientHeight || window.innerHeight || 768,
     };
   }
 

@@ -6,20 +6,23 @@ import type { StarlightTexturePack } from './starlightModels';
 type Vec3Tuple = [number, number, number];
 type LoftRow = [y: number, rx: number, rz: number, xOff?: number, zOff?: number];
 
-// Shared architectural palette: bright studio ceramic for sunlit edges, cool titanium mid-tones,
-// deep basalt-navy structural interior, and reserved industrial amber / faction accents.
+// Shared architectural palette: disciplined deep-space contrast.
+// Basalt-navy structural skeleton stays dark; cool titanium frames mid-scale trusses;
+// segmented matte-satin ceramic catches key light on beveled edges; industrial amber &
+// faction hues are reserved for docking locks, operational cues, and allegiance.
 export const ARCH_PALETTE = {
-  ceramic: 0xe2ebf5,
-  ceramicWarm: 0xd6dfe8,
-  titanium: 0x7b93b0,
-  slate: 0x3b4c63,
-  basalt: 0x182334,
-  amber: 0xf29f3d,
-  amberDark: 0xb46924,
+  ceramic: 0xdde6ef,
+  ceramicWarm: 0xc9d5e0,
+  titanium: 0x6f86a1,
+  slate: 0x33445a,
+  basalt: 0x162030,
+  deepCore: 0x101826,
+  amber: 0xe89436,
+  amberDark: 0xa65f1e,
   cobalt: 0x2659c2,
-  crimson: 0xd63356,
-  solar: 0x1d3b7a,
-  oreRock: 0x4b4342,
+  crimson: 0xd13254,
+  solar: 0x1a356d,
+  oreRock: 0x453e3d,
 } as const;
 
 type BucketKey = 'ceramic' | 'metal' | 'emissive' | 'accent';
@@ -27,8 +30,10 @@ type BucketKey = 'ceramic' | 'metal' | 'emissive' | 'accent';
 /**
  * High-efficiency procedural sci-fi architectural geometry foundry.
  * Merges static structural sub-meshes into at most 4 draw calls per site
- * (ceramic outer armor, dark titanium/steel inner truss, faction accent metal, and live emissive channel)
- * with directional bevel shading in vertex colors so edges stay crisp against deep space and backlight.
+ * (ceramic outer armor, dark titanium/steel inner truss, faction/industrial accent metal,
+ * and live emissive channel) with directional bevel shading in vertex colors so edges
+ * remain legible in deep space, backlight, and unlit gray-box views.
+ * Never emits InstancedMesh or multi-material arrays so geometry audits remain exact.
  */
 export class SpaceFoundry {
   private buckets: Record<BucketKey, THREE.BufferGeometry[]> = {
@@ -56,15 +61,18 @@ export class SpaceFoundry {
     const geo = raw.index ? raw.toNonIndexed() : raw.clone();
     geo.applyMatrix4(this.pose.matrix);
     if (this.pose.matrix.determinant() < 0) {
-      // Fix winding order when mirroring across negative scale
       const posAttr = geo.attributes.position;
       const normAttr = geo.attributes.normal;
       for (let i = 0; i < posAttr.count; i += 3) {
-        const px = posAttr.getX(i), py = posAttr.getY(i), pz = posAttr.getZ(i);
+        const px = posAttr.getX(i),
+          py = posAttr.getY(i),
+          pz = posAttr.getZ(i);
         posAttr.setXYZ(i, posAttr.getX(i + 1), posAttr.getY(i + 1), posAttr.getZ(i + 1));
         posAttr.setXYZ(i + 1, px, py, pz);
         if (normAttr) {
-          const nx = normAttr.getX(i), ny = normAttr.getY(i), nz = normAttr.getZ(i);
+          const nx = normAttr.getX(i),
+            ny = normAttr.getY(i),
+            nz = normAttr.getZ(i);
           normAttr.setXYZ(i, normAttr.getX(i + 1), normAttr.getY(i + 1), normAttr.getZ(i + 1));
           normAttr.setXYZ(i + 1, nx, ny, nz);
         }
@@ -83,11 +91,12 @@ export class SpaceFoundry {
       for (let i = 0; i < count; i++) {
         const ny = normals.getY(i);
         const nx = normals.getX(i);
-        // Subtle directional ambient occlusion + top-edge ceramic pop for backlit deep-space readability
-        const shade = 0.8 + 0.19 * ny + 0.05 * nx - 0.22 * Math.max(0, -ny);
-        colors[i * 3] = Math.min(1, tint.r * shade);
-        colors[i * 3 + 1] = Math.min(1, tint.g * shade);
-        colors[i * 3 + 2] = Math.min(1, tint.b * shade);
+        const nz = normals.getZ(i);
+        // Stronger directional cavity/edge separation so layered ribs & panel gaps read cleanly
+        const shade = 0.78 + 0.21 * ny + 0.06 * nx + 0.03 * nz - 0.24 * Math.max(0, -ny);
+        colors[i * 3] = Math.min(1, Math.max(0.04, tint.r * shade));
+        colors[i * 3 + 1] = Math.min(1, Math.max(0.04, tint.g * shade));
+        colors[i * 3 + 2] = Math.min(1, Math.max(0.04, tint.b * shade));
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
@@ -134,9 +143,6 @@ export class SpaceFoundry {
     this.push(new THREE.TorusGeometry(r, tube, radialSegs, tubularSegs, arc), bucket, colorHex, pos, rot);
   }
 
-  /**
-   * Sculpted beveled polygonal plate (chamfered aerospace armor slabs, portal ribs, hull cowls).
-   */
   plate(
     bucket: BucketKey,
     colorHex: number,
@@ -144,7 +150,7 @@ export class SpaceFoundry {
     depth: number,
     pos: Vec3Tuple = [0, 0, 0],
     rot: Vec3Tuple = [0, 0, 0],
-    bevel = 0.25,
+    bevel = 0.22,
     scale: Vec3Tuple = [1, 1, 1],
   ): void {
     const shape = new THREE.Shape();
@@ -166,8 +172,34 @@ export class SpaceFoundry {
   }
 
   /**
-   * Smooth multi-section lofted shell (tapered towers, aerodynamic carrier prows, nacelles, parabolic dishes).
+   * Segmented curved arc rib (variable cross-section curved shell in XY plane, extruded along Z).
+   * Used for layered ceramic ribs over dark load-bearing steel spines with deliberate seam gaps.
    */
+  arcPlate(
+    bucket: BucketKey,
+    colorHex: number,
+    rInner: number,
+    rOuter: number,
+    aStart: number,
+    aEnd: number,
+    depth: number,
+    pos: Vec3Tuple = [0, 0, 0],
+    rot: Vec3Tuple = [0, 0, 0],
+    segs = 8,
+    bevel = 0.16,
+  ): void {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = aStart + ((aEnd - aStart) * i) / segs;
+      pts.push([Math.cos(a) * rOuter, Math.sin(a) * rOuter]);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const a = aStart + ((aEnd - aStart) * i) / segs;
+      pts.push([Math.cos(a) * rInner, Math.sin(a) * rInner]);
+    }
+    this.plate(bucket, colorHex, pts, depth, pos, rot, bevel);
+  }
+
   loft(
     bucket: BucketKey,
     colorHex: number,
@@ -200,14 +232,12 @@ export class SpaceFoundry {
     }
 
     if (!openEnds) {
-      // Bottom cap
       const first = rows[0];
       const bc = verts.length / 3;
       verts.push(first[3] ?? 0, first[0], first[4] ?? 0);
       for (let s = 0; s < segs; s++) {
         indices.push(bc, s, (s + 1) % segs);
       }
-      // Top cap
       const last = rows[rows.length - 1];
       const tc = verts.length / 3;
       verts.push(last[3] ?? 0, last[0], last[4] ?? 0);
@@ -224,9 +254,6 @@ export class SpaceFoundry {
     this.push(g, bucket, colorHex, pos, rot);
   }
 
-  /**
-   * Structural strut connecting two 3D points directly (truss bracing, crane arms, arch buttresses).
-   */
   strut(
     bucket: BucketKey,
     colorHex: number,
@@ -248,8 +275,40 @@ export class SpaceFoundry {
   }
 
   /**
-   * Curved parabolic orbital radar dish (used on Station A & Carrier comms arrays).
+   * Open diagonal steel truss rail along Z between zStart and zEnd.
    */
+  trussRailZ(
+    colorHex: number,
+    x: number,
+    yTop: number,
+    yBot: number,
+    zStart: number,
+    zEnd: number,
+    bays: number,
+    chordR = 0.28,
+  ): void {
+    this.strut('metal', colorHex, [x, yTop, zStart], [x, yTop, zEnd], chordR, chordR, 6);
+    this.strut('metal', colorHex, [x, yBot, zStart], [x, yBot, zEnd], chordR * 0.9, chordR * 0.9, 6);
+    const dz = (zEnd - zStart) / bays;
+    for (let i = 0; i <= bays; i++) {
+      const z = zStart + i * dz;
+      this.strut('metal', ARCH_PALETTE.basalt, [x, yBot, z], [x, yTop, z], chordR * 0.72, chordR * 0.72, 6);
+      if (i < bays) {
+        const zNext = z + dz;
+        const fromTop = i % 2 === 0;
+        this.strut(
+          'metal',
+          ARCH_PALETTE.slate,
+          [x, fromTop ? yTop : yBot, z],
+          [x, fromTop ? yBot : yTop, zNext],
+          chordR * 0.62,
+          chordR * 0.62,
+          6,
+        );
+      }
+    }
+  }
+
   dish(
     bucket: BucketKey,
     colorHex: number,
@@ -276,27 +335,23 @@ export class SpaceFoundry {
     this.push(g, bucket, colorHex, pos, rot);
   }
 
-  /**
-   * Organic faceted ore asteroid chunk (used for Station C's captured asteroid).
-   */
   oreRock(colorHex: number, radius: number, pos: Vec3Tuple, seed = 1): void {
     const g = new THREE.IcosahedronGeometry(radius, 2);
     const attr = g.attributes.position;
     for (let i = 0; i < attr.count; i++) {
-      const x = attr.getX(i), y = attr.getY(i), z = attr.getZ(i);
+      const x = attr.getX(i),
+        y = attr.getY(i),
+        z = attr.getZ(i);
       const n =
-        0.86 +
-        0.16 * Math.sin(x * 0.42 + seed) * Math.cos(z * 0.38 - y * 0.25) +
-        0.08 * Math.cos(y * 0.72 + x * 0.51);
-      attr.setXYZ(i, x * n * 1.15, y * n * 0.85, z * n * 1.08);
+        0.84 +
+        0.18 * Math.sin(x * 0.36 + seed) * Math.cos(z * 0.34 - y * 0.22) +
+        0.09 * Math.cos(y * 0.62 + x * 0.45);
+      attr.setXYZ(i, x * n * 1.18, y * n * 0.86, z * n * 1.12);
     }
     g.computeVertexNormals();
     this.push(g, 'metal', colorHex, pos);
   }
 
-  /**
-   * Builds merged static meshes directly into `target` using shared PBR materials.
-   */
   buildInto(
     target: THREE.Group,
     mats: {
@@ -340,259 +395,337 @@ export function createArchitectureMaterials(
   return {
     ceramic: new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      metalness: 0.2,
-      roughness: 0.3,
-      clearcoat: 0.32,
-      clearcoatRoughness: 0.28,
+      metalness: 0.16,
+      roughness: 0.34,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.32,
     }),
     metal: new THREE.MeshStandardMaterial({
       vertexColors: true,
       metalness: 0.78,
-      roughness: 0.38,
+      roughness: 0.4,
     }),
     accent: new THREE.MeshStandardMaterial({
       vertexColors: true,
       color: accentHex ?? 0xffffff,
-      metalness: 0.55,
-      roughness: 0.3,
+      metalness: 0.56,
+      roughness: 0.32,
     }),
     emissive: emissiveMat,
   };
 }
 
 /**
- * Builds a monumental, sculpted futuristic Orbital Carrier Citadel & Shuttle Drydock
- * for Blue or Red spawn bases.
+ * Builds distinct futuristic Orbital Carrier Citadels & Shuttle Drydocks for Blue and Red teams.
  * Preserves:
- *  - Open central launch/docking bay (x in [-11, +11], y in [-4, +11])
- *  - Shuttle docking point at local (0, +4, -22) (facing arena center along -Z!)
- *  - Exact world collider positions for the twin pontoons (x = ±18, y = -2, z = +12, r = 10.5)
+ *  - Exact world collider positions for twin pontoons (x = ±18, y = -2, z = +12, r = 10.5)
+ *  - Shuttle docking point at local (0, +4, -22) facing arena center along -Z
+ *  - Wide, flared forward docking throat (|x| >= 16.2 completely clear for z in [-44, -10], y in [-3.5, +13])
+ *    so oblique shuttle approaches from Stations A & C never clip carrier geometry.
+ *  - Differentiated Blue (asymmetric twin-tower fleet carrier) vs Red (forward-swept wedge citadel + V-fins)
+ *    silhouettes with identical tactical clearance.
  */
 export function buildCarrierCitadel(
   team: TeamId,
   _textures: StarlightTexturePack,
 ): THREE.Group {
   const carrier = new THREE.Group();
-  const accentHex = team === 'blue' ? 0x38bdf8 : 0xf43f5e;
-  const trimHex = team === 'blue' ? ARCH_PALETTE.cobalt : ARCH_PALETTE.crimson;
+  const isBlue = team === 'blue';
+  const accentHex = isBlue ? 0x38bdf8 : 0xf43f5e;
+  const trimHex = isBlue ? ARCH_PALETTE.cobalt : ARCH_PALETTE.crimson;
 
   const beaconMat = new THREE.MeshBasicMaterial({ color: accentHex, toneMapped: false });
-  const guideMat = new THREE.MeshBasicMaterial({
-    color: accentHex,
-    transparent: true,
-    opacity: 0.42,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const amberBeaconMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, toneMapped: false });
-
   const f = new SpaceFoundry();
 
-  // 1. Twin Sculpted Catapult Prow Pontoons (chamfered ceramic outer armor over dark titanium rib frames)
+  // 1. Twin Sculpted Armored Pontoons framing a deep recessed drydock (inner bay wall >= |16.2|!)
   for (const sx of [-1, 1] as const) {
-    const px = sx * 18;
-    // Lower armored structural keel (rx = +PI/2 maps local zOff -> -Y, so zOff = +2.2 places keel at y = -2.2)
+    const px = sx * 21.5;
+
+    // Dark load-bearing steel spine keel running z = -10 .. +33
     f.loft(
       'metal',
       ARCH_PALETTE.basalt,
       [
-        [-24, 3.6, 2.2, px, 2.5],
-        [-12, 5.4, 3.8, px, 2.0],
-        [18, 5.8, 4.2, px, 1.8],
-        [32, 4.4, 3.6, px, 2.0],
+        [-10, 3.2, 2.6, px, 2.1],
+        [0, 4.6, 3.8, px, 1.8],
+        [20, 4.9, 4.1, px, 1.7],
+        [33, 3.8, 3.4, px, 1.9],
       ],
       8,
-      0.75,
+      0.78,
       [0, 0, 0],
       [Math.PI / 2, 0, 0],
     );
 
-    // Sculpted ceramic prow cowl & armored outer hull shell (ry = -PI/2 maps -X prow tip -> -Z arena front!)
+    // Segmented outer ceramic hull armor plates (3 stepped sections with deliberate seam gaps!)
+    const hullSections: Array<[zCenter: number, len: number, h: number, yOff: number]> = [
+      [-3.5, 11.5, 5.4, -1.6],
+      [10.0, 13.0, 6.4, -1.3],
+      [24.5, 13.0, 5.8, -1.5],
+    ];
+    for (const [zc, len, h, yo] of hullSections) {
+      f.plate(
+        'ceramic',
+        isBlue ? ARCH_PALETTE.ceramic : ARCH_PALETTE.ceramicWarm,
+        [
+          [-len * 0.5, -h * 0.5],
+          [-len * 0.42, -h * 0.58],
+          [len * 0.42, -h * 0.58],
+          [len * 0.5, -h * 0.44],
+          [len * 0.46, h * 0.45],
+          [-len * 0.46, h * 0.45],
+        ],
+        4.4,
+        [px + sx * 1.4, yo, zc],
+        [0, -Math.PI / 2, 0],
+        0.38,
+      );
+      // Recessed dark ventilation seam between outer plates
+      f.box('metal', ARCH_PALETTE.deepCore, 1.2, h * 0.72, 1.2, [px + sx * 3.1, yo, zc + len * 0.52]);
+    }
+
+    // Faction-differentiated outboard hull sponsons (Blue: tiered horizontal deck wings; Red: angular swept armor)
+    if (isBlue) {
+      f.plate(
+        'ceramic',
+        ARCH_PALETTE.ceramicWarm,
+        [
+          [0, -10],
+          [8.6, -3],
+          [9.2, 16],
+          [4.0, 23],
+          [0, 21],
+        ],
+        2.1,
+        [px + sx * 3.5, -1.6, 11],
+        [Math.PI / 2, 0, 0],
+        0.32,
+        [sx, 1, 1],
+      );
+      f.box('metal', ARCH_PALETTE.slate, 6.5, 0.9, 22, [px + sx * 6.8, -0.1, 14]);
+      f.box('accent', trimHex, 1.4, 0.55, 24, [px + sx * 8.6, -0.5, 13]);
+    } else {
+      f.plate(
+        'ceramic',
+        ARCH_PALETTE.ceramic,
+        [
+          [0, -11],
+          [10.2, 4],
+          [8.8, 22],
+          [0, 24],
+        ],
+        2.4,
+        [px + sx * 3.4, -1.2, 10],
+        [Math.PI / 2, 0, sx * -0.14],
+        0.34,
+        [sx, 1, 1],
+      );
+      // Heavy crimson-amber reactive side ribs on Red hull
+      for (const rz of [0, 9, 18]) {
+        f.box('accent', trimHex, 4.4, 1.8, 3.6, [px + sx * 6.4, 0.4, rz], [0, 0, sx * -0.22]);
+      }
+    }
+
+    // Deep recessed inner drydock rib gallery (x = ±16.6 .. ±17.8, z = -9 .. +28)
+    f.trussRailZ(ARCH_PALETTE.slate, sx * 16.8, 2.2, -4.6, -9, 27, 8, 0.34);
+    f.box('accent', trimHex, 0.7, 0.95, 36, [sx * 16.5, 1.6, 9]);
+    f.box('emissive', accentHex, 0.32, 0.28, 35, [sx * 16.25, 0.5, 9]);
+    f.box('emissive', accentHex, 0.32, 0.22, 35, [sx * 16.25, -4.6, 9]);
+
+    for (let i = 0; i < 6; i++) {
+      const rz = -7 + i * 6.6;
+      f.box('metal', ARCH_PALETTE.basalt, 1.6, 7.2, 1.2, [sx * 17.5, -1.6, rz]);
+      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 2.0, 2.1, 1.9, [sx * 18.2, 3.1, rz], [0, 0, sx * 0.22]);
+    }
+
+    // Twin Heavy Rear Fusion Drive Nacelles (z = +33..+38)
+    for (const dy of [-2.4, 1.2]) {
+      f.cyl('metal', ARCH_PALETTE.basalt, 2.3, 3.1, 7.2, 14, [px + sx * 0.4, dy, 33.5], [Math.PI / 2, 0, 0]);
+      f.torus('metal', ARCH_PALETTE.titanium, 2.65, 0.36, 8, 18, [px + sx * 0.4, dy, 37.2]);
+      f.cyl('emissive', accentHex, 2.15, 2.15, 0.32, 14, [px + sx * 0.4, dy, 37.3], [Math.PI / 2, 0, 0]);
+    }
+
+    // Wide-flared Forward Docking Guide Arms: swept OUTWARD to |x| = 21.5..24.5 at z = -23!
+    // Keeps |x| < 16.5 100% unobstructed for oblique shuttle approaches from A and C!
+    f.strut('metal', ARCH_PALETTE.slate, [px - sx * 2.0, -4.8, -10], [sx * 22.8, -1.2, -23.5], 1.15, 0.72, 8);
+    f.strut('metal', ARCH_PALETTE.titanium, [sx * 22.8, -1.2, -23.5], [sx * 21.8, 5.8, -23.5], 0.65, 0.45, 8);
+    f.strut('metal', ARCH_PALETTE.basalt, [px - sx * 1.4, 2.0, -10], [sx * 21.8, 5.2, -23.0], 0.55, 0.42, 6);
+    f.box('ceramic', ARCH_PALETTE.ceramic, 2.2, 4.2, 3.0, [sx * 22.2, 5.6, -23.5]);
+    f.box('accent', ARCH_PALETTE.amber, 0.65, 3.6, 1.1, [sx * 20.9, 5.6, -23.5]);
+    f.box('emissive', accentHex, 0.4, 3.2, 0.5, [sx * 20.4, 5.6, -23.5]);
+  }
+
+  // 2. Deep Recessed Multi-Level Flight & Shuttle Recovery Deck Floor (y = -7.2, top surface -5.9)
+  f.plate(
+    'metal',
+    ARCH_PALETTE.basalt,
+    [
+      [-18, -24],
+      [18, -24],
+      [23, -8],
+      [23, 29],
+      [-23, 29],
+      [-23, -8],
+    ],
+    2.2,
+    [0, -7.2, 4],
+    [Math.PI / 2, 0, 0],
+    0.35,
+  );
+  // Dark titanium structural deck ribs + recessed approach rail lights leading straight into (0, +4, -22)
+  for (let i = 0; i < 6; i++) {
+    const cz = -21 + i * 8.2;
+    f.box('metal', ARCH_PALETTE.slate, 28, 0.35, 1.4, [0, -6.05, cz]);
+    f.box('emissive', accentHex, 4.6, 0.16, 0.45, [0, -5.82, cz]);
+    f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [-10.5, -5.85, cz]);
+    f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [10.5, -5.85, cz]);
+  }
+  // Recessed shuttle capture pad frame directly beneath (0, +4, -22)
+  f.torus('metal', ARCH_PALETTE.titanium, 6.2, 0.38, 6, 24, [0, -5.85, -22], [Math.PI / 2, 0, 0]);
+  f.torus('emissive', accentHex, 5.4, 0.14, 6, 24, [0, -5.78, -22], [Math.PI / 2, 0, 0]);
+
+  // 3. Slimmed Layered Overhead Command Bridge Span (z = +18, dark open lattice underside + ceramic deck)
+  for (const sx of [-1, 1] as const) {
+    f.strut('metal', ARCH_PALETTE.basalt, [sx * 21.0, 2.8, 15.5], [sx * 22.2, 13.0, 18.0], 1.75, 1.35, 8);
+    f.strut('metal', ARCH_PALETTE.slate, [sx * 21.0, 2.8, 22.5], [sx * 22.2, 13.0, 20.0], 1.4, 1.15, 8);
+    f.strut('ceramic', ARCH_PALETTE.ceramicWarm, [sx * 22.2, 5.0, 19.0], [sx * 23.2, 12.6, 19.0], 1.0, 0.9, 6);
+  }
+  // Slim horizontal box-truss bridge girder (height only 2.8m vs v1's 7m chunk!)
+  f.box('metal', ARCH_PALETTE.basalt, 45, 2.1, 6.2, [0, 13.4, 18.8]);
+  f.box('ceramic', ARCH_PALETTE.ceramic, 42, 1.15, 5.2, [0, 14.9, 18.8]);
+  f.box('accent', trimHex, 36, 0.45, 6.6, [0, 13.9, 18.8]);
+  for (let i = -3; i <= 3; i++) {
+    f.strut('metal', ARCH_PALETTE.titanium, [i * 5.8, 12.4, 16.0], [i * 5.8 + 2.8, 14.4, 16.0], 0.3, 0.3, 6);
+  }
+
+  // 4. Differentiated Faction Command Superstructures (Blue vs Red clearly distinct at long range!)
+  if (isBlue) {
+    // BLUE CARRIER · 星联苍穹级: Asymmetric Starboard Flight-Control Island + Port Tactical Radar Mast
     f.plate(
       'ceramic',
       ARCH_PALETTE.ceramic,
       [
-        [-25, -4.6],
-        [-19, -5.8],
-        [14, -5.8],
-        [30, -4.2],
-        [30, 3.2],
-        [16, 4.8],
-        [-16, 4.6],
-        [-26, 1.4],
+        [-6.4, 0],
+        [-5.0, 8.8],
+        [4.8, 8.8],
+        [6.4, 0],
       ],
-      6.4,
-      [px + sx * 1.1, -1.2, 6],
-      [0, -Math.PI / 2, 0],
-      0.65,
+      8.8,
+      [7.2, 15.4, 18.8],
+      [0, 0, 0],
+      0.34,
     );
+    f.box('metal', ARCH_PALETTE.basalt, 10.6, 2.0, 9.4, [7.2, 20.6, 18.2]);
+    f.box('emissive', accentHex, 9.6, 0.72, 0.4, [7.2, 20.6, 13.4]);
+    // Starboard offset radar wing + dorsal dish
+    f.box('metal', ARCH_PALETTE.titanium, 16.5, 0.8, 2.0, [7.2, 25.0, 19.2]);
+    f.dish('ceramic', ARCH_PALETTE.ceramic, 3.8, 1.35, [7.2, 26.2, 19.2], [-Math.PI * 0.34, 0, 0]);
+    f.cyl('metal', ARCH_PALETTE.titanium, 0.22, 0.52, 10.5, 8, [13.5, 28.5, 19.2]);
+    f.box('emissive', accentHex, 0.45, 2.0, 0.45, [13.5, 33.0, 19.2]);
 
-    // Angled armored side sponson fins (distinct dreadnought silhouette from afar & top-down!)
-    f.plate(
-      'ceramic',
-      ARCH_PALETTE.ceramicWarm,
-      [
-        [0, -18],
-        [9.5, -6],
-        [10.5, 16],
-        [4.2, 24],
-        [0, 22],
-      ],
-      2.6,
-      [px + sx * 4.5, -1.5, 10],
-      [Math.PI / 2, 0, 0],
-      0.45,
-      [sx, 1, 1],
-    );
-
-    // Recessed faction trim stripe & catapult launch rail lights along inner hangar wall
-    f.box('accent', trimHex, 0.9, 1.3, 44, [px - sx * 5.2, 1.4, 6]);
-    f.box('emissive', accentHex, 0.45, 0.35, 44, [px - sx * 5.5, 0.3, 6]);
-    f.box('emissive', accentHex, 0.45, 0.25, 42, [px - sx * 5.5, -4.8, 6]);
-
-    // Exposed structural hangar rib buttresses along inner bay
-    for (let i = 0; i < 6; i++) {
-      const rz = -14 + i * 7.5;
-      f.box('metal', ARCH_PALETTE.slate, 1.8, 7.6, 1.4, [px - sx * 5.1, -1.5, rz]);
-      f.box('ceramic', ARCH_PALETTE.ceramic, 2.2, 2.8, 2.2, [px - sx * 4.4, 3.6, rz], [0, 0, sx * 0.25]);
-    }
-
-    // Twin Heavy Rear Fusion Drive Nacelles + glowing thruster bells (z = +32)
-    for (const dy of [-2.4, 1.4]) {
-      f.cyl('metal', ARCH_PALETTE.basalt, 2.4, 3.2, 7.5, 14, [px + sx * 0.5, dy, 33], [Math.PI / 2, 0, 0]);
-      f.torus('metal', ARCH_PALETTE.titanium, 2.75, 0.38, 8, 18, [px + sx * 0.5, dy, 36.8]);
-      f.cyl('emissive', accentHex, 2.25, 2.25, 0.35, 14, [px + sx * 0.5, dy, 36.9], [Math.PI / 2, 0, 0]);
-    }
-
-    // Forward docking guide mast & beacon pylon framing the shuttle arrival corridor at z = -22!
-    f.strut('metal', ARCH_PALETTE.titanium, [px - sx * 4.2, -5.5, -18], [px - sx * 5.5, 6.8, -23], 0.75, 0.45);
-    f.box('ceramic', ARCH_PALETTE.ceramic, 2.2, 4.4, 3.2, [px - sx * 5.4, 6.2, -22.5]);
-    f.box('emissive', accentHex, 0.55, 4.2, 0.65, [px - sx * 6.6, 6.2, -22.5]);
-  }
-
-  // 2. Sculpted Multi-Level Flight & Shuttle Recovery Deck Floor (y = -7.2)
-  f.plate(
-    'metal',
-    ARCH_PALETTE.slate,
-    [
-      [-17, -22],
-      [17, -22],
-      [21, -8],
-      [21, 28],
-      [-21, 28],
-      [-21, -8],
-    ],
-    2.4,
-    [0, -7.2, 4],
-    [Math.PI / 2, 0, 0],
-    0.4,
-  );
-  // Illuminated runway center strips guiding shuttles & pilots into the hangar bay
-  for (let i = 0; i < 5; i++) {
-    const cz = -16 + i * 8.5;
-    f.box('emissive', accentHex, 4.8, 0.2, 0.55, [0, -5.85, cz]);
-    f.box('metal', ARCH_PALETTE.amber, 0.45, 0.22, 5.2, [-8.5, -5.85, cz]);
-    f.box('metal', ARCH_PALETTE.amber, 0.45, 0.22, 5.2, [8.5, -5.85, cz]);
-  }
-
-  // 3. Monumental Overhead Command Citadel Bridge Arch (z = +18, y = +12..+26)
-  f.plate(
-    'ceramic',
-    ARCH_PALETTE.ceramic,
-    [
-      [-26, -3.2],
-      [-22, 3.8],
-      [22, 3.8],
-      [26, -3.2],
-      [18, -3.2],
-      [15, 0.8],
-      [-15, 0.8],
-      [-18, -3.2],
-    ],
-    9.5,
-    [0, 12.2, 18],
-    [0, 0, 0],
-    0.55,
-  );
-  // Diagonal structural legs locking the command arch onto the twin pontoons
-  for (const sx of [-1, 1] as const) {
-    f.strut('metal', ARCH_PALETTE.basalt, [sx * 19, 3.2, 16], [sx * 21.5, 11.8, 18], 2.2, 1.8, 8);
-    f.strut('ceramic', ARCH_PALETTE.ceramicWarm, [sx * 19, 3.2, 22], [sx * 21.5, 11.8, 20], 1.6, 1.4, 8);
-  }
-
-  // Tiered Command Bridge Tower with recessed armored viewport & twin sensor spires
-  f.plate(
-    'ceramic',
-    ARCH_PALETTE.ceramic,
-    [
-      [-9.5, 0],
-      [-7.2, 7.6],
-      [7.2, 7.6],
-      [9.5, 0],
-    ],
-    10.2,
-    [0, 15.6, 18],
-    [0, 0, 0],
-    0.45,
-  );
-  // Recessed dark bridge observation deck + glowing command visor slit
-  f.box('metal', ARCH_PALETTE.basalt, 13.8, 2.2, 10.8, [0, 19.6, 17.6]);
-  f.box('emissive', accentHex, 12.6, 0.85, 0.45, [0, 19.6, 12.1]);
-  // Dorsal radar wing & twin comms masts (strong far-range carrier skyline!)
-  f.box('metal', ARCH_PALETTE.titanium, 22, 0.9, 2.4, [0, 24.4, 19]);
-  f.dish('ceramic', ARCH_PALETTE.ceramic, 3.6, 1.3, [0, 25.4, 19], [-Math.PI * 0.35, 0, 0]);
-  for (const sx of [-1, 1] as const) {
-    f.cyl('metal', ARCH_PALETTE.titanium, 0.25, 0.65, 12, 8, [sx * 9.5, 27.5, 19]);
-    f.box('emissive', accentHex, 0.55, 2.2, 0.55, [sx * 9.5, 32.8, 19]);
-    // Aft dorsal radiator fins
+    // Port lower tactical relay tower + horizontal solar radiator array
+    f.box('metal', ARCH_PALETTE.slate, 6.6, 5.2, 7.0, [-10.5, 18.0, 19.2]);
+    f.box('ceramic', ARCH_PALETTE.ceramicWarm, 7.4, 1.4, 6.4, [-10.5, 20.9, 19.2]);
+    f.cyl('metal', ARCH_PALETTE.titanium, 0.2, 0.45, 8.5, 8, [-10.5, 25.2, 19.2]);
+    f.box('emissive', accentHex, 0.42, 1.6, 0.42, [-10.5, 29.0, 19.2]);
     f.plate(
       'metal',
       ARCH_PALETTE.solar,
       [
-        [0, 0],
-        [10.5, 4.5],
-        [11.2, 1.2],
-        [0, -3.2],
+        [-14, -1.8],
+        [0, -2.4],
+        [0, 2.4],
+        [-14, 1.8],
       ],
-      0.55,
-      [sx * 9.2, 18.5, 24.5],
-      [0.25, 0, 0],
-      0.1,
-      [sx, 1, 1],
+      0.42,
+      [-14.0, 18.5, 22.8],
+      [0.32, 0, 0],
+      0.08,
     );
+  } else {
+    // RED CARRIER · 赤星铁砧级: Forward-Swept Central Armored Citadel + Twin Aggressive Dorsal V-Fins
+    f.plate(
+      'ceramic',
+      ARCH_PALETTE.ceramic,
+      [
+        [-7.8, 0],
+        [-5.6, 7.8],
+        [5.6, 7.8],
+        [7.8, 0],
+      ],
+      11.6,
+      [0, 15.4, 17.0],
+      [0, 0, 0],
+      0.38,
+    );
+    // Forward-jutting armored command prow overhanging the bridge girder
+    f.plate(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-5.8, -1.6],
+        [5.8, -1.6],
+        [4.2, 2.2],
+        [-4.2, 2.2],
+      ],
+      6.8,
+      [0, 18.6, 12.2],
+      [0, 0, 0],
+      0.22,
+    );
+    f.box('emissive', accentHex, 10.4, 0.72, 0.45, [0, 19.2, 8.7]);
+    f.box('accent', trimHex, 8.8, 1.1, 11.8, [0, 23.6, 17.4]);
+
+    // Twin dramatic canted V-shaped dorsal thermal radiator wings (unmistakable Red Carrier skyline!)
+    for (const sx of [-1, 1] as const) {
+      f.plate(
+        'metal',
+        ARCH_PALETTE.basalt,
+        [
+          [0, 0],
+          [12.5, 11.2],
+          [14.2, 8.0],
+          [2.4, -2.0],
+        ],
+        0.75,
+        [sx * 6.5, 18.2, 21.5],
+        [0.18, 0, 0],
+        0.12,
+        [sx, 1, 1],
+      );
+      f.plate(
+        'accent',
+        trimHex,
+        [
+          [2.2, 1.8],
+          [11.4, 10.0],
+          [12.2, 8.2],
+          [3.0, 0.4],
+        ],
+        0.92,
+        [sx * 6.5, 18.2, 21.5],
+        [0.18, 0, 0],
+        0.08,
+        [sx, 1, 1],
+      );
+      f.cyl('metal', ARCH_PALETTE.titanium, 0.25, 0.58, 9.2, 8, [sx * 16.5, 19.8, 19.2]);
+      f.box('emissive', accentHex, 0.48, 1.8, 0.48, [sx * 16.5, 24.4, 19.2]);
+    }
   }
 
   f.buildInto(carrier, createArchitectureMaterials(beaconMat), true);
 
-  // 4. Dedicated Illuminated Shuttle Docking Throat Gates leading straight to (0, +4, -22)
-  const gateGeo = new THREE.TorusGeometry(9.6, 0.16, 6, 36, Math.PI * 1.15);
-  for (let i = 0; i < 3; i++) {
-    const gz = -16 - i * 8.5;
-    const gate = new THREE.Mesh(gateGeo, guideMat);
-    gate.position.set(0, 4.0, gz);
-    gate.rotation.z = -Math.PI * 0.075;
-    carrier.add(gate);
-
-    // Side amber docking approach strobes
-    for (const sx of [-1, 1] as const) {
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.4, 0.45), amberBeaconMat);
-      marker.position.set(sx * 9.8, 4.0, gz);
-      carrier.add(marker);
-    }
-  }
-
-  // Holographic Hangar Safe-Zone Field Ring
+  // Subtle Holographic Hangar Safe-Zone Field Perimeter (grounded at deck floor, no floating fake portals!)
   const hangarRing = new THREE.Mesh(
-    new THREE.TorusGeometry(22, 0.08, 8, 48),
+    new THREE.TorusGeometry(23, 0.09, 8, 56),
     new THREE.MeshBasicMaterial({
       color: accentHex,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.36,
     }),
   );
   hangarRing.rotation.x = Math.PI / 2;
-  hangarRing.position.set(0, -5.5, -2);
+  hangarRing.position.set(0, -5.6, -2);
   carrier.add(hangarRing);
 
   return carrier;
@@ -603,16 +736,82 @@ export interface StationArchitectureRig {
 }
 
 /**
- * Builds 3 unmistakably distinct futuristic orbital industrial station architectures so players
- * can identify Station A, B, and C from 500m+ away even with ALL HUD markers turned off,
- * and visually locate the exact transport shuttle docking entrance at y = +18!
+ * Helper: builds 4 layered cylindrical armored shield cover drums around each station,
+ * preserving the exact collision centers (dist = captureRadius * 0.62, by = ±4.5, r = 5.8).
+ * Replaces v1's flat boxy white cover bricks with dark-core layered aerospace drums.
+ */
+function addCoverShieldDrums(
+  f: SpaceFoundry,
+  captureRadius: number,
+  stationTrimHex: number,
+  emissiveHex: number,
+): void {
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const dist = captureRadius * 0.62;
+    const bx = Math.cos(ang) * dist;
+    const bz = Math.sin(ang) * dist;
+    const by = i % 2 === 0 ? 4.5 : -4.5;
+    const yaw = Math.atan2(-bx, -bz);
+
+    // Dark octagonal core shield drum (fits cleanly inside r = 5.8 cover footprint)
+    f.cyl('metal', ARCH_PALETTE.basalt, 3.6, 3.9, 6.4, 8, [bx, by, bz], [0, yaw, 0]);
+    f.cyl('metal', ARCH_PALETTE.slate, 4.3, 4.3, 1.3, 8, [bx, by + 2.4, bz], [0, yaw, 0]);
+    f.cyl('metal', ARCH_PALETTE.slate, 4.3, 4.3, 1.3, 8, [bx, by - 2.4, bz], [0, yaw, 0]);
+
+    // 2 segmented curved ceramic blast baffles wrapping the outward/inward combat faces
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const placeLocal = (lx: number, ly: number, lz: number, fn: (wx: number, wy: number, wz: number) => void) => {
+      fn(bx + lx * cosY + lz * sinY, by + ly, bz - lx * sinY + lz * cosY);
+    };
+    for (const sz of [-1, 1] as const) {
+      placeLocal(0, 0, sz * 2.55, (wx, wy, wz) =>
+        f.plate(
+          'ceramic',
+          ARCH_PALETTE.ceramicWarm,
+          [
+            [-4.6, -2.5],
+            [-3.4, -3.2],
+            [3.4, -3.2],
+            [4.6, -2.5],
+            [4.6, 2.5],
+            [3.4, 3.2],
+            [-3.4, 3.2],
+            [-4.6, 2.5],
+          ],
+          1.15,
+          [wx, wy, wz],
+          [0, yaw, 0],
+          0.2,
+        ),
+      );
+    }
+    // Side industrial clamp ribs & restrained state light slit
+    for (const sx of [-1, 1] as const) {
+      placeLocal(sx * 4.5, 0, 0, (wx, wy, wz) =>
+        f.box('accent', stationTrimHex, 0.9, 5.8, 2.4, [wx, wy, wz], [0, yaw, 0]),
+      );
+      placeLocal(sx * 4.95, 1.9, 0, (wx, wy, wz) =>
+        f.box('emissive', emissiveHex, 0.25, 0.32, 2.5, [wx, wy, wz], [0, yaw, 0]),
+      );
+    }
+  }
+}
+
+/**
+ * Builds 3 unmistakably distinct futuristic orbital industrial station architectures:
  *
- *  - A (Refinery & Radar Spire): Tall vertical silhouette (~72m tall) — clustered cyan refinery
- *    distillation pipe stacks + twin high-altitude parabolic radar dishes + side C-ring docking funnel.
- *  - B (Core Mega-Port): Massive wide horizontal silhouette (~82m wide) — monumental dual inclined
- *    ceramic through-arches framing a completely open Z-axis shuttle flight tunnel at y = +18!
- *  - C (Asteroid Claw Dock): Asymmetric 3-arm industrial mining crane gripping a suspended glowing
- *    mineral-veined asteroid below, with open-top crane loading berth and amber ore hoist beam.
+ *  - A (苍穹精炼中继站): Tall asymmetric vertical cryogenic refinery spire (H ~ 74m) with the upper
+ *    tower & twin parabolic dishes offset to -X (x = -16.5), leaving the (0, +18, 0) shuttle berth
+ *    and BOTH +X departure corridors 100% collision-free while showing clear tank -> pipe -> loading-arm flow.
+ *  - B (星核主矿港): Wide horizontal zenith-split segmented-rib orbital through-port (W ~ 84m) —
+ *    dark load-bearing C-ribs clad in stepped ceramic armor plates with deliberate shadow gaps,
+ *    truss-braced twin Z-axis deck rails, under-slung tiered cylindrical reactor decks, and
+ *    outboard cylindrical storage tanks. Zero fake glowing hoop gates outside the portal.
+ *  - C (陨石开采坞): Large captured faceted ore asteroid gripped by 3 staggered, non-symmetric
+ *    articulated hydraulic mining claws (azimuths +12°, +178°, -62°) engineered strictly clear
+ *    of both C->blue (+121°) and C->red (-118°) shuttle departure corridors.
  */
 export function buildStationArchitecture(
   ptGroup: THREE.Group,
@@ -623,453 +822,632 @@ export function buildStationArchitecture(
   const f = new SpaceFoundry();
   const stateBeaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
   const siloFillMat = new THREE.MeshStandardMaterial({
-    color: id === 'A' ? 0x38bdf8 : id === 'B' ? 0xffb347 : 0xf59e0b,
-    emissive: id === 'A' ? 0x0ea5e9 : id === 'B' ? 0xf59e0b : 0xd97706,
-    emissiveIntensity: 1.05,
-    roughness: 0.24,
+    color: id === 'A' ? 0x38bdf8 : id === 'B' ? 0xf59e0b : 0xfb923c,
+    emissive: id === 'A' ? 0x0ea5e9 : id === 'B' ? 0xd97706 : 0xea580c,
+    emissiveIntensity: 0.95,
+    roughness: 0.26,
     metalness: 0.25,
-  });
-  const approachMat = new THREE.MeshBasicMaterial({
-    color: id === 'A' ? 0x38bdf8 : id === 'B' ? 0xfbbf24 : 0xfb923c,
-    transparent: true,
-    opacity: 0.52,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
   });
 
   const siloFills: THREE.Mesh[] = [];
-  const animatedRotors: THREE.Object3D[] = [];
-  const approachGates: THREE.Mesh[] = [];
+  const stateIndicators: THREE.Mesh[] = [];
   let gantryGroup: THREE.Group | null = null;
   let drillArmGroup: THREE.Group | null = null;
 
   if (id === 'A') {
     // =========================================================================
-    // STATION A · 苍穹精炼中继站 — TALL VERTICAL REFINERY & PARABOLIC DISH SPIRE
-    // Skyline: Narrow tall vertical needle (W ~ 34m, H ~ 76m, aspect H/W > 2.1)
+    // STATION A · 苍穹精炼中继站 — TALL ASYMMETRIC CRYOGENIC REFINERY & RADAR SPIRE
+    // Skyline: Tall vertical tower (H ~ 74m, W ~ 36m).
+    // Shuttle berth at local (0, +18, 0) departs into +X (+Z blue / -Z red).
+    // Upper tower & dishes are offset to x = -16.5 -> ZERO clipping on load/depart!
     // =========================================================================
-    // Sculpted vertical ceramic central distillation spine (y = -24 .. +28)
+    // 1. Lower Cryogenic Distillation Core (y = -24 .. +10.2 — strictly below shuttle bottom y = 15.8!)
     f.loft(
-      'ceramic',
-      ARCH_PALETTE.ceramic,
+      'metal',
+      ARCH_PALETTE.basalt,
       [
-        [-24, 2.2, 2.2],
-        [-14, 4.4, 4.4],
-        [-2, 5.2, 5.2],
-        [10, 4.6, 4.6],
-        [24, 3.4, 3.4],
-        [30, 2.0, 2.0],
+        [-24, 2.4, 2.4],
+        [-16, 4.8, 4.8],
+        [-4, 5.6, 5.6],
+        [6, 5.0, 5.0],
+        [10.2, 3.6, 3.6],
       ],
-      8,
-      0.88,
+      10,
+      0.9,
     );
-    // Dark titanium exo-truss collars separating vertical refinery decks
-    for (const cy of [-14, -4, 6, 16, 25]) {
-      f.torus('metal', ARCH_PALETTE.basalt, 5.4, 0.72, 6, 16, [0, cy, 0], [Math.PI / 2, 0, 0]);
-      f.torus('emissive', 0x38bdf8, 5.85, 0.14, 6, 24, [0, cy + 0.55, 0], [Math.PI / 2, 0, 0]);
+    // Segmented ceramic pressure jackets around lower refinery core
+    for (const cy of [-12, -2, 6]) {
+      f.torus('metal', ARCH_PALETTE.slate, 5.8, 0.58, 6, 18, [0, cy, 0], [Math.PI / 2, 0, 0]);
+      for (let k = 0; k < 4; k++) {
+        const ka = (k * Math.PI) / 2;
+        f.box(
+          'ceramic',
+          ARCH_PALETTE.ceramicWarm,
+          2.6,
+          4.4,
+          1.1,
+          [Math.cos(ka) * 5.6, cy, Math.sin(ka) * 5.6],
+          [0, -ka + Math.PI / 2, 0],
+        );
+      }
     }
 
-    // 4 Clustered Vertical Cryogenic Refinery Pipe Stacks (iconic industrial refinery silhouette!)
+    // 4 Clustered Vertical Cryogenic Storage Tanks (y = -18 .. +9.5)
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2 + Math.PI / 4;
-      const px = Math.cos(a) * 6.8;
-      const pz = Math.sin(a) * 6.8;
-      f.cyl('metal', ARCH_PALETTE.titanium, 1.05, 1.15, 34, 10, [px, 3, pz]);
-      f.cyl('ceramic', ARCH_PALETTE.ceramicWarm, 1.45, 1.45, 3.2, 10, [px, -11, pz]);
-      f.cyl('ceramic', ARCH_PALETTE.ceramicWarm, 1.45, 1.45, 3.2, 10, [px, 16, pz]);
-      f.strut('metal', ARCH_PALETTE.basalt, [0, 12, 0], [px, 14, pz], 0.55, 0.55);
-      f.strut('metal', ARCH_PALETTE.basalt, [0, -8, 0], [px, -10, pz], 0.55, 0.55);
+      const px = Math.cos(a) * 7.6;
+      const pz = Math.sin(a) * 7.6;
+      f.cyl('metal', ARCH_PALETTE.titanium, 1.35, 1.4, 24, 12, [px, -4.5, pz]);
+      f.cyl('ceramic', ARCH_PALETTE.ceramic, 1.68, 1.68, 3.8, 12, [px, -13, pz]);
+      f.cyl('ceramic', ARCH_PALETTE.ceramic, 1.68, 1.68, 3.8, 12, [px, 4.5, pz]);
+      f.strut('metal', ARCH_PALETTE.basalt, [0, -10, 0], [px, -11, pz], 0.52, 0.52);
+      f.strut('metal', ARCH_PALETTE.basalt, [0, 5, 0], [px, 5.5, pz], 0.52, 0.52);
     }
 
-    // High-Altitude Twin Parabolic Orbital Radar Dishes & Tall Telemetry Spire (y = +26..+44!)
-    // Clearly visible above the shuttle berth from 600m away!
-    f.cyl('metal', ARCH_PALETTE.titanium, 0.5, 1.35, 18, 10, [0, 35, 0]);
-    f.cyl('emissive', 0x38bdf8, 0.32, 0.32, 8, 8, [0, 42, 0]);
-    for (const sx of [-1, 1] as const) {
-      f.strut('metal', ARCH_PALETTE.slate, [0, 29, 0], [sx * 9.5, 33.5, 0], 0.7, 0.55);
-      f.dish('ceramic', ARCH_PALETTE.ceramic, 6.2, 2.3, [sx * 10.5, 34, 0], [0.25, 0, sx * -0.58]);
-      f.cyl('metal', ARCH_PALETTE.basalt, 0.25, 0.55, 4.2, 8, [sx * 12.2, 35.4, 0], [0, 0, sx * -0.58]);
-      // Side vertical solar-radiator fins giving crisp vertical balance
+    // 2. Offset -X Vertical Structural Spine, Refinery Conduit & Radar Tower (x = -16.5, y = -10 .. +48!)
+    // Completely clears local (0, +18, 0) and both +X departure vectors!
+    const tx = -16.5;
+    // Bridge truss linking lower refinery core (0, +6, 0) to offset tower (-16.5, +6, 0)
+    f.strut('metal', ARCH_PALETTE.basalt, [-4.2, -6.5, 0], [tx, -6.5, 0], 1.1, 1.1, 8);
+    f.strut('metal', ARCH_PALETTE.basalt, [-4.2, 7.5, 0], [tx, 7.5, 0], 1.25, 1.25, 8);
+    f.strut('metal', ARCH_PALETTE.slate, [-4.2, -6.5, 0], [tx, 7.5, 0], 0.72, 0.72, 6);
+    f.strut('metal', ARCH_PALETTE.slate, [-4.2, 7.5, 0], [tx, -6.5, 0], 0.72, 0.72, 6);
+
+    // Insulated cryogenic transfer pipes showing physical flow: lower tanks -> offset tower -> loading arm!
+    for (const sz of [-1.8, 1.8]) {
+      f.strut('accent', ARCH_PALETTE.cobalt, [-5.4, 7.5, sz], [tx + 1.8, 9.2, sz], 0.55, 0.55, 8);
+      f.strut('metal', ARCH_PALETTE.titanium, [tx + 1.8, 9.2, sz], [tx + 1.8, 20.5, sz], 0.5, 0.5, 8);
+    }
+
+    // Dark load-bearing vertical spine column (y = -12 .. +34)
+    f.loft(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-12, 2.4, 2.8, tx, 0],
+        [4, 3.2, 3.6, tx, 0],
+        [20, 2.9, 3.2, tx, 0],
+        [34, 2.1, 2.2, tx, 0],
+      ],
+      8,
+      0.85,
+    );
+    // Stepped segmented ceramic outer cladding on the vertical spire with recessed dark louver gaps
+    for (const sy of [-4, 4, 12, 20, 28]) {
       f.plate(
-        'metal',
-        ARCH_PALETTE.solar,
+        'ceramic',
+        ARCH_PALETTE.ceramic,
         [
-          [0, -10],
-          [5.5, -7],
-          [6.2, 8],
-          [0, 10],
+          [-3.2, -3.1],
+          [-2.4, -3.6],
+          [2.4, -3.6],
+          [3.2, -3.1],
+          [3.2, 3.1],
+          [2.4, 3.6],
+          [-2.4, 3.6],
+          [-3.2, 3.1],
         ],
-        0.5,
-        [sx * 8.4, 2, 0],
-        [0, 0, 0],
-        0.12,
-        [sx, 1, 1],
+        5.4,
+        [tx - 0.5, sy, 0],
+        [0, Math.PI / 2, 0],
+        0.24,
       );
-      f.box('ceramic', ARCH_PALETTE.ceramic, 0.9, 20.5, 1.2, [sx * 8.4, 2, 0]);
+      f.box('accent', ARCH_PALETTE.cobalt, 0.65, 5.2, 4.2, [tx - 3.35, sy, 0]);
     }
 
-    // Elevated Side-Cantilevered Shuttle Transfer Docking Gate at y = +18 (aligned with Z-axis convoy lane!)
-    for (const sx of [-1, 1] as const) {
-      f.strut('ceramic', ARCH_PALETTE.ceramic, [sx * 5.2, 13, 0], [sx * 10.5, 18, 0], 0.95, 0.75);
-      f.box('metal', ARCH_PALETTE.basalt, 1.6, 6.5, 9.5, [sx * 10.8, 18, 0]);
-      f.box('emissive', 0x38bdf8, 0.35, 4.8, 8.6, [sx * 9.9, 18, 0]);
-    }
-    // Translucent cyan refinery distillation silos (left & right, scaling vertically with stock!)
-    for (const sx of [-6.4, 6.4]) {
+    // 3. Cantilevered Umbilical Refueling & Loading Arm facing the (0, +18, 0) Shuttle Berth!
+    // Reaches from x = -14.0 to x = -10.4 (leaving x >= -10.0 100% open for shuttle width ±6.0!)
+    f.box('metal', ARCH_PALETTE.slate, 4.2, 5.6, 8.8, [-13.2, 18.0, 0]);
+    f.box('ceramic', ARCH_PALETTE.ceramicWarm, 1.4, 6.2, 9.6, [-11.5, 18.0, 0]);
+    f.box('accent', ARCH_PALETTE.amber, 0.7, 5.2, 1.2, [-10.6, 18.0, -3.8]);
+    f.box('accent', ARCH_PALETTE.amber, 0.7, 5.2, 1.2, [-10.6, 18.0, 3.8]);
+    f.box('emissive', 0x38bdf8, 0.35, 4.6, 7.6, [-10.55, 18.0, 0]);
+    // Overhead cantilevered telemetry crane arm at y = +27.5 (safely above shuttle top y = 21.6)
+    f.strut('metal', ARCH_PALETTE.titanium, [tx + 1.5, 25.0, 0], [-4.5, 27.5, 0], 0.75, 0.45, 8);
+    f.box('ceramic', ARCH_PALETTE.ceramic, 4.2, 1.2, 2.2, [-5.5, 27.8, 0]);
+    f.box('emissive', 0x38bdf8, 2.8, 0.35, 1.4, [-5.5, 27.0, 0]);
+
+    // 4. High-Altitude Twin Asymmetric Parabolic Dishes & Tall Telemetry Spire (y = +34 .. +48!)
+    f.cyl('metal', ARCH_PALETTE.titanium, 0.42, 1.25, 16, 10, [tx, 40.5, 0]);
+    f.cyl('emissive', 0x38bdf8, 0.28, 0.28, 6.5, 8, [tx, 46.5, 0]);
+    // Upper starboard dish & lower port dish (asymmetric silhouette reads instantly from 600m!)
+    f.strut('metal', ARCH_PALETTE.slate, [tx, 34, 0], [tx + 8.2, 38.2, 2.4], 0.65, 0.48);
+    f.dish('ceramic', ARCH_PALETTE.ceramic, 6.4, 2.4, [tx + 9.0, 38.8, 2.8], [0.22, 0.25, -0.55]);
+    f.cyl('metal', ARCH_PALETTE.basalt, 0.22, 0.5, 4.2, 8, [tx + 10.6, 40.2, 3.2], [0, 0, -0.55]);
+
+    f.strut('metal', ARCH_PALETTE.slate, [tx, 30, 0], [tx - 8.4, 33.4, -2.0], 0.65, 0.48);
+    f.dish('ceramic', ARCH_PALETTE.ceramicWarm, 5.2, 2.0, [tx - 9.2, 34.0, -2.4], [-0.18, -0.2, 0.58]);
+    f.cyl('metal', ARCH_PALETTE.basalt, 0.2, 0.45, 3.6, 8, [tx - 10.6, 35.2, -2.8], [0, 0, 0.58]);
+
+    // Vertical solar-radiator wing mounted cleanly on the outer -X flank (x = -20 .. -26)
+    f.plate(
+      'metal',
+      ARCH_PALETTE.solar,
+      [
+        [0, -14],
+        [-6.4, -10],
+        [-7.2, 11],
+        [0, 14],
+      ],
+      0.45,
+      [tx - 3.2, 10, 0],
+      [0, 0, 0],
+      0.1,
+    );
+    f.box('metal', ARCH_PALETTE.titanium, 0.8, 28, 1.0, [tx - 3.2, 10, 0]);
+
+    // Translucent cyan refinery distillation silos (scaling vertically with stock!)
+    for (const sz of [-5.2, 5.2]) {
       const cage = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.75, 1.75, 12.5, 10, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, wireframe: true, transparent: true, opacity: 0.32 }),
+        new THREE.CylinderGeometry(1.75, 1.75, 12.2, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, wireframe: true, transparent: true, opacity: 0.28 }),
       );
-      cage.position.set(sx, -1.5, 6.2);
+      cage.position.set(6.8, -1.5, sz);
       ptGroup.add(cage);
 
-      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.38, 11.4, 10), siloFillMat);
-      fill.position.set(sx, -7.2, 6.2);
+      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.36, 11.2, 10), siloFillMat);
+      fill.position.set(6.8, -7.0, sz);
       fill.scale.y = 0.08;
       ptGroup.add(fill);
       siloFills.push(fill);
     }
 
-    // Rotating cryogenic condenser turbine beneath refinery tower (y = -21)
+    // Rotating cryogenic condenser turbine beneath refinery core (y = -21)
     drillArmGroup = new THREE.Group();
-    drillArmGroup.position.y = -20;
+    drillArmGroup.position.y = -21;
     const rotorF = new SpaceFoundry();
-    rotorF.torus('metal', ARCH_PALETTE.titanium, 5.2, 0.55, 8, 24, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    rotorF.torus('metal', ARCH_PALETTE.titanium, 5.6, 0.52, 8, 24, [0, 0, 0], [Math.PI / 2, 0, 0]);
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI * 2) / 6;
       rotorF.box(
         'ceramic',
         ARCH_PALETTE.ceramicWarm,
         4.6,
-        1.1,
-        0.45,
-        [Math.cos(a) * 3.8, 0, Math.sin(a) * 3.8],
-        [0.45, -a, 0],
+        0.95,
+        0.42,
+        [Math.cos(a) * 4.0, 0, Math.sin(a) * 4.0],
+        [0.42, -a, 0],
       );
     }
     rotorF.buildInto(drillArmGroup, createArchitectureMaterials(stateBeaconMat), false);
     ptGroup.add(drillArmGroup);
-    animatedRotors.push(drillArmGroup);
 
-    // Illuminated shuttle approach rings along Z axis at y = +18
-    for (const sz of [-12, 12]) {
-      const gate = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.18, 6, 32), approachMat);
-      gate.position.set(0, 18, sz);
-      ptGroup.add(gate);
-      approachGates.push(gate);
-    }
+    // Physical state strobe bar mounted on the cantilevered loading arm (no floating hoops!)
+    const berthLight = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 9.2), stateBeaconMat);
+    berthLight.position.set(-10.2, 14.5, 0);
+    ptGroup.add(berthLight);
+    stateIndicators.push(berthLight);
   } else if (id === 'B') {
     // =========================================================================
-    // STATION B · 星核主矿港 — MONUMENTAL HORIZONTAL THROUGH-PORT MEGA-STATION
-    // Skyline: Unmistakable colossal double-arch horizontal spaceport (W ~ 82m, H ~ 46m)
-    // Open through-corridor along Z axis at y = +18 (x in [-13, +13], y in [+12, +26])!
+    // STATION B · 星核主矿港 — ZENITH-SPLIT SEGMENTED-RIB ORBITAL THROUGH-PORT
+    // Skyline: Wide monumental horizontal industrial spaceport (W ~ 84m, H ~ 46m).
+    // Design principles (inspired by industrial layered spaceport engineering):
+    //   - Dark load-bearing steel C-ribs framing an open Z-axis flight corridor with an OPEN ZENITH SLOT
+    //   - Variable-width segmented ceramic outer armor shells with deliberate dark shadow gaps & vents
+    //   - Truss-braced twin cargo flight rails pointing along Z (zero fake floating yellow hoops!)
+    //   - Under-slung tiered cylindrical refinery/reactor decks with vertical cooling pipes
+    //   - Outboard cylindrical storage & docking modules braced by diagonal struts
     // =========================================================================
-    // 1. Lower Armored Reactor Cradle & Ventral Collector Ring (y = -15 .. +10, clear of y = +18 corridor!)
+
+    // 1. Under-Slung Tiered Cylindrical Refinery & Reactor Cradle (y = -17 .. +8.5)
     f.loft(
       'metal',
       ARCH_PALETTE.basalt,
       [
-        [-16, 4.5, 4.5],
-        [-11, 8.8, 8.8],
-        [-6, 11.2, 11.2],
-        [-2, 9.6, 9.6],
+        [-17, 4.2, 4.2],
+        [-12, 9.6, 9.6],
+        [-6, 12.2, 12.2],
+        [-2, 10.6, 10.6],
       ],
-      12,
-      0.85,
+      16,
+      0.92,
     );
-    f.torus('ceramic', ARCH_PALETTE.ceramic, 12.2, 1.65, 8, 32, [0, -6.5, 0], [Math.PI / 2, 0, 0]);
-    f.torus('emissive', 0xfbbf24, 13.7, 0.24, 6, 36, [0, -6.5, 0], [Math.PI / 2, 0, 0]);
+    // Tiered stepped industrial rings & exposed vertical cooling pipes beneath the reactor core
+    f.torus('metal', ARCH_PALETTE.slate, 12.8, 1.05, 8, 32, [0, -6.2, 0], [Math.PI / 2, 0, 0]);
+    f.torus('ceramic', ARCH_PALETTE.ceramicWarm, 11.4, 0.72, 8, 32, [0, -9.8, 0], [Math.PI / 2, 0, 0]);
+    f.torus('accent', ARCH_PALETTE.amber, 13.6, 0.28, 6, 36, [0, -6.2, 0], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      const cx = Math.cos(a) * 11.6;
+      const cz = Math.sin(a) * 11.6;
+      f.cyl('metal', ARCH_PALETTE.titanium, 0.48, 0.56, 11.5, 8, [cx, -7.8, cz]);
+      if (i % 2 === 0) {
+        f.box('ceramic', ARCH_PALETTE.ceramic, 2.2, 3.6, 1.4, [Math.cos(a) * 12.8, -6.2, Math.sin(a) * 12.8], [0, -a + Math.PI / 2, 0]);
+      }
+    }
 
-    // 4 Heavy Armored Reactor Buttress Pylons supporting the upper through-port flight deck
+    // 4 Heavy Diagonal Reactor Buttress Struts carrying the upper drydock frame
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2 + Math.PI / 4;
-      const rx = Math.cos(a) * 11.5;
-      const rz = Math.sin(a) * 11.5;
-      f.strut('ceramic', ARCH_PALETTE.ceramic, [rx * 0.85, -10, rz * 0.85], [rx * 1.15, 10.5, rz * 1.15], 1.8, 1.5, 8);
-      f.strut('metal', ARCH_PALETTE.slate, [rx * 0.55, -12, rz * 0.55], [rx * 0.9, 8.5, rz * 0.9], 0.9, 0.9, 6);
+      const rx = Math.cos(a);
+      const rz = Math.sin(a);
+      f.strut('metal', ARCH_PALETTE.basalt, [rx * 9.5, -10.5, rz * 9.5], [rx * 15.8, 9.6, rz * 15.8], 1.5, 1.25, 8);
+      f.strut('ceramic', ARCH_PALETTE.ceramicWarm, [rx * 11.2, -7.0, rz * 11.2], [rx * 16.8, 9.2, rz * 16.8], 0.9, 0.8, 6);
     }
 
-    // 2. MONUMENTAL DUAL THROUGH-PORT ARCHWAYS at z = -17 and z = +17 (THE FAR-RANGE LANDMARK!)
-    // Inner opening: x in [-13.5, +13.5], y in [+11.5, +27.5] — 100% open for shuttles & ships!
-    for (const sz of [-17, 17] as const) {
-      // Sculpted chamfered portal arch crown & twin slanted legs
-      f.plate(
-        'ceramic',
-        ARCH_PALETTE.ceramic,
-        [
-          [-24, 6],
-          [-21, 28],
-          [-14, 34.5],
-          [14, 34.5],
-          [21, 28],
-          [24, 6],
-          [16.5, 6],
-          [14.2, 26.2],
-          [10.8, 28.8],
-          [-10.8, 28.8],
-          [-14.2, 26.2],
-          [-16.5, 6],
-        ],
-        4.6,
-        [0, 0, sz],
-        [0, 0, 0],
-        0.55,
-      );
-      // Recessed dark titanium inner gate lining & glowing amber/team portal strip!
-      f.box('metal', ARCH_PALETTE.basalt, 24, 1.8, 5.2, [0, 28.4, sz]);
-      f.box('emissive', 0xfbbf24, 21.6, 0.55, 5.4, [0, 27.6, sz]);
-      for (const sx of [-1, 1] as const) {
-        f.box('accent', ARCH_PALETTE.amber, 1.4, 14, 5.1, [sx * 15.6, 17.5, sz]);
-        f.box('emissive', 0xfbbf24, 0.45, 13.5, 5.3, [sx * 14.7, 17.5, sz]);
+    // 2. ZENITH-SPLIT TWIN SEGMENTED-RIB DRYDOCK FRAMES at z = -14.5 and z = +14.5
+    // Center of curvature at (0, 17.5, sz). Open flight void: rInner = 15.0 (x clear in [-14.2, +14.2])!
+    // Open zenith sky-slot from 66° to 114° (|x| < 7.5 at crown) so shuttle flight corridor reads unmistakably!
+    for (const sz of [-14.5, 14.5] as const) {
+      for (const side of ['right', 'left'] as const) {
+        // Right C-rib spans -20°..+66°, Left C-rib spans 114°..200°
+        const a0 = side === 'right' ? -0.34 : Math.PI - 1.15;
+        const a1 = side === 'right' ? 1.15 : Math.PI + 0.34;
+        const sx = side === 'right' ? 1 : -1;
+
+        // Continuous dark basalt structural inner C-spine (carries real load!)
+        f.arcPlate('metal', ARCH_PALETTE.basalt, 14.8, 17.4, a0, a1, 3.8, [0, 17.5, sz], [0, 0, 0], 10, 0.14);
+        // Inner titanium guide liner + dark truss flange
+        f.arcPlate('metal', ARCH_PALETTE.slate, 14.4, 15.1, a0 + 0.06, a1 - 0.06, 4.4, [0, 17.5, sz], [0, 0, 0], 8, 0.08);
+
+        // 5 Variable-Width Segmented Ceramic Outer Armor Shells with deliberate dark shadow gaps!
+        const segCount = 5;
+        const totalArc = a1 - a0;
+        const gap = 0.048;
+        for (let k = 0; k < segCount; k++) {
+          const sa = a0 + (totalArc * k) / segCount + gap * 0.5;
+          const sb = a0 + (totalArc * (k + 1)) / segCount - gap * 0.5;
+          // Taper outer profile thicker at shoulder haunches, leaner toward the zenith tip
+          const shoulderBoost = Math.sin(((k + 0.5) / segCount) * Math.PI) * 1.1;
+          const rOut = 19.6 + shoulderBoost;
+          const shellDepth = k % 2 === 0 ? 4.3 : 3.5;
+          f.arcPlate(
+            'ceramic',
+            k % 2 === 0 ? ARCH_PALETTE.ceramic : ARCH_PALETTE.ceramicWarm,
+            17.2,
+            rOut,
+            sa,
+            sb,
+            shellDepth,
+            [0, 17.5, sz],
+            [0, 0, 0],
+            4,
+            0.22,
+          );
+          // Industrial amber structural clamp band at shoulder & zenith latch joints
+          if (k === 1 || k === 3) {
+            const midA = (sa + sb) * 0.5;
+            f.arcPlate('accent', ARCH_PALETTE.amber, 16.9, rOut + 0.35, midA - 0.045, midA + 0.045, 4.7, [0, 17.5, sz], [0, 0, 0], 2, 0.08);
+          }
+        }
+
+        // Zenith tip telemetry sensor fin & restrained state-driven crown marker
+        const tipA = side === 'right' ? a1 : a0;
+        const tipX = Math.cos(tipA) * 18.2;
+        const tipY = 17.5 + Math.sin(tipA) * 18.2;
+        f.box('metal', ARCH_PALETTE.titanium, 1.4, 2.6, 2.6, [tipX, tipY + 0.6, sz], [0, 0, sx * 0.38]);
+        f.box('emissive', 0xfbbf24, 0.6, 0.5, 2.8, [tipX - sx * 0.9, tipY - 0.4, sz]);
       }
-      // Crown beacon towers atop each arch (visible at 600m!)
-      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 11.5, 3.8, 3.6, [0, 35.8, sz]);
-      f.box('emissive', 0xfbbf24, 9.5, 0.65, 3.8, [0, 37.8, sz]);
+
+      // Recessed inner corridor alignment light bar under the flight deck at each portal mouth
+      f.box('emissive', 0xfbbf24, 15.6, 0.32, 0.55, [0, 11.45, sz]);
     }
 
-    // 3. Twin Massive Horizontal Side Wing-Piers & Longitudinal Port Bridges (x = ±18 .. ±40!)
-    // Gives Station B its massive ~82m wide horizontal spaceport silhouette!
+    // 3. Longitudinal Upper Truss Spine & Twin Truss-Braced Cargo Flight Rails along Z (z = -23 .. +23)
+    // Replaces flat blue slab with real open aerospace rail engineering!
     for (const sx of [-1, 1] as const) {
-      // Longitudinal girder tying North & South arches together along the open corridor sides
-      f.box('ceramic', ARCH_PALETTE.ceramic, 4.8, 6.2, 39, [sx * 19.5, 11.5, 0]);
-      f.box('metal', ARCH_PALETTE.basalt, 2.2, 3.4, 38, [sx * 16.5, 11.5, 0]);
-      f.box('emissive', 0xfbbf24, 0.4, 0.45, 38, [sx * 15.2, 12.2, 0]);
+      // Main outboard longitudinal structural box-truss connecting front & rear C-ribs
+      f.trussRailZ(ARCH_PALETTE.basalt, sx * 17.4, 15.4, 9.8, -16, 16, 7, 0.46);
+      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 2.4, 2.6, 33, [sx * 19.2, 13.8, 0]);
+      f.box('accent', ARCH_PALETTE.amber, 0.65, 0.85, 32, [sx * 16.4, 14.5, 0]);
 
-      // Swept Horizontal Outrigger Wing-Piers (extends to x = ±40m!)
-      f.plate(
-        'ceramic',
-        ARCH_PALETTE.ceramic,
-        [
-          [16, -6],
-          [38, -3.2],
-          [41, 0],
-          [38, 3.8],
-          [16, 7.2],
-        ],
-        8.5,
-        [0, 10.5, 0],
-        [0, 0, 0],
-        0.55,
-        [sx, 1, 1],
-      );
-      // Dark titanium under-truss & outboard docking pylons
-      f.box('metal', ARCH_PALETTE.slate, 22, 3.8, 12, [sx * 28.5, 5.2, 0]);
-      f.box('accent', ARCH_PALETTE.amber, 16, 1.1, 9.2, [sx * 28.5, 14.8, 0]);
-      // Outboard wingtip vertical stabilizer pods
-      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 3.6, 15.5, 8.2, [sx * 39.5, 10.5, 0]);
-      f.box('emissive', 0xfbbf24, 0.55, 12.5, 1.2, [sx * 41.5, 10.5, 0]);
+      // Twin Z-Axis Shuttle Guide Rails framing the open flight deck (x = ±10.6, y = +11.2)
+      f.trussRailZ(ARCH_PALETTE.titanium, sx * 10.8, 11.5, 9.4, -23.5, 23.5, 10, 0.34);
+      f.box('ceramic', ARCH_PALETTE.ceramic, 1.6, 0.72, 47, [sx * 11.2, 11.7, 0]);
+      f.box('emissive', 0xfbbf24, 0.28, 0.24, 46, [sx * 10.2, 11.7, 0]);
+
+      // 4. Outboard Cylindrical Storage Tanks & Auxiliary Docking Modules (extends to x = ±41.5m!)
+      // Gives Station B its ~84m wide monumental industrial horizontal silhouette WITHOUT boxy white wings!
+      // Diagonal structural truss booms tying main frame to outboard tank bays
+      f.strut('metal', ARCH_PALETTE.basalt, [sx * 18.8, 12.2, -9.5], [sx * 31.5, 11.2, -6.0], 1.15, 0.88, 8);
+      f.strut('metal', ARCH_PALETTE.basalt, [sx * 18.8, 12.2, 9.5], [sx * 31.5, 11.2, 6.0], 1.15, 0.88, 8);
+      f.strut('metal', ARCH_PALETTE.slate, [sx * 18.0, 5.2, 0], [sx * 33.0, 10.2, 0], 1.05, 0.78, 8);
+      f.strut('metal', ARCH_PALETTE.titanium, [sx * 19.5, 18.5, -13.5], [sx * 30.5, 13.5, -4.5], 0.65, 0.52, 6);
+      f.strut('metal', ARCH_PALETTE.titanium, [sx * 19.5, 18.5, 13.5], [sx * 30.5, 13.5, 4.5], 0.65, 0.52, 6);
+
+      // Horizontal pressurized cylindrical refinery tank + segmented ceramic armor collars (x = ±26..±39)
+      f.cyl('metal', ARCH_PALETTE.slate, 4.2, 4.2, 16.5, 14, [sx * 31.2, 11.2, 0], [0, 0, Math.PI / 2]);
+      for (const ox of [24.5, 31.2, 37.8]) {
+        f.cyl('ceramic', ARCH_PALETTE.ceramic, 4.85, 4.85, 2.8, 12, [sx * ox, 11.2, 0], [0, 0, Math.PI / 2]);
+      }
+      f.cyl('accent', ARCH_PALETTE.amber, 4.65, 4.65, 1.0, 12, [sx * 28.0, 11.2, 0], [0, 0, Math.PI / 2]);
+      f.cyl('accent', ARCH_PALETTE.amber, 4.65, 4.65, 1.0, 12, [sx * 34.4, 11.2, 0], [0, 0, Math.PI / 2]);
+
+      // Twin parallel secondary auxiliary fuel cylinders fore & aft of main outboard tank
+      for (const oz of [-6.8, 6.8]) {
+        f.cyl('metal', ARCH_PALETTE.basalt, 1.65, 1.65, 13.0, 10, [sx * 31.0, 10.6, oz], [0, 0, Math.PI / 2]);
+        f.cyl('ceramic', ARCH_PALETTE.ceramicWarm, 1.95, 1.95, 2.4, 10, [sx * 34.8, 10.6, oz], [0, 0, Math.PI / 2]);
+        f.strut('metal', ARCH_PALETTE.titanium, [sx * 31.0, 10.6, 0], [sx * 31.0, 10.6, oz], 0.45, 0.45, 6);
+      }
+
+      // Outboard Wingtip Docking Ring & Stabilizer Antenna Pod (x = ±41.5m!)
+      f.torus('ceramic', ARCH_PALETTE.ceramic, 4.2, 0.72, 8, 18, [sx * 40.6, 11.2, 0], [0, Math.PI / 2, 0]);
+      f.box('metal', ARCH_PALETTE.basalt, 1.8, 13.8, 3.6, [sx * 40.8, 11.2, 0]);
+      f.box('emissive', 0xfbbf24, 0.42, 9.6, 0.75, [sx * 42.0, 11.2, 0]);
     }
 
-    // 4. Lower Shuttle Landing Deck Runway Floor beneath the open corridor (y = +10.2, z = -22..+22)
-    f.box('metal', ARCH_PALETTE.slate, 26, 1.6, 44, [0, 10.2, 0]);
+    // Open-grid flight deck cross-ties beneath the corridor (y = +9.8, letting the reactor core glow through!)
     for (let i = -3; i <= 3; i++) {
-      f.box('emissive', 0xfbbf24, 6.5, 0.22, 0.75, [0, 11.15, i * 6.0]);
+      const cz = i * 6.4;
+      f.box('metal', ARCH_PALETTE.basalt, 22.0, 0.9, 1.5, [0, 9.75, cz]);
+      f.box('metal', ARCH_PALETTE.slate, 14.0, 0.32, 0.85, [0, 10.35, cz]);
+      f.box('emissive', 0xfbbf24, 5.2, 0.16, 0.36, [0, 10.55, cz]);
     }
 
-    // Translucent Ore Silos integrated into the twin side piers (scale Y with stock!)
-    for (const sx of [-15.2, 15.2]) {
+    // Translucent Ore Silos integrated inside the twin lower side bays (scale Y with stock!)
+    for (const sx of [-15.4, 15.4]) {
       const cage = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.1, 2.1, 11.8, 10, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0xfde68a, wireframe: true, transparent: true, opacity: 0.35 }),
+        new THREE.CylinderGeometry(2.05, 2.05, 11.4, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xfde68a, wireframe: true, transparent: true, opacity: 0.3 }),
       );
-      cage.position.set(sx, 1.2, 0);
+      cage.position.set(sx, 1.0, 0);
       ptGroup.add(cage);
 
-      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 10.8, 10), siloFillMat);
+      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.65, 10.4, 10), siloFillMat);
       fill.position.set(sx, -4.0, 0);
       fill.scale.y = 0.08;
       ptGroup.add(fill);
       siloFills.push(fill);
     }
 
-    // Underside Plasma Tap Turbine Ring (y = -17)
+    // Underside Plasma Tap Turbine Ring (y = -18)
     drillArmGroup = new THREE.Group();
-    drillArmGroup.position.y = -17;
+    drillArmGroup.position.y = -18;
     const underF = new SpaceFoundry();
-    underF.torus('metal', ARCH_PALETTE.titanium, 7.2, 0.7, 8, 28, [0, 0, 0], [Math.PI / 2, 0, 0]);
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      underF.box('ceramic', ARCH_PALETTE.ceramicWarm, 1.8, 4.2, 2.8, [Math.cos(a) * 7.2, -1.6, Math.sin(a) * 7.2], [0, -a, 0]);
+    underF.torus('metal', ARCH_PALETTE.titanium, 7.6, 0.68, 8, 28, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6;
+      underF.box(
+        'ceramic',
+        ARCH_PALETTE.ceramicWarm,
+        1.5,
+        3.8,
+        2.4,
+        [Math.cos(a) * 7.6, -1.5, Math.sin(a) * 7.6],
+        [0, -a, 0],
+      );
     }
     underF.buildInto(drillArmGroup, createArchitectureMaterials(stateBeaconMat), false);
     ptGroup.add(drillArmGroup);
-    animatedRotors.push(drillArmGroup);
 
-    // Sequential Illuminated Shuttle Approach Chevron Gates extending out along +Z and -Z at y = +18!
-    for (const gz of [-26, -21, 21, 26]) {
-      const gate = new THREE.Mesh(new THREE.TorusGeometry(9.2, 0.22, 6, 36, Math.PI * 1.2), approachMat);
-      gate.position.set(0, 18.2, gz);
-      gate.rotation.z = -Math.PI * 0.1;
-      ptGroup.add(gate);
-      approachGates.push(gate);
+    // Physical state-driven berth rail indicators embedded at portal mouths (NO floating hoops!)
+    for (const sz of [-22.5, 22.5]) {
+      for (const sx of [-10.8, 10.8]) {
+        const indicator = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.4, 1.2), stateBeaconMat);
+        indicator.position.set(sx, 12.6, sz);
+        ptGroup.add(indicator);
+        stateIndicators.push(indicator);
+      }
     }
   } else {
     // =========================================================================
-    // STATION C · 陨石开采坞 — ASYMMETRIC 3-ARM INDUSTRIAL MINING CLAW & CAPTURED ASTEROID
-    // Skyline: Unmistakable 3-pronged orbital excavator claw gripping a mineral asteroid!
+    // STATION C · 陨石开采坞 — CAPTURED ORE ASTEROID & 3 STAGGERED MINING CLAWS
+    // Skyline: Dominant faceted dark ore asteroid mass gripped by 3 asymmetric,
+    // staggered hydraulic excavator arms + reaction buttresses + ore conveyor chute.
+    // Engineered 100% clear of BOTH C->blue (+121°) and C->red (-118°) departure rays!
     // =========================================================================
-    // Central heavy industrial winch & crusher core (y = -8 .. +12)
-    f.loft(
-      'metal',
-      ARCH_PALETTE.slate,
-      [
-        [-8, 5.4, 5.4],
-        [0, 6.8, 6.8],
-        [8, 5.8, 5.8],
-        [12, 4.2, 4.2],
-      ],
-      6,
-      0.9,
-    );
-    f.torus('accent', ARCH_PALETTE.amber, 7.2, 0.85, 6, 18, [0, 4.5, 0], [Math.PI / 2, 0, 0]);
 
-    // 3 Colossal Articulated 120-Degree Cantilevered Mining Claw Booms (spans ~66m wide!)
-    for (let i = 0; i < 3; i++) {
-      const a = (i * Math.PI * 2) / 3 + 0.35;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      // Upper shoulder boom angling outward & upward to r = 27, y = +17
-      f.strut('ceramic', ARCH_PALETTE.ceramic, [ca * 6, 5, sa * 6], [ca * 26, 16, sa * 26], 2.2, 1.65, 8);
-      f.strut('accent', ARCH_PALETTE.amber, [ca * 6, 8.2, sa * 6], [ca * 25.5, 19.2, sa * 25.5], 0.95, 0.8, 6);
-      // Heavy industrial elbow housing with warning beacon
-      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 5.8, 6.4, 5.2, [ca * 26.5, 16.5, sa * 26.5], [0, -a, 0]);
-      f.box('emissive', 0xfb923c, 1.2, 5.4, 5.4, [ca * 29.2, 16.5, sa * 29.2], [0, -a, 0]);
-      // Lower converging excavator jaw plunging down to grip the suspended asteroid at y = -18!
-      f.strut('metal', ARCH_PALETTE.basalt, [ca * 26.5, 14, sa * 26.5], [ca * 21, -8, sa * 21], 1.75, 1.45, 8);
-      f.strut('accent', ARCH_PALETTE.amberDark, [ca * 21, -8, sa * 21], [ca * 10.5, -18.5, sa * 10.5], 1.5, 0.85, 6);
-      // Glowing plasma cutter tip biting into the captured ore rock
-      f.box('emissive', 0xfbbf24, 1.1, 1.1, 3.2, [ca * 10.2, -18.5, sa * 10.2], [0, -a, 0]);
-      // Overhead cantilevered guide boom framing the y = +18 shuttle loading berth
-      f.strut('metal', ARCH_PALETTE.titanium, [ca * 24, 18.5, sa * 24], [ca * 11, 24.5, sa * 11], 0.85, 0.55, 6);
-      f.box('emissive', 0xfb923c, 1.6, 0.65, 1.6, [ca * 11, 24.5, sa * 11]);
-    }
-
-    // Captured Mineral-Veined Ore Asteroid suspended inside the 3 mining jaws (y = -18)
-    f.oreRock(ARCH_PALETTE.oreRock, 9.6, [0, -18.5, 0], 1.7);
-    // Glowing amber mineral veins protruding from the captured asteroid
+    // 1. Dominant Captured Faceted Ore Asteroid Mass (r = 12.6 at y = -17.5 -> bottom ~ -29.5m!)
+    f.oreRock(ARCH_PALETTE.oreRock, 12.6, [0, -17.5, 0], 1.7);
+    // Secondary dark basalt boulder shelf fused into the primary asteroid for organic asymmetry
+    f.oreRock(ARCH_PALETTE.deepCore, 6.8, [-6.5, -20.5, 4.2], 4.1);
+    // Restrained recessed glowing mineral veins embedded inside asteroid cracks
     for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI * 2) / 6;
+      const a = (i * Math.PI * 2) / 6 + 0.25;
       f.box(
         'emissive',
         0xf59e0b,
-        1.1,
-        3.6,
-        1.1,
-        [Math.cos(a) * 8.2, -18.2 + (i % 2) * 2.4, Math.sin(a) * 8.2],
-        [0.4, a, 0.35],
+        0.85,
+        3.2,
+        0.85,
+        [Math.cos(a) * 10.8, -17.2 + (i % 3 - 1) * 2.2, Math.sin(a) * 10.8],
+        [0.42, a, 0.35],
       );
     }
 
-    // Dual Armored Ore Hopper Silos (scale Y with stock!)
-    for (const sx of [-8.8, 8.8]) {
-      const cage = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.15, 1.85, 10.5, 8, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0xfdba74, wireframe: true, transparent: true, opacity: 0.36 }),
+    // 2. Central Heavy Industrial Winch & Ore Crusher Hub (y = -7 .. +10.2 — safely below y = +18 berth!)
+    f.loft(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-7.5, 5.2, 5.2],
+        [0, 6.9, 6.9],
+        [7.5, 6.0, 6.0],
+        [10.2, 4.4, 4.4],
+      ],
+      6,
+      0.92,
+    );
+    f.torus('accent', ARCH_PALETTE.amber, 7.2, 0.65, 6, 18, [0, 4.2, 0], [Math.PI / 2, 0, 0]);
+    f.torus('metal', ARCH_PALETTE.slate, 6.6, 0.55, 6, 18, [0, -2.5, 0], [Math.PI / 2, 0, 0]);
+
+    // 3. THREE STAGGERED ARTICULATED HYDRAULIC MINING CLAWS (non-symmetric angles, lengths & heights!)
+    // Departure corridors to avoid at y >= 13.5: +121° (2.11 rad) and -118° (-2.07 rad).
+    // Chosen azimuths: +12° (0.21 rad), +178° (3.11 rad, kept LOW at y <= 9.0!), -62° (-1.08 rad)!
+    const clawConfigs = [
+      {
+        angle: 0.21, // +12° (+X anchor boom — tallest & longest with reaction buttress & ore conveyor!)
+        shoulderR: 28.5,
+        shoulderY: 16.2,
+        lowerR: 22.0,
+        lowerY: -7.5,
+        tipR: 12.2,
+        tipY: -17.0,
+        heavy: true,
+      },
+      {
+        angle: 3.11, // +178° (-X spine, 57° clear of BOTH departure rays, kept LOW at y = 8.5!)
+        shoulderR: 24.5,
+        shoulderY: 8.5,
+        lowerR: 20.5,
+        lowerY: -8.5,
+        tipR: 12.5,
+        tipY: -18.5,
+        heavy: false,
+      },
+      {
+        angle: -1.08, // -62° (+X/-Z flank, 56° clear of C->red!)
+        shoulderR: 22.8,
+        shoulderY: 11.4,
+        lowerR: 18.8,
+        lowerY: -8.0,
+        tipR: 11.8,
+        tipY: -17.5,
+        heavy: false,
+      },
+    ];
+
+    for (const c of clawConfigs) {
+      const ca = Math.cos(c.angle);
+      const sa = Math.sin(c.angle);
+      const tx = -sa;
+      const tz = ca;
+
+      // Dark structural boom spine + ceramic outer armor spine + twin exposed hydraulic actuator pistons!
+      f.strut('metal', ARCH_PALETTE.basalt, [ca * 5.8, 3.8, sa * 5.8], [ca * c.shoulderR, c.shoulderY, sa * c.shoulderR], 1.7, 1.35, 8);
+      f.strut('ceramic', ARCH_PALETTE.ceramicWarm, [ca * 6.4, 6.2, sa * 6.4], [ca * (c.shoulderR - 1.2), c.shoulderY + 2.2, sa * (c.shoulderR - 1.2)], 1.05, 0.85, 6);
+      // Exposed twin hydraulic cylinder pistons under each boom
+      for (const sSide of [-1.25, 1.25]) {
+        f.strut(
+          'accent',
+          ARCH_PALETTE.amber,
+          [ca * 6.2 + tx * sSide, 0.8, sa * 6.2 + tz * sSide],
+          [ca * (c.shoulderR * 0.68) + tx * sSide, c.shoulderY * 0.65, sa * (c.shoulderR * 0.68) + tz * sSide],
+          0.42,
+          0.42,
+          6,
+        );
+        f.strut(
+          'metal',
+          ARCH_PALETTE.titanium,
+          [ca * (c.shoulderR * 0.68) + tx * sSide, c.shoulderY * 0.65, sa * (c.shoulderR * 0.68) + tz * sSide],
+          [ca * (c.shoulderR - 2.2) + tx * sSide, c.shoulderY - 1.2, sa * (c.shoulderR - 2.2) + tz * sSide],
+          0.28,
+          0.28,
+          6,
+        );
+      }
+
+      // Sculpted cylindrical hydraulic knuckle joint drum (replaces v1's giant square white cube!)
+      f.cyl(
+        'metal',
+        ARCH_PALETTE.basalt,
+        2.6,
+        2.6,
+        5.2,
+        10,
+        [ca * c.shoulderR, c.shoulderY, sa * c.shoulderR],
+        [Math.PI / 2, -c.angle, 0],
       );
-      cage.position.set(sx, 2.2, 0);
+      f.cyl(
+        'ceramic',
+        ARCH_PALETTE.ceramic,
+        3.1,
+        3.1,
+        1.4,
+        10,
+        [ca * c.shoulderR + tx * 2.2, c.shoulderY, sa * c.shoulderR + tz * 2.2],
+        [Math.PI / 2, -c.angle, 0],
+      );
+      f.cyl(
+        'ceramic',
+        ARCH_PALETTE.ceramic,
+        3.1,
+        3.1,
+        1.4,
+        10,
+        [ca * c.shoulderR - tx * 2.2, c.shoulderY, sa * c.shoulderR - tz * 2.2],
+        [Math.PI / 2, -c.angle, 0],
+      );
+      f.box('accent', ARCH_PALETTE.amber, 1.2, 4.4, 1.6, [ca * (c.shoulderR + 2.5), c.shoulderY, sa * (c.shoulderR + 2.5)], [0, -c.angle, 0]);
+
+      // Lower articulated pincer jaw + hydraulic reaction strut clamping deep into the asteroid!
+      f.strut('metal', ARCH_PALETTE.basalt, [ca * c.shoulderR, c.shoulderY - 1.8, sa * c.shoulderR], [ca * c.lowerR, c.lowerY, sa * c.lowerR], 1.55, 1.25, 8);
+      f.strut('metal', ARCH_PALETTE.slate, [ca * 6.0, -5.0, sa * 6.0], [ca * c.lowerR, c.lowerY, sa * c.lowerR], 0.85, 0.72, 6);
+      f.strut('accent', ARCH_PALETTE.amberDark, [ca * c.lowerR, c.lowerY, sa * c.lowerR], [ca * c.tipR, c.tipY, sa * c.tipR], 1.35, 0.75, 6);
+      f.box('emissive', 0xfbbf24, 0.9, 0.9, 2.8, [ca * (c.tipR - 0.6), c.tipY, sa * (c.tipR - 0.6)], [0, -c.angle, 0]);
+
+      // Heavy Primary Anchor Boom (+12°) carries the elevated ore conveyor chute & crane mast support!
+      if (c.heavy) {
+        // Reaction counterweight pod behind +X elbow
+        f.cyl('ceramic', ARCH_PALETTE.ceramicWarm, 2.8, 3.2, 6.8, 10, [ca * (c.shoulderR + 4.8), c.shoulderY + 1.5, sa * (c.shoulderR + 4.8)], [0, -c.angle, Math.PI / 2]);
+        // Ore conveyor chute rising from crusher hub up along +X arm to the elevated loading gantry mast
+        f.strut('metal', ARCH_PALETTE.titanium, [ca * 11.5, 9.2, sa * 11.5], [ca * 16.5, 26.8, sa * 16.5], 1.25, 0.95, 8);
+        f.strut('accent', ARCH_PALETTE.amber, [ca * 13.0, 9.2, sa * 13.0], [ca * 18.0, 26.8, sa * 18.0], 0.55, 0.45, 6);
+        f.strut('metal', ARCH_PALETTE.slate, [ca * c.shoulderR, c.shoulderY + 2.0, sa * c.shoulderR], [ca * 17.5, 26.8, sa * 17.5], 0.9, 0.7, 6);
+        // Overhead horizontal loading bridge arm extending from +X crane mast over the berth at y = +27.5 (clear above shuttle!)
+        f.strut('metal', ARCH_PALETTE.basalt, [ca * 17.5, 27.5, sa * 17.5], [0, 27.5, 0], 0.95, 0.75, 6);
+        f.box('ceramic', ARCH_PALETTE.ceramic, 4.4, 1.4, 3.0, [ca * 17.2, 27.8, sa * 17.2], [0, -c.angle, 0]);
+      }
+    }
+
+    // Dual Armored Ore Hopper Silos (seated below y = +9.5, scale Y with stock!)
+    for (const sz of [-7.8, 7.8]) {
+      const cage = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.0, 1.75, 10.2, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xfdba74, wireframe: true, transparent: true, opacity: 0.3 }),
+      );
+      cage.position.set(4.5, 2.0, sz);
       ptGroup.add(cage);
 
-      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.5, 9.6, 8), siloFillMat);
-      fill.position.set(sx, -2.5, 0);
+      const fill = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.42, 9.4, 8), siloFillMat);
+      fill.position.set(4.5, -2.5, sz);
       fill.scale.y = 0.08;
       ptGroup.add(fill);
       siloFills.push(fill);
     }
 
-    // Rotating Tri-Drill Core Auger excavating straight into the asteroid (y = -8)
+    // Rotating Tri-Drill Core Auger excavating straight into the asteroid (y = -9)
     drillArmGroup = new THREE.Group();
     drillArmGroup.position.y = -9;
     const augerF = new SpaceFoundry();
-    augerF.cyl('metal', ARCH_PALETTE.titanium, 2.6, 0.6, 9.5, 8, [0, -2, 0]);
+    augerF.cyl('metal', ARCH_PALETTE.titanium, 2.5, 0.6, 9.2, 8, [0, -2, 0]);
     for (let d = 0; d < 3; d++) {
       const ang = (d * Math.PI * 2) / 3;
-      augerF.box('accent', ARCH_PALETTE.amber, 0.9, 6.2, 1.8, [Math.cos(ang) * 3.2, -1.5, Math.sin(ang) * 3.2], [0, -ang, 0.25]);
+      augerF.box('accent', ARCH_PALETTE.amber, 0.85, 6.0, 1.7, [Math.cos(ang) * 3.1, -1.4, Math.sin(ang) * 3.1], [0, -ang, 0.25]);
     }
     augerF.buildInto(drillArmGroup, createArchitectureMaterials(stateBeaconMat), false);
     ptGroup.add(drillArmGroup);
-    animatedRotors.push(drillArmGroup);
 
-    // Articulated Overhead Loading Crane Gantry (swings above y = +25 — never blocks the y = +18 shuttle!)
+    // Overhead Articulated Loading Crane Jib (at y = +27.8 — 6m clear above the y = +18 shuttle!)
     gantryGroup = new THREE.Group();
-    gantryGroup.position.y = 25.5;
+    gantryGroup.position.y = 27.8;
     const craneF = new SpaceFoundry();
-    craneF.box('metal', ARCH_PALETTE.slate, 18, 1.4, 2.4, [0, 0, 0]);
-    craneF.box('accent', ARCH_PALETTE.amber, 16, 0.6, 2.7, [0, 0.8, 0]);
-    for (const sx of [-8.2, 8.2]) {
-      craneF.box('emissive', 0xfbbf24, 1.1, 2.8, 1.1, [sx, -1.4, 0]);
+    craneF.box('metal', ARCH_PALETTE.basalt, 14, 1.2, 2.0, [0, 0, 0]);
+    craneF.box('accent', ARCH_PALETTE.amber, 12.6, 0.5, 2.3, [0, 0.72, 0]);
+    for (const sx of [-6.4, 6.4]) {
+      craneF.box('emissive', 0xfbbf24, 0.9, 1.6, 0.9, [sx, -1.0, 0]);
     }
     craneF.buildInto(gantryGroup, createArchitectureMaterials(stateBeaconMat), false);
     ptGroup.add(gantryGroup);
 
-    // Vertical glowing ore-hoist beam connecting captured asteroid to shuttle berth
+    // Subtle vertical ore-hoist beam connecting captured asteroid to crusher hub
     const hoistBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.1, 2.2, 24, 12, 1, true),
+      new THREE.CylinderGeometry(0.95, 1.9, 19, 12, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xf59e0b,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.14,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
-    hoistBeam.position.y = 4;
+    hoistBeam.position.y = -2.5;
     ptGroup.add(hoistBeam);
 
-    // Shuttle approach halo at y = +18
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(8.6, 0.22, 6, 36), approachMat);
-    halo.rotation.x = Math.PI / 2;
-    halo.position.y = 14.5;
-    ptGroup.add(halo);
-    approachGates.push(halo);
+    // State indicator bar seated on the crusher crown (y = +10.6, no floating hoops!)
+    const crusherLight = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.18, 6, 24), stateBeaconMat);
+    crusherLight.rotation.x = Math.PI / 2;
+    crusherLight.position.y = 10.6;
+    ptGroup.add(crusherLight);
+    stateIndicators.push(crusherLight);
   }
 
-  // 4 Sculpted Orbital Shield Cover Bastions around each station (exact footprint & collider r = 5.8!)
+  // 4 Layered Cylindrical Shield Cover Drums around each station (preserves exact r = 5.8 colliders!)
   const stationTrimHex = id === 'A' ? ARCH_PALETTE.cobalt : id === 'B' ? ARCH_PALETTE.amber : ARCH_PALETTE.amberDark;
-  for (let i = 0; i < 4; i++) {
-    const ang = (i * Math.PI) / 2 + Math.PI / 4;
-    const dist = captureRadius * 0.62;
-    const bx = Math.cos(ang) * dist;
-    const bz = Math.sin(ang) * dist;
-    const by = i % 2 === 0 ? 4.5 : -4.5;
-    const yaw = Math.atan2(-bx, -bz);
-
-    // Chamfered ceramic blast shield matching 12 x 7.5 x 3.2 collision volume
-    f.plate(
-      'ceramic',
-      ARCH_PALETTE.ceramic,
-      [
-        [-5.8, -2.8],
-        [-4.2, -3.7],
-        [4.2, -3.7],
-        [5.8, -2.8],
-        [5.8, 2.8],
-        [4.2, 3.7],
-        [-4.2, 3.7],
-        [-5.8, 2.8],
-      ],
-      2.6,
-      [bx, by, bz],
-      [0, yaw, 0],
-      0.32,
-    );
-    // Dark structural reinforcement backing + accent bumper rails + corner beacon strips
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
-    const placeLocal = (lx: number, ly: number, lz: number, fn: (wx: number, wy: number, wz: number) => void) => {
-      fn(bx + lx * cosY + lz * sinY, by + ly, bz - lx * sinY + lz * cosY);
-    };
-    placeLocal(0, 0, 0, (wx, wy, wz) => f.box('metal', ARCH_PALETTE.basalt, 7.6, 4.2, 3.25, [wx, wy, wz], [0, yaw, 0]));
-    for (const sx of [-1, 1] as const) {
-      placeLocal(sx * 5.2, 0, 0, (wx, wy, wz) =>
-        f.box('accent', stationTrimHex, 1.15, 7.2, 3.4, [wx, wy, wz], [0, yaw, 0]),
-      );
-      placeLocal(sx * 5.2, 2.6, 0, (wx, wy, wz) =>
-        f.box('emissive', 0x38bdf8, 1.25, 0.4, 3.55, [wx, wy, wz], [0, yaw, 0]),
-      );
-    }
-  }
+  const stationEmissive = id === 'A' ? 0x38bdf8 : id === 'B' ? 0xfbbf24 : 0xfb923c;
+  addCoverShieldDrums(f, captureRadius, stationTrimHex, stationEmissive);
 
   f.buildInto(ptGroup, createArchitectureMaterials(coreMat), true);
 
@@ -1091,45 +1469,38 @@ export function buildStationArchitecture(
     if (gantryGroup) {
       gantryGroup.rotation.y =
         stationState === 'loading' || stationState === 'dispatching'
-          ? Math.sin(time * 2.2) * 0.65
-          : time * 0.2;
+          ? Math.sin(time * 2.2) * 0.55
+          : time * 0.18;
     }
 
     const clampedStock = Math.max(0.06, Math.min(1, stockRatio));
     for (const fill of siloFills) {
       fill.scale.y = clampedStock;
-      const baseBottom = id === 'A' ? -7.2 : id === 'B' ? -4.0 : -2.5;
-      const halfSpan = id === 'A' ? 5.7 : id === 'B' ? 5.4 : 4.8;
+      const baseBottom = id === 'A' ? -7.0 : id === 'B' ? -4.0 : -2.5;
+      const halfSpan = id === 'A' ? 5.5 : id === 'B' ? 5.2 : 4.7;
       fill.position.y = baseBottom + clampedStock * halfSpan;
     }
 
-    // Sequential approach gate pulse (stronger & faster during loading/dispatching!)
     const isDockActive = stationState === 'loading' || stationState === 'dispatching';
-    approachMat.opacity = isDockActive
-      ? 0.56 + 0.34 * Math.sin(time * 6.5)
-      : 0.34 + 0.14 * Math.sin(time * 2.2);
-    for (let i = 0; i < approachGates.length; i++) {
-      const wave = 1 + (isDockActive ? 0.045 : 0.015) * Math.sin(time * 4.2 - i * 0.9);
-      approachGates[i].scale.setScalar(wave);
+    for (let i = 0; i < stateIndicators.length; i++) {
+      stateIndicators[i].visible = true;
+      const pulse = isDockActive ? 1 + 0.12 * Math.sin(time * 6.5 - i) : 1;
+      stateIndicators[i].scale.setScalar(pulse);
     }
 
     if (stationState === 'damaged') {
       siloFillMat.emissive.setHex(0xef4444);
       stateBeaconMat.color.setHex(0xef4444);
-      approachMat.color.setHex(0xef4444);
     } else if (stationState === 'repairing') {
       siloFillMat.emissive.setHex(0x34d399);
       stateBeaconMat.color.setHex(0x34d399);
-      approachMat.color.setHex(0x34d399);
     } else if (isDockActive) {
       siloFillMat.emissive.setHex(0xfbbf24);
       stateBeaconMat.color.setHex(0xfbbf24);
-      approachMat.color.setHex(0xfbbf24);
     } else {
       const idleHex = id === 'A' ? 0x38bdf8 : id === 'B' ? 0xfbbf24 : 0xfb923c;
       siloFillMat.emissive.setHex(idleHex);
       stateBeaconMat.color.setHex(idleHex);
-      approachMat.color.setHex(idleHex);
     }
   };
 
@@ -1139,17 +1510,25 @@ export function buildStationArchitecture(
 export interface ShuttleRigParts {
   group: THREE.Group;
   plumeMat: THREE.MeshBasicMaterial;
+  plumeMeshes: THREE.Mesh[];
   shieldMesh: THREE.Mesh;
   shieldMat: THREE.ShaderMaterial;
   cargoMat: THREE.MeshStandardMaterial;
   beamMesh: THREE.Mesh;
+  markers: {
+    bridge: THREE.Object3D;
+    stern: THREE.Object3D;
+    nozzles: THREE.Object3D[];
+    plumeTips: THREE.Object3D[];
+  };
 }
 
 /**
- * Builds a sleek, futuristic Armored Orbital Transport Freighter (merged static ceramic/metal hull,
- * exposed glowing twin energy cargo canisters, twin swept outrigger thruster nacelles,
- * animated ringed docking tractor beam, and high-visibility Fresnel hex-grid energy shield dome).
- * Oriented with prow along +Z and engines at -Z (matching TransportShuttleNet.yaw).
+ * Builds an Armored Orbital Transport Freighter natively oriented with:
+ *   - Nose / Sculpted Cockpit / Bridge along -Z (matching simEconomy.ts yaw = atan2(-dx, -dz)!)
+ *   - Stern / Twin Main Thruster Nozzles / Thermal Heat Shields & Exhaust Plumes pointing along +Z!
+ * Features swappable outboard cargo canister clamps, recessed ceramic armor seams,
+ * animated docking tractor beam, and high-visibility Fresnel energy shield dome.
  */
 export function buildShuttleFreighter(team: TeamId): ShuttleRigParts {
   const g = new THREE.Group();
@@ -1160,138 +1539,173 @@ export function buildShuttleFreighter(team: TeamId): ShuttleRigParts {
   const cargoMat = new THREE.MeshStandardMaterial({
     color: teamHex,
     emissive: teamHex,
-    emissiveIntensity: 1.2,
-    metalness: 0.3,
-    roughness: 0.22,
+    emissiveIntensity: 1.15,
+    metalness: 0.32,
+    roughness: 0.24,
   });
 
   const f = new SpaceFoundry();
 
-  // 1. Sculpted Aerodynamic Ceramic Nose Prow & Dorsal Armored Spine (+Z forward!)
+  // 1. Sculpted Aerodynamic Fuselage Spine & Tapered Prow (-Z forward, +Z stern!)
+  // Note: loft with rot = [-PI/2, 0, 0] maps loft row +Y -> -Z (forward)!
   f.loft(
     'ceramic',
     ARCH_PALETTE.ceramic,
     [
-      [-7.6, 2.3, 1.5, 0, 0.2],
-      [-2.5, 2.85, 1.95, 0, 0.15],
-      [4.2, 2.45, 1.75, 0, 0.1],
-      [7.8, 1.45, 1.05, 0, -0.1],
-      [9.4, 0.35, 0.3, 0, -0.25],
+      [-7.2, 2.05, 1.38, 0, 0.15],
+      [-2.0, 2.55, 1.78, 0, 0.12],
+      [3.8, 2.25, 1.62, 0, 0.08],
+      [7.0, 1.3, 0.96, 0, -0.12],
+      [8.5, 0.32, 0.28, 0, -0.25],
     ],
     10,
-    0.78,
+    0.8,
     [0, 0, 0],
-    [Math.PI / 2, 0, 0],
+    [-Math.PI / 2, 0, 0],
   );
-  // Dark titanium dorsal spine & armored ventral keel
-  f.box('metal', ARCH_PALETTE.basalt, 1.8, 1.2, 13.8, [0, 1.65, -0.6]);
-  f.box('metal', ARCH_PALETTE.slate, 3.6, 0.8, 12.2, [0, -1.65, -0.4]);
+  // Dark titanium dorsal structural spine, ventral armored keel & nose bumper
+  f.box('metal', ARCH_PALETTE.basalt, 1.65, 1.1, 13.0, [0, 1.48, 0.6]);
+  f.box('metal', ARCH_PALETTE.slate, 3.2, 0.72, 11.4, [0, -1.5, 0.4]);
+  f.box('metal', ARCH_PALETTE.basalt, 1.2, 0.52, 1.8, [0, -0.55, -7.4]);
 
-  // Sculpted Command Cockpit Canopy + glowing team optical bridge visor (+Z front!)
+  // 2. Exposed Sculpted Forward Bridge & Recessed Armored Cockpit Canopy (-Z front!)
   f.plate(
     'metal',
     ARCH_PALETTE.basalt,
     [
-      [-1.7, 0],
-      [-1.2, 1.35],
-      [1.2, 1.35],
-      [1.7, 0],
+      [-1.55, 0],
+      [-1.12, 1.32],
+      [1.12, 1.32],
+      [1.55, 0],
     ],
-    4.6,
-    [0, 1.35, 4.6],
+    4.2,
+    [0, 1.28, -4.3],
     [0, 0, 0],
-    0.2,
+    0.16,
   );
-  f.box('emissive', teamHex, 2.8, 0.55, 0.55, [0, 1.95, 6.95]);
-  // Dorsal comms sensor fin & faction identification crest (ry = -PI/2 sweeps fin tip aft along -Z!)
+  // Stepped ceramic armored brow cowl framing the recessed cockpit visor
   f.plate(
     'ceramic',
     ARCH_PALETTE.ceramicWarm,
     [
-      [-2.2, 0],
-      [1.6, 0],
-      [-1.4, 2.4],
-      [-2.8, 2.1],
+      [-1.72, 0.85],
+      [-1.22, 1.62],
+      [1.22, 1.62],
+      [1.72, 0.85],
     ],
-    0.42,
-    [0, 2.1, -4.4],
-    [0, -Math.PI / 2, 0],
-    0.08,
+    3.4,
+    [0, 1.28, -4.0],
+    [0, 0, 0],
+    0.12,
   );
-  f.box('accent', trimHex, 3.2, 0.35, 6.2, [0, 2.15, 0.4]);
+  // Glowing forward bridge viewport slit facing -Z!
+  f.box('emissive', teamHex, 2.35, 0.48, 0.42, [0, 1.86, -6.42]);
+  f.box('accent', trimHex, 2.9, 0.3, 5.4, [0, 1.98, -0.3]);
 
-  // 2. Twin Outrigger Cargo Cradles & Swept Vector Thruster Nacelles (strong distinctive silhouette!)
+  // Swept Aft Dorsal Stabilizer Fin (at +Z stern, sweeping backward toward +Z!)
+  f.plate(
+    'ceramic',
+    ARCH_PALETTE.ceramicWarm,
+    [
+      [-1.6, 0],
+      [2.2, 0],
+      [2.6, 2.05],
+      [1.3, 2.25],
+    ],
+    0.38,
+    [0, 1.95, 4.2],
+    [0, -Math.PI / 2, 0],
+    0.07,
+  );
+  f.box('metal', ARCH_PALETTE.basalt, 0.52, 1.4, 2.0, [0, 2.45, 5.2]);
+
+  // 3. Twin Swappable Cargo Canister Cradles, Mechanical Clamp Locks & Rear Vector Thrusters
   for (const sx of [-1, 1] as const) {
-    // Structural outrigger pylons
-    f.strut('metal', ARCH_PALETTE.slate, [sx * 2.1, 0.3, 1.2], [sx * 4.4, -0.2, 0.4], 0.52, 0.45, 8);
-    f.strut('metal', ARCH_PALETTE.slate, [sx * 2.1, 0.3, -4.2], [sx * 4.4, -0.2, -4.6], 0.52, 0.45, 8);
-    // Ceramic armored cargo cradle cowls (open side ribs exposing the glowing energy canisters!)
+    // Structural outrigger load arms connecting main spine to outboard cargo cradles
+    f.strut('metal', ARCH_PALETTE.slate, [sx * 1.9, 0.25, -1.5], [sx * 3.9, -0.15, -1.0], 0.46, 0.4, 8);
+    f.strut('metal', ARCH_PALETTE.slate, [sx * 1.9, 0.25, 3.8], [sx * 3.9, -0.15, 4.2], 0.46, 0.4, 8);
+
+    // Segmented ceramic outer cargo bay guard (recessed open middle exposes energy canisters!)
     f.plate(
       'ceramic',
       ARCH_PALETTE.ceramic,
       [
-        [-5.2, -1.3],
-        [4.2, -1.3],
-        [5.4, 0.4],
-        [3.6, 1.5],
-        [-4.8, 1.5],
+        [-3.8, -1.15],
+        [4.5, -1.15],
+        [5.0, 0.35],
+        [3.4, 1.32],
+        [-4.4, 1.32],
       ],
-      1.1,
-      [sx * 4.65, -0.2, -0.6],
-      [0, -Math.PI / 2, 0],
-      0.18,
+      0.92,
+      [sx * 4.45, -0.15, 0.5],
+      [0, Math.PI / 2, 0],
+      0.15,
     );
-    // Protective containment hoops around each cargo canister
-    for (const cz of [-3.4, -0.6, 2.2]) {
-      f.torus('metal', ARCH_PALETTE.titanium, 1.28, 0.16, 6, 16, [sx * 3.8, -0.2, cz]);
+    // Visible Swappable Cargo Canister Lock Clamps (industrial amber latches + titanium collar hoops!)
+    for (const cz of [-2.2, 0.5, 3.2]) {
+      f.torus('metal', ARCH_PALETTE.titanium, 1.18, 0.15, 6, 16, [sx * 3.55, -0.15, cz]);
+      f.box('accent', ARCH_PALETTE.amber, 0.58, 0.42, 0.65, [sx * 3.55, 1.12, cz]);
+      f.box('metal', ARCH_PALETTE.basalt, 0.52, 0.38, 0.62, [sx * 3.55, -1.42, cz]);
     }
-    // Swept tactical winglet fin outside each nacelle (gives crisp chase-cam & top-down freighter read!)
+
+    // Swept horizontal winglet stabilizer (swept aft toward +Z!)
     f.plate(
       'ceramic',
       ARCH_PALETTE.ceramicWarm,
       [
-        [0, -4.8],
-        [2.6, -5.8],
-        [2.2, -1.8],
-        [0, 1.4],
+        [0, -1.2],
+        [2.0, 2.2],
+        [2.3, 5.2],
+        [0, 4.4],
       ],
-      0.38,
-      [sx * 5.2, 0.15, -1.2],
-      [Math.PI / 2, 0, sx * -0.18],
-      0.1,
+      0.34,
+      [sx * 4.85, 0.12, 0.8],
+      [Math.PI / 2, 0, sx * -0.14],
+      0.08,
       [sx, 1, 1],
     );
-    f.box('accent', trimHex, 1.8, 0.22, 4.6, [sx * 5.7, 0.25, -2.8]);
+    f.box('accent', trimHex, 1.45, 0.2, 4.2, [sx * 5.25, 0.2, 2.6]);
 
-    // Rear Vector Thruster Nacelle Housing + glowing nozzle collar
+    // Rear Main Thruster Nacelle (+Z stern!) with stepped ceramic thermal heat shield & dark bell
     f.loft(
       'metal',
       ARCH_PALETTE.basalt,
       [
-        [-9.2, 1.22, 1.22, sx * 3.4, -0.15],
-        [-7.4, 1.42, 1.42, sx * 3.4, -0.15],
-        [-5.6, 1.15, 1.15, sx * 3.4, -0.15],
+        [-8.4, 1.12, 1.12, sx * 3.1, -0.1],
+        [-6.6, 1.32, 1.32, sx * 3.1, -0.1],
+        [-4.8, 1.06, 1.06, sx * 3.1, -0.1],
       ],
       12,
       0.92,
       [0, 0, 0],
-      [Math.PI / 2, 0, 0],
+      [-Math.PI / 2, 0, 0],
     );
-    f.torus('emissive', teamHex, 1.12, 0.14, 6, 18, [sx * 3.4, -0.15, -9.25]);
+    // Thermal ceramic heat-shield shroud wrapping outer engine nacelle
+    f.arcPlate('ceramic', ARCH_PALETTE.ceramic, 1.28, 1.56, -0.9, 0.9, 2.8, [sx * 3.1, -0.1, 6.4], [0, 0, sx < 0 ? Math.PI : 0], 5, 0.08);
+    // Nozzle exit rim collar & emissive core ring at z = +8.45
+    f.torus('metal', ARCH_PALETTE.titanium, 1.16, 0.16, 6, 16, [sx * 3.1, -0.1, 8.35]);
+    f.torus('emissive', teamHex, 0.98, 0.13, 6, 18, [sx * 3.1, -0.1, 8.5]);
   }
 
   f.buildInto(g, createArchitectureMaterials(teamGlowMat), true);
 
-  // Separate live emissive cargo energy cells (intensify when under attack!)
-  const cargoGeo = new THREE.CylinderGeometry(0.95, 0.95, 7.8, 10);
+  // Separate live emissive swappable cargo energy canisters (intensify when under attack!)
+  const cargoGeo = new THREE.CylinderGeometry(0.88, 0.88, 7.2, 10);
   cargoGeo.rotateX(Math.PI / 2);
-  for (const sx of [-3.8, 3.8]) {
+  for (const sx of [-3.55, 3.55]) {
     const pod = new THREE.Mesh(cargoGeo, cargoMat);
-    pod.position.set(sx, -0.2, -0.6);
+    pod.position.set(sx, -0.15, 0.5);
     g.add(pod);
   }
 
-  // Twin engine plasma plumes (-Z rear)
+  // Reference anchor markers for stern -> bridge and nozzle -> plumeTip verification
+  const bridge = new THREE.Object3D();
+  bridge.position.set(0, 1.86, -6.5);
+  const stern = new THREE.Object3D();
+  stern.position.set(0, 0, 8.4);
+  g.add(bridge, stern);
+
+  // Twin engine plasma plumes (+Z stern! Base anchored at nozzle exit z = +8.55, tip extends toward +Z!)
   const plumeMat = new THREE.MeshBasicMaterial({
     color: team === 'blue' ? 0x67e8f9 : 0xfb7185,
     transparent: true,
@@ -1299,15 +1713,34 @@ export function buildShuttleFreighter(team: TeamId): ShuttleRigParts {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const plumeGeo = new THREE.ConeGeometry(1.18, 8.2, 10, 1, true);
-  plumeGeo.rotateX(-Math.PI / 2);
-  for (const sx of [-3.4, 3.4]) {
+  const plumeLen = 7.6;
+  const plumeGeo = new THREE.ConeGeometry(1.06, plumeLen, 10, 1, true);
+  // Default ConeGeometry has tip at +Y (+h/2) and base at -Y (-h/2).
+  // rotateX(+PI/2) maps +Y -> +Z (tip aft) and -Y -> -Z (base forward); translate +plumeLen/2 anchors base at local z=0!
+  plumeGeo.rotateX(Math.PI / 2);
+  plumeGeo.translate(0, 0, plumeLen * 0.5);
+
+  const plumeMeshes: THREE.Mesh[] = [];
+  const nozzles: THREE.Object3D[] = [];
+  const plumeTips: THREE.Object3D[] = [];
+  for (const sx of [-3.1, 3.1]) {
+    const nozzle = new THREE.Object3D();
+    nozzle.position.set(sx, -0.1, 8.55);
+    g.add(nozzle);
+    nozzles.push(nozzle);
+
     const plume = new THREE.Mesh(plumeGeo, plumeMat);
-    plume.position.set(sx, -0.15, -13.4);
+    plume.position.set(sx, -0.1, 8.55);
     g.add(plume);
+    plumeMeshes.push(plume);
+
+    const tip = new THREE.Object3D();
+    tip.position.set(0, 0, plumeLen);
+    plume.add(tip);
+    plumeTips.push(tip);
   }
 
-  // High-visibility Fresnel + Hex-Band Energy Shield Shell (clearly readable from chase cam!)
+  // High-visibility Fresnel + Hex-Band Energy Shield Shell
   const shieldMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -1349,30 +1782,30 @@ export function buildShuttleFreighter(team: TeamId): ShuttleRigParts {
     `,
   });
   const shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), shieldMat);
-  shieldMesh.scale.set(9.2, 6.4, 12.8);
+  shieldMesh.scale.set(9.0, 6.2, 12.4);
   shieldMesh.visible = false;
   g.add(shieldMesh);
 
   // Loading / Docking downward energy tractor beam with concentric rings
   const beamMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.4, 5.2, 19, 14, 1, true),
+    new THREE.CylinderGeometry(1.3, 4.8, 18, 14, 1, true),
     new THREE.MeshBasicMaterial({
       color: 0xfbbf24,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
-  beamMesh.position.y = -10.5;
+  beamMesh.position.y = -10.2;
   for (const ry of [-4, 0, 4]) {
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.4 + (4 - ry) * 0.28, 0.12, 6, 24),
+      new THREE.TorusGeometry(2.2 + (4 - ry) * 0.25, 0.1, 6, 24),
       new THREE.MeshBasicMaterial({
         color: 0xfde68a,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.58,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -1384,5 +1817,14 @@ export function buildShuttleFreighter(team: TeamId): ShuttleRigParts {
   beamMesh.visible = false;
   g.add(beamMesh);
 
-  return { group: g, plumeMat, shieldMesh, shieldMat, cargoMat, beamMesh };
+  return {
+    group: g,
+    plumeMat,
+    plumeMeshes,
+    shieldMesh,
+    shieldMat,
+    cargoMat,
+    beamMesh,
+    markers: { bridge, stern, nozzles, plumeTips },
+  };
 }

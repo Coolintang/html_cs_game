@@ -142,68 +142,87 @@ function fixture(kind: Kind) {
 
   if (kind === 'sentry_turret') {
     // =========================================================================
-    // SENTRY TURRET · 浮空哨戒塔 — Sculpted Twin-Rail Orbital Defense Turret
+    // SENTRY TURRET · 浮空哨戒塔 — Layered Azimuth Ring + Elevation Trunnion + Quad Rail Barrels
     // Preserves exact radius 4.8 & +Z aiming forward axis on spinPart!
     // =========================================================================
-    base.drum(slate, 2.55, 2.8, 1.08, -1.05, 8);
-    base.row(8, 2.78, -1.08, 1.38, 0.86, 0.56, porcelain);
-    base.row(8, 3.08, -1.08, 0.96, 0.2, 0.12, lit);
+    // Static base azimuth bearing ring & recessed dark slip-ring gap (separates static pedestal from rotating head!)
+    base.drum(slate, 2.58, 2.86, 0.92, -1.12, 12);
+    base.drum(navy, 2.15, 2.35, 0.42, -0.5, 12);
+    base.add(new THREE.TorusGeometry(2.38, 0.16, 6, 20), titanium, 0, -0.52, 0, Math.PI / 2);
+    base.row(6, 2.74, -1.12, 1.18, 0.72, 0.48, porcelain);
+    base.row(6, 2.98, -1.12, 0.72, 0.16, 0.12, lit);
 
-    // Armored turntable yoke & central optical fire-control core
-    rotor.drum(navy, 1.55, 2.2, 2.45, 0.72, 10);
-    rotor.drum(lit, 1.52, 1.66, 0.34, 1.85, 10);
-    rotor.drum(porcelain, 1.1, 1.82, 0.82, 2.42, 8);
-    // Recessed predator optical targeting lens (+Z forward!)
-    rotor.plate(navy, 1.65, 1.25, 1.2, 0, 1.1, 1.35);
-    rotor.add(new THREE.OctahedronGeometry(0.76), lit, 0, 1.1, 1.85);
-    // Dorsal counter-weighted radar spine fin
+    // Rotating azimuth turret collar & dark structural gun-yoke housing
+    rotor.drum(navy, 1.85, 2.1, 0.65, 0.08, 12);
+    rotor.drum(slate, 1.55, 1.82, 1.85, 1.12, 10);
+    // Recessed dark armored breach block & dorsal telemetry sensor hood
+    rotor.plate(navy, 2.3, 1.45, 2.65, 0, 1.18, -0.15);
+    rotor.plate(porcelain, 1.85, 0.62, 2.15, 0, 2.22, -0.32);
+    // Recessed predator optical targeting core (+Z forward!)
+    rotor.plate(navy, 1.48, 1.08, 1.15, 0, 1.15, 1.42);
+    rotor.add(new THREE.OctahedronGeometry(0.68), lit, 0, 1.15, 1.88);
+    // Counter-weighted aft capacitor pack & power conduit trunk rising from azimuth slip-ring into breach!
+    rotor.plate(slate, 1.65, 1.55, 1.25, 0, 1.05, -1.85);
+    rotor.plate(porcelain, 1.35, 0.92, 0.85, 0, 1.35, -2.35);
+    rotor.add(new THREE.CylinderGeometry(0.24, 0.28, 1.8, 8), brass, 0, 0.42, -1.55, -0.32);
+    rotor.add(new THREE.CylinderGeometry(0.18, 0.18, 1.25, 8), brass, 0.68, 0.55, -1.35, -0.22, 0, -0.18);
+    rotor.add(new THREE.CylinderGeometry(0.18, 0.18, 1.25, 8), brass, -0.68, 0.55, -1.35, -0.22, 0, 0.18);
+    // Sleek dorsal stabilizer fin
     rotor.bevelPlate(
       porcelain,
       [
-        [-2.0, 0],
-        [1.2, 0],
-        [-0.9, 1.75],
-        [-2.4, 1.45],
+        [-1.8, 0],
+        [0.9, 0],
+        [-0.8, 1.45],
+        [-2.1, 1.2],
       ],
-      0.42,
+      0.34,
       0,
-      2.65,
-      -0.35,
+      2.52,
+      -0.4,
       0,
       -Math.PI / 2,
       0,
-      0.08,
+      0.06,
     );
-    rotor.plate(brass, 0.52, 1.25, 0.24, 0, 3.3, -1.35);
 
-    // Sculpted chamfered twin gun-pod cheeks + stacked quad electromagnetic rail barrels!
+    // Twin Elevation Trunnion Pivot Drums + Recessed Power Feed + Quad Electromagnetic Rail Barrels (+Z!)
     for (const s of [-1, 1] as const) {
+      // Exposed circular elevation trunnion axle & dark pivot drum (clearly explains pitch axis along X!)
+      rotor.add(new THREE.CylinderGeometry(0.76, 0.76, 1.1, 12), navy, s * 1.48, 1.08, 0.2, 0, 0, Math.PI / 2);
+      rotor.add(new THREE.TorusGeometry(0.74, 0.12, 6, 16), titanium, s * 1.98, 1.08, 0.2, 0, Math.PI / 2);
+      // Exposed amber power conduit looping from aft capacitor into each gun pod receiver
+      rotor.add(new THREE.CylinderGeometry(0.16, 0.16, 1.9, 8), brass, s * 1.55, 1.15, -1.1, Math.PI / 2, 0, s * 0.25);
+
+      // Dark structural railgun receiver cradle + stepped segmented ceramic outer shroud (with shadow seam!)
+      rotor.plate(navy, 1.18, 1.58, 3.1, 2.24 * s, 1.05, 0.55);
       rotor.bevelPlate(
         porcelain,
         [
-          [-2.3, -1.3],
-          [1.8, -1.2],
-          [2.4, 0.35],
-          [1.3, 1.45],
-          [-2.0, 1.45],
+          [-2.0, -0.75],
+          [1.6, -0.7],
+          [2.05, 0.22],
+          [1.2, 0.95],
+          [-1.85, 0.95],
         ],
-        1.1,
-        2.15 * s,
-        1.05,
-        -0.1,
+        0.58,
+        2.52 * s,
+        1.22,
+        0.18,
         0,
         -Math.PI / 2,
-        0.18 * s,
-        0.14,
+        0.1 * s,
+        0.1,
       );
-      rotor.plate(navy, 1.35, 1.7, 2.95, 2.25 * s, 0.92, 0.65);
-      rotor.plate(lit, 0.15, 0.32, 2.55, 2.98 * s, 1.02, 0.62);
-      // Angled twin comms/heat-sink vanes behind each gun pod
-      rotor.plate(brass, 0.34, 2.85, 0.68, s * 2.38, 2.35, -1.48, -0.35);
-      for (const y of [0.56, 1.42]) {
-        rotor.add(new THREE.CylinderGeometry(0.32, 0.38, 2.9, 10), navy, s * 2.22, y, 3.22, Math.PI / 2);
-        rotor.add(new THREE.CylinderGeometry(0.42, 0.44, 0.62, 10), titanium, s * 2.22, y, 4.12, Math.PI / 2);
-        rotor.add(new THREE.CylinderGeometry(0.24, 0.22, 0.14, 10), lit, s * 2.22, y, 4.72, Math.PI / 2);
+      rotor.plate(lit, 0.12, 0.24, 2.2, 2.9 * s, 1.12, 0.65);
+
+      // Stacked Twin Electromagnetic Rail Barrels with cooling collars & recessed muzzle emitters (+Z!)
+      for (const y of [0.64, 1.44]) {
+        rotor.add(new THREE.CylinderGeometry(0.24, 0.3, 3.15, 10), navy, s * 2.22, y, 3.25, Math.PI / 2);
+        rotor.plate(titanium, 0.54, 0.12, 2.4, s * 2.22, y + 0.24, 2.95);
+        rotor.plate(titanium, 0.54, 0.12, 2.4, s * 2.22, y - 0.24, 2.95);
+        rotor.add(new THREE.CylinderGeometry(0.34, 0.36, 0.45, 10), porcelain, s * 2.22, y, 3.95, Math.PI / 2);
+        rotor.add(new THREE.CylinderGeometry(0.2, 0.18, 0.14, 10), lit, s * 2.22, y, 4.82, Math.PI / 2);
       }
     }
   } else if (kind === 'supply_buoy') {
@@ -349,7 +368,8 @@ export function resourceCore(
   const alert = { value: 0 };
   const tint = new THREE.Color(id === 'A' ? 0x15dfff : id === 'B' ? 0xff822b : 0xf7a32d);
   const gyroGroup = new THREE.Group();
-  gyroGroup.position.y = id === 'B' ? 1.5 : id === 'A' ? 9.5 : 9.0;
+  // Seat every station core cleanly below the y = +18 shuttle loading corridor so shuttles never clip the core!
+  gyroGroup.position.y = id === 'B' ? 1.5 : id === 'A' ? 6.2 : 6.8;
   site.add(gyroGroup);
   const cage = foundry();
   if (id === 'B') {

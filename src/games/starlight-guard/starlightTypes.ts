@@ -561,7 +561,7 @@ export interface StarlightHudSnapshot {
   pointerLocked: boolean;
   traitMessage: string;
   hitFlash: number; // 0..1 player hit marker
-  hitKind: 'normal' | 'critical' | 'guarded' | null;
+  hitKind: 'normal' | 'trait' | 'critical' | 'guarded' | null;
   damageFlash: number; // 0..1 player took damage
   damageDir: { front: number; back: number; left: number; right: number };
   damageAngleRad: number | null; // 0 front(top), +PI/2 right, PI back(bottom), -PI/2 left

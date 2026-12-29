@@ -594,7 +594,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   style={{ left, top }}
                 >
                   <div className="px-2 py-0.5 border border-cyan-300 bg-[#041d2c]/90 text-cyan-200 text-[10px] font-bold whitespace-nowrap">
-                    [{m.label}] {m.subLabel} · {m.distance}m
+                    {m.compact ? `[${m.label}]` : `[${m.label}] ${m.subLabel} · ${m.distance}m`}
                   </div>
                 </div>
               );
@@ -612,7 +612,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       isAlly ? 'text-sky-200 border-l-2 border-sky-400' : 'text-rose-200 border-l-2 border-rose-400'
                     }`}
                   >
-                    {m.label} · {m.distance}m
+                    {m.compact ? m.label : `${m.label} · ${m.distance}m`}
                   </span>
                   {m.hpRatio !== undefined && (
                     <div className="mt-0.5 w-11 h-1 bg-slate-950 overflow-hidden">
@@ -795,8 +795,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                 <svg viewBox="0 0 64 64" className="absolute w-10 h-10" style={{ opacity: hud.hitFlash }}>
                   <path
                     d="M18 18 L27 27 M46 18 L37 27 M18 46 L27 37 M46 46 L37 37"
-                    stroke={hud.hitKind === 'critical' ? '#fbbf24' : '#f8fafc'}
-                    strokeWidth={hud.hitKind === 'critical' ? '3.1' : '2.3'}
+                    stroke={
+                      hud.hitKind === 'critical'
+                        ? '#fbbf24'
+                        : hud.hitKind === 'trait'
+                          ? '#22d3ee'
+                          : '#f8fafc'
+                    }
+                    strokeWidth={hud.hitKind === 'critical' ? '3.1' : hud.hitKind === 'trait' ? '2.6' : '2.3'}
                     strokeLinecap="square"
                   />
                   {hud.hitKind === 'critical' && (
@@ -806,6 +812,9 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       strokeWidth="2"
                       strokeLinecap="square"
                     />
+                  )}
+                  {hud.hitKind === 'trait' && (
+                    <circle cx="32" cy="32" r="2.2" fill="#67e8f9" />
                   )}
                 </svg>
               )

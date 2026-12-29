@@ -25,12 +25,63 @@ interface ShuttleVisual {
   team: 'blue' | 'red';
   group: THREE.Group;
   targetPos: THREE.Vector3;
+  currentYaw: number;
+  currentPitch: number;
+  currentRoll: number;
   targetYaw: number;
+  targetPitch: number;
   plumeMat: THREE.MeshBasicMaterial;
+  plumeMeshes: THREE.Mesh[];
   shieldMesh: THREE.Mesh;
   shieldMat: THREE.ShaderMaterial;
   cargoMat: THREE.MeshStandardMaterial;
   beamMesh: THREE.Mesh;
+  markers: {
+    bridge: THREE.Object3D;
+    stern: THREE.Object3D;
+    nozzles: THREE.Object3D[];
+    plumeTips: THREE.Object3D[];
+  };
+}
+
+function wrapAngle(a: number): number {
+  let r = (a + Math.PI) % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r - Math.PI;
+}
+
+function computeShuttleDesiredPose(sh: TransportShuttleNet): { yaw: number; pitch: number } {
+  const route =
+    sh.route && sh.route.length >= 2
+      ? sh.route
+      : buildConvoyRoute(sh.originStationId, sh.team);
+
+  if (sh.status === 'loading') {
+    // Orient level on the loading berth facing the exact first departure segment -> zero 180° snap on launch!
+    const p0 = route[0];
+    const p1 = route[1];
+    const dx = p1.x - p0.x;
+    const dz = p1.z - p0.z;
+    const yaw = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : sh.team === 'blue' ? Math.PI : 0;
+    return { yaw, pitch: 0 };
+  }
+
+  if (sh.status === 'docking') {
+    // Align straight into the carrier drydock mouth (blue enters toward +Z => yaw PI; red enters toward -Z => yaw 0)
+    return { yaw: sh.team === 'blue' ? Math.PI : 0, pitch: 0 };
+  }
+
+  // en_route: derive heading & slope from the live route segment tangent so first-frame reconnect and
+  // turns stay continuous and aligned with actual measured velocity.
+  const nextIdx = Math.min(Math.max(1, sh.waypointIndex + 1), route.length - 1);
+  const target = route[nextIdx];
+  const dx = target.x - sh.position.x;
+  const dy = target.y - sh.position.y;
+  const dz = target.z - sh.position.z;
+  const horiz = Math.hypot(dx, dz);
+  const yaw = horiz > 0.5 ? Math.atan2(-dx, -dz) : sh.yaw;
+  const pitch = horiz > 0.5 ? THREE.MathUtils.clamp(Math.atan2(dy, horiz), -0.34, 0.34) : 0;
+  return { yaw, pitch };
 }
 
 interface CrateVisual {
@@ -192,8 +243,7 @@ export class StarlightConvoyVisuals {
   private buildConvoyLanes(): void {
     const stations: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
     const teams: Array<'blue' | 'red'> = ['blue', 'red'];
-    const beaconGeo = new THREE.TorusGeometry(4.6, 0.14, 6, 20);
-    const entryArcGeo = new THREE.TorusGeometry(6.8, 0.22, 6, 28, Math.PI * 1.35);
+    const beaconGeo = new THREE.TorusGeometry(4.4, 0.12, 6, 20);
 
     for (const st of stations) {
       for (const team of teams) {
@@ -204,31 +254,16 @@ export class StarlightConvoyVisuals {
         const lineMat = new THREE.LineBasicMaterial({
           color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
           transparent: true,
-          opacity: st === 'B' ? 0.34 : 0.24,
+          opacity: st === 'B' ? 0.28 : 0.18,
         });
         const line = new THREE.Line(lineGeo, lineMat);
         this.laneGroup.add(line);
 
-        // Station departure & approach gate (t = 0.10): physical landmark guiding players to shuttle entrances when markers are OFF
-        const entryMat = new THREE.MeshBasicMaterial({
-          color: st === 'B' ? GOLD_HEX : team === 'blue' ? 0x38bdf8 : 0xf43f5e,
-          transparent: true,
-          opacity: 0.42,
-        });
-        const ep = curve.getPointAt(0.1);
-        const etan = curve.getTangentAt(0.1);
-        const entryGate = new THREE.Mesh(entryArcGeo, entryMat);
-        entryGate.position.copy(ep);
-        entryGate.lookAt(ep.clone().add(etan));
-        entryGate.rotateZ(-Math.PI * 0.175);
-        entryGate.userData.entryGate = true;
-        this.laneGroup.add(entryGate);
-
-        // Mid-lane route gate rings along convoy corridor
+        // Mid-lane route beacons strictly along open deep-space corridor (zero fake hoops near station portals!)
         const ringMat = new THREE.MeshBasicMaterial({
           color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
           transparent: true,
-          opacity: 0.28,
+          opacity: 0.22,
         });
         for (const t of [0.35, 0.68]) {
           const p = curve.getPointAt(t);
@@ -434,10 +469,30 @@ export class StarlightConvoyVisuals {
   }
 
   private createShuttleVisual(sh: TransportShuttleNet): ShuttleVisual {
-    const { group: g, plumeMat, shieldMesh, shieldMat, cargoMat, beamMesh } = buildShuttleFreighter(sh.team);
+    const {
+      group: g,
+      plumeMat,
+      plumeMeshes,
+      shieldMesh,
+      shieldMat,
+      cargoMat,
+      beamMesh,
+      markers,
+    } = buildShuttleFreighter(sh.team);
 
+    const initialPose = computeShuttleDesiredPose(sh);
     g.position.set(sh.position.x, sh.position.y, sh.position.z);
-    g.rotation.y = sh.yaw;
+    g.rotation.order = 'YXZ';
+    g.rotation.set(initialPose.pitch, initialPose.yaw, 0, 'YXZ');
+
+    const isThrusting = sh.status === 'en_route';
+    const initPlumeZ = isThrusting ? 1.0 : 0.16;
+    for (const pm of plumeMeshes) {
+      pm.scale.set(isThrusting ? 1 : 0.65, isThrusting ? 1 : 0.65, initPlumeZ);
+    }
+    plumeMat.opacity = isThrusting ? 0.72 : 0.14;
+    beamMesh.visible = sh.status === 'loading' || sh.status === 'docking';
+
     this.shuttleGroup.add(g);
 
     return {
@@ -445,12 +500,18 @@ export class StarlightConvoyVisuals {
       team: sh.team,
       group: g,
       targetPos: new THREE.Vector3(sh.position.x, sh.position.y, sh.position.z),
-      targetYaw: sh.yaw,
+      currentYaw: initialPose.yaw,
+      currentPitch: initialPose.pitch,
+      currentRoll: 0,
+      targetYaw: initialPose.yaw,
+      targetPitch: initialPose.pitch,
       plumeMat,
+      plumeMeshes,
       shieldMesh,
       shieldMat,
       cargoMat,
       beamMesh,
+      markers,
     };
   }
 
@@ -636,7 +697,7 @@ export class StarlightConvoyVisuals {
 
     if (!snap) return;
 
-    // 1. Shuttles
+    // 1. Shuttles — unified orientation, smooth turn banking, slope pitch & docked plume retraction
     const activeShuttleIds = new Set<string>();
     for (const sh of snap.shuttles) {
       activeShuttleIds.add(sh.id);
@@ -646,20 +707,60 @@ export class StarlightConvoyVisuals {
         this.shuttles.set(sh.id, vis);
       }
       vis.targetPos.set(sh.position.x, sh.position.y, sh.position.z);
-      vis.targetYaw = sh.yaw;
-      vis.group.position.lerp(vis.targetPos, Math.min(1, dt * 8));
-      vis.group.rotation.y = vis.targetYaw;
-      vis.group.position.y += Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.06;
+      const desired = computeShuttleDesiredPose(sh);
+      vis.targetYaw = desired.yaw;
+      vis.targetPitch = desired.pitch;
+
+      if (vis.group.position.distanceToSquared(vis.targetPos) > 90 * 90) {
+        // Large snap (e.g. reconnect / teleport): jump cleanly without sweeping through geometry
+        vis.group.position.copy(vis.targetPos);
+        vis.currentYaw = vis.targetYaw;
+        vis.currentPitch = vis.targetPitch;
+        vis.currentRoll = 0;
+      } else {
+        vis.group.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        const yawErr = wrapAngle(vis.targetYaw - vis.currentYaw);
+        const yawBlend = 1 - Math.exp(-8.5 * Math.max(0.001, dt));
+        vis.currentYaw = wrapAngle(vis.currentYaw + yawErr * yawBlend);
+
+        const pitchBlend = 1 - Math.exp(-6.5 * Math.max(0.001, dt));
+        vis.currentPitch += (vis.targetPitch - vis.currentPitch) * pitchBlend;
+
+        const targetRoll =
+          sh.status === 'en_route'
+            ? THREE.MathUtils.clamp(-yawErr * 0.9, -0.22, 0.22)
+            : 0;
+        const rollBlend = 1 - Math.exp(-5.5 * Math.max(0.001, dt));
+        vis.currentRoll += (targetRoll - vis.currentRoll) * rollBlend;
+      }
+
+      vis.group.rotation.set(vis.currentPitch, vis.currentYaw, vis.currentRoll, 'YXZ');
+      vis.group.position.y += Math.sin(elapsed * 2.4 + sh.progress * 10) * 0.05;
+
       const shieldActive = sh.shieldedByUnit || sh.shield > 0;
       vis.shieldMesh.visible = shieldActive;
       if (shieldActive) {
         const s = sh.shieldedByUnit ? 1.06 : 0.96;
-        vis.shieldMesh.scale.set(9.2 * s, 6.4 * s, 12.8 * s);
+        vis.shieldMesh.scale.set(9.0 * s, 6.2 * s, 12.4 * s);
         vis.shieldMat.uniforms.uTime.value = elapsed;
         vis.shieldMat.uniforms.uBoost.value = sh.shieldedByUnit ? 1 : 0;
       }
-      vis.beamMesh.visible = sh.status === 'loading' || sh.status === 'docking';
-      vis.plumeMat.opacity = sh.status === 'en_route' ? 0.82 + Math.sin(elapsed * 24) * 0.14 : 0.25;
+
+      const isDockedState = sh.status === 'loading' || sh.status === 'docking';
+      vis.beamMesh.visible = isDockedState;
+
+      // Retract and dim main thruster plumes while docked/loading; full burn during en_route
+      const targetPlumeZ = isDockedState ? 0.18 : 0.96 + Math.sin(elapsed * 24) * 0.12;
+      const targetPlumeXY = isDockedState ? 0.45 : 1.0;
+      const plumeBlend = 1 - Math.exp(-10 * Math.max(0.001, dt));
+      for (const pm of vis.plumeMeshes) {
+        pm.scale.x += (targetPlumeXY - pm.scale.x) * plumeBlend;
+        pm.scale.y += (targetPlumeXY - pm.scale.y) * plumeBlend;
+        pm.scale.z += (targetPlumeZ - pm.scale.z) * plumeBlend;
+      }
+      vis.plumeMat.opacity = isDockedState
+        ? 0.14
+        : 0.82 + Math.sin(elapsed * 24) * 0.14;
       vis.cargoMat.emissiveIntensity = sh.underAttack ? 2.4 : 1.15;
     }
     this.shuttles.forEach((vis, id) => {
