@@ -723,7 +723,7 @@
 }
 @media (max-width: 640px) {
   .sg-score-wrap {
-    transform: translateX(-50%) scale(0.48);
+    transform: translateX(-50%) scale(0.45);
     transform-origin: top;
   }
   .sg-clock-box {
@@ -761,6 +761,96 @@
   .sg-starboard {
     width: calc(50vw - 14px);
     bottom: 78px;
+  }
+  .sg-fps-readout {
+    display: none;
+  }
+}
+/* Joint layout coordination when UnifiedMobileControls is active */
+.sg-touch-active .sg-comms,
+.sg-touch-active .sg-skill-bar {
+  display: none;
+}
+/* Landscape touch (tablets, desktops with touch forced, and mobile landscape 844x390):
+   lift vital gauges into the upper flank slots so the entire lower corners belong to touch controls */
+@media (orientation: landscape) {
+  .sg-touch-active .sg-port {
+    top: 72px;
+    left: var(--edge);
+    bottom: auto;
+    width: clamp(150px, 16.5vw, 224px);
+  }
+  .sg-touch-active .sg-starboard {
+    top: 12px;
+    right: calc(var(--edge) + clamp(114px, 12vw, 176px));
+    bottom: auto;
+    width: clamp(132px, 14.5vw, 198px);
+  }
+  .sg-touch-active .sg-speed b {
+    font-size: 24px;
+  }
+  .sg-touch-active .sg-gauge {
+    margin-top: 4px;
+    font-size: 11px;
+  }
+  .sg-touch-active .sg-gauge strong {
+    font-size: 13px;
+  }
+}
+@media (orientation: landscape) and (max-width: 960px),
+  (orientation: landscape) and (max-height: 540px) {
+  .sg-touch-active .sg-score-wrap {
+    top: 6px;
+    transform: translateX(-50%) scale(0.56);
+    transform-origin: top;
+  }
+  .sg-touch-active .sg-top-right {
+    top: 6px;
+    right: 8px;
+  }
+  .sg-touch-active .sg-radar {
+    width: 72px;
+  }
+  .sg-touch-active .sg-fps-readout {
+    display: none;
+  }
+  .sg-touch-active .sg-port {
+    top: 40px;
+    left: 8px;
+    bottom: auto;
+    width: 152px;
+  }
+  .sg-touch-active .sg-starboard {
+    top: 6px;
+    right: 92px;
+    bottom: auto;
+    width: 132px;
+  }
+  .sg-touch-active .sg-speed b {
+    font-size: 14px;
+  }
+  .sg-touch-active .sg-gauge {
+    margin-top: 2px;
+    font-size: 10px;
+    gap: 4px;
+  }
+  .sg-touch-active .sg-gauge strong {
+    font-size: 11px;
+  }
+}
+/* Portrait touch (e.g. 390x844): .sg-nav is hidden, so .sg-port and .sg-starboard sit cleanly at bottom: 8px
+   while all virtual controls occupy the comfortable mid-lower thumb zone above y = 740px */
+@media (orientation: portrait) {
+  .sg-touch-active .sg-port,
+  .sg-touch-active .sg-starboard {
+    bottom: 8px;
+    width: calc(50vw - 12px);
+  }
+  .sg-touch-active .sg-port {
+    left: 8px;
+  }
+  .sg-touch-active .sg-starboard {
+    right: 8px;
   }
 }
 @media (pointer: coarse) {

@@ -428,6 +428,8 @@ export interface ProjectedMarker {
   offscreen?: boolean;
   nearCenter?: boolean;
   compact?: boolean;
+  displayText?: string;
+  displaySubText?: string;
 }
 
 export interface RadarBlip {

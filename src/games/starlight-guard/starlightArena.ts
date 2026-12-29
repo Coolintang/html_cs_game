@@ -43,6 +43,8 @@ export interface DestructibleStructureNode {
   respawnDuration: number;
   hitFlash: number;
   fireCooldown: number;
+  muzzleIndex: number;
+  recoil: number;
   coreMat: THREE.MeshStandardMaterial;
   baseEmissiveHex: number;
   spinPart: THREE.Object3D;
@@ -420,6 +422,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       respawnDuration: cfg.kind === 'supply_buoy' ? 40 : 0,
       hitFlash: 0,
       fireCooldown: 1.5 + (idx % 4) * 0.6,
+      muzzleIndex: idx % 4,
+      recoil: 0,
       coreMat,
       baseEmissiveHex: emissiveHex,
       spinPart,
@@ -480,6 +484,16 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       s.position.y = s.baseY + Math.sin(elapsed * 1.25 + s.bobPhase) * 1.15;
       s.group.position.copy(s.position);
       if (s.kind === 'sentry_turret') {
+        // Decay firing recoil smoothly along local barrel axis
+        if (s.recoil > 0) {
+          s.recoil = Math.max(0, s.recoil - dt * 5.2);
+          s.spinPart.position.set(0, 0, 0);
+          if (s.recoil > 0.001) {
+            s.spinPart.translateZ(-s.recoil * 0.32);
+          }
+        } else if (s.spinPart.position.lengthSq() > 0) {
+          s.spinPart.position.set(0, 0, 0);
+        }
         // Hold the firing direction through recoil, then resume scanning.
         if (s.fireCooldown < 0.9) {
           s.spinPart.rotation.y += dt * 0.95;
@@ -488,13 +502,17 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       } else {
         s.spinPart.rotation.y += dt * 0.45;
       }
-      // Tilt slightly when damaged below 50%
+      // Tilt and trigger distress flicker when damaged below 50% HP
       const dmgRatio = 1 - s.hp / Math.max(1, s.maxHp);
-      s.group.rotation.z = dmgRatio * 0.26 * Math.sin(s.bobPhase);
+      s.group.rotation.z = dmgRatio * 0.28 * (Math.sin(s.bobPhase) || 1);
       if (s.hitFlash > 0) {
         s.hitFlash = Math.max(0, s.hitFlash - dt * 5);
         s.coreMat.emissive.setHex(s.hitFlash > 0.25 ? 0xffffff : s.baseEmissiveHex);
         s.coreMat.emissiveIntensity = 0.9 + s.hitFlash * 2.4;
+      } else if (dmgRatio > 0.5) {
+        const distressPulse = Math.sin(elapsed * 14 + s.bobPhase) > 0.25;
+        s.coreMat.emissive.setHex(distressPulse ? 0xff4d2e : s.baseEmissiveHex);
+        s.coreMat.emissiveIntensity = distressPulse ? 1.85 : 0.65;
       } else {
         s.coreMat.emissive.setHex(s.baseEmissiveHex);
         s.coreMat.emissiveIntensity = 1.18 + 0.27 * Math.sin(elapsed * (2.8 + dmgRatio * 6) + s.bobPhase);

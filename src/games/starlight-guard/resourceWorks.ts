@@ -106,6 +106,14 @@ function foundry() {
   return { add, plate, bevelPlate, row, drum, finish };
 }
 
+/** Exact local-space muzzle tip coordinates for the 4 quad rail barrels on sentry_turret spinPart (+Z forward). */
+export const SENTRY_MUZZLE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
+  [-2.22, 1.44, 4.92],
+  [2.22, 1.44, 4.92],
+  [-2.22, 0.64, 4.92],
+  [2.22, 0.64, 4.92],
+];
+
 function fixture(kind: Kind) {
   const base = foundry(),
     rotor = foundry();

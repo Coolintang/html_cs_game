@@ -437,279 +437,450 @@ export function buildCarrierCitadel(
   const beaconMat = new THREE.MeshBasicMaterial({ color: accentHex, toneMapped: false });
   const f = new SpaceFoundry();
 
-  // 1. Twin Sculpted Armored Pontoons framing a deep recessed drydock (inner bay wall >= |16.2|!)
-  for (const sx of [-1, 1] as const) {
-    const px = sx * 21.5;
-
-    // Dark load-bearing steel spine keel running z = -10 .. +33
-    f.loft(
-      'metal',
-      ARCH_PALETTE.basalt,
-      [
-        [-10, 3.2, 2.6, px, 2.1],
-        [0, 4.6, 3.8, px, 1.8],
-        [20, 4.9, 4.1, px, 1.7],
-        [33, 3.8, 3.4, px, 1.9],
-      ],
-      8,
-      0.78,
-      [0, 0, 0],
-      [Math.PI / 2, 0, 0],
-    );
-
-    // Segmented outer ceramic hull armor plates (3 stepped sections with deliberate seam gaps!)
-    const hullSections: Array<[zCenter: number, len: number, h: number, yOff: number]> = [
-      [-3.5, 11.5, 5.4, -1.6],
-      [10.0, 13.0, 6.4, -1.3],
-      [24.5, 13.0, 5.8, -1.5],
-    ];
-    for (const [zc, len, h, yo] of hullSections) {
-      f.plate(
-        'ceramic',
-        isBlue ? ARCH_PALETTE.ceramic : ARCH_PALETTE.ceramicWarm,
-        [
-          [-len * 0.5, -h * 0.5],
-          [-len * 0.42, -h * 0.58],
-          [len * 0.42, -h * 0.58],
-          [len * 0.5, -h * 0.44],
-          [len * 0.46, h * 0.45],
-          [-len * 0.46, h * 0.45],
-        ],
-        4.4,
-        [px + sx * 1.4, yo, zc],
-        [0, -Math.PI / 2, 0],
-        0.38,
-      );
-      // Recessed dark ventilation seam between outer plates
-      f.box('metal', ARCH_PALETTE.deepCore, 1.2, h * 0.72, 1.2, [px + sx * 3.1, yo, zc + len * 0.52]);
-    }
-
-    // Faction-differentiated outboard hull sponsons (Blue: tiered horizontal deck wings; Red: angular swept armor)
-    if (isBlue) {
-      f.plate(
-        'ceramic',
-        ARCH_PALETTE.ceramicWarm,
-        [
-          [0, -10],
-          [8.6, -3],
-          [9.2, 16],
-          [4.0, 23],
-          [0, 21],
-        ],
-        2.1,
-        [px + sx * 3.5, -1.6, 11],
-        [Math.PI / 2, 0, 0],
-        0.32,
-        [sx, 1, 1],
-      );
-      f.box('metal', ARCH_PALETTE.slate, 6.5, 0.9, 22, [px + sx * 6.8, -0.1, 14]);
-      f.box('accent', trimHex, 1.4, 0.55, 24, [px + sx * 8.6, -0.5, 13]);
-    } else {
-      f.plate(
-        'ceramic',
-        ARCH_PALETTE.ceramic,
-        [
-          [0, -11],
-          [10.2, 4],
-          [8.8, 22],
-          [0, 24],
-        ],
-        2.4,
-        [px + sx * 3.4, -1.2, 10],
-        [Math.PI / 2, 0, sx * -0.14],
-        0.34,
-        [sx, 1, 1],
-      );
-      // Heavy crimson-amber reactive side ribs on Red hull
-      for (const rz of [0, 9, 18]) {
-        f.box('accent', trimHex, 4.4, 1.8, 3.6, [px + sx * 6.4, 0.4, rz], [0, 0, sx * -0.22]);
-      }
-    }
-
-    // Deep recessed inner drydock rib gallery (x = ±16.6 .. ±17.8, z = -9 .. +28)
-    f.trussRailZ(ARCH_PALETTE.slate, sx * 16.8, 2.2, -4.6, -9, 27, 8, 0.34);
-    f.box('accent', trimHex, 0.7, 0.95, 36, [sx * 16.5, 1.6, 9]);
-    f.box('emissive', accentHex, 0.32, 0.28, 35, [sx * 16.25, 0.5, 9]);
-    f.box('emissive', accentHex, 0.32, 0.22, 35, [sx * 16.25, -4.6, 9]);
-
-    for (let i = 0; i < 6; i++) {
-      const rz = -7 + i * 6.6;
-      f.box('metal', ARCH_PALETTE.basalt, 1.6, 7.2, 1.2, [sx * 17.5, -1.6, rz]);
-      f.box('ceramic', ARCH_PALETTE.ceramicWarm, 2.0, 2.1, 1.9, [sx * 18.2, 3.1, rz], [0, 0, sx * 0.22]);
-    }
-
-    // Twin Heavy Rear Fusion Drive Nacelles (z = +33..+38)
-    for (const dy of [-2.4, 1.2]) {
-      f.cyl('metal', ARCH_PALETTE.basalt, 2.3, 3.1, 7.2, 14, [px + sx * 0.4, dy, 33.5], [Math.PI / 2, 0, 0]);
-      f.torus('metal', ARCH_PALETTE.titanium, 2.65, 0.36, 8, 18, [px + sx * 0.4, dy, 37.2]);
-      f.cyl('emissive', accentHex, 2.15, 2.15, 0.32, 14, [px + sx * 0.4, dy, 37.3], [Math.PI / 2, 0, 0]);
-    }
-
-    // Wide-flared Forward Docking Guide Arms: swept OUTWARD to |x| = 21.5..24.5 at z = -23!
-    // Keeps |x| < 16.5 100% unobstructed for oblique shuttle approaches from A and C!
-    f.strut('metal', ARCH_PALETTE.slate, [px - sx * 2.0, -4.8, -10], [sx * 22.8, -1.2, -23.5], 1.15, 0.72, 8);
-    f.strut('metal', ARCH_PALETTE.titanium, [sx * 22.8, -1.2, -23.5], [sx * 21.8, 5.8, -23.5], 0.65, 0.45, 8);
-    f.strut('metal', ARCH_PALETTE.basalt, [px - sx * 1.4, 2.0, -10], [sx * 21.8, 5.2, -23.0], 0.55, 0.42, 6);
-    f.box('ceramic', ARCH_PALETTE.ceramic, 2.2, 4.2, 3.0, [sx * 22.2, 5.6, -23.5]);
-    f.box('accent', ARCH_PALETTE.amber, 0.65, 3.6, 1.1, [sx * 20.9, 5.6, -23.5]);
-    f.box('emissive', accentHex, 0.4, 3.2, 0.5, [sx * 20.4, 5.6, -23.5]);
-  }
-
-  // 2. Deep Recessed Multi-Level Flight & Shuttle Recovery Deck Floor (y = -7.2, top surface -5.9)
-  f.plate(
-    'metal',
-    ARCH_PALETTE.basalt,
-    [
-      [-18, -24],
-      [18, -24],
-      [23, -8],
-      [23, 29],
-      [-23, 29],
-      [-23, -8],
-    ],
-    2.2,
-    [0, -7.2, 4],
-    [Math.PI / 2, 0, 0],
-    0.35,
-  );
-  // Dark titanium structural deck ribs + recessed approach rail lights leading straight into (0, +4, -22)
-  for (let i = 0; i < 6; i++) {
-    const cz = -21 + i * 8.2;
-    f.box('metal', ARCH_PALETTE.slate, 28, 0.35, 1.4, [0, -6.05, cz]);
-    f.box('emissive', accentHex, 4.6, 0.16, 0.45, [0, -5.82, cz]);
-    f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [-10.5, -5.85, cz]);
-    f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [10.5, -5.85, cz]);
-  }
-  // Recessed shuttle capture pad frame directly beneath (0, +4, -22)
-  f.torus('metal', ARCH_PALETTE.titanium, 6.2, 0.38, 6, 24, [0, -5.85, -22], [Math.PI / 2, 0, 0]);
-  f.torus('emissive', accentHex, 5.4, 0.14, 6, 24, [0, -5.78, -22], [Math.PI / 2, 0, 0]);
-
-  // 3. Slimmed Layered Overhead Command Bridge Span (z = +18, dark open lattice underside + ceramic deck)
-  for (const sx of [-1, 1] as const) {
-    f.strut('metal', ARCH_PALETTE.basalt, [sx * 21.0, 2.8, 15.5], [sx * 22.2, 13.0, 18.0], 1.75, 1.35, 8);
-    f.strut('metal', ARCH_PALETTE.slate, [sx * 21.0, 2.8, 22.5], [sx * 22.2, 13.0, 20.0], 1.4, 1.15, 8);
-    f.strut('ceramic', ARCH_PALETTE.ceramicWarm, [sx * 22.2, 5.0, 19.0], [sx * 23.2, 12.6, 19.0], 1.0, 0.9, 6);
-  }
-  // Slim horizontal box-truss bridge girder (height only 2.8m vs v1's 7m chunk!)
-  f.box('metal', ARCH_PALETTE.basalt, 45, 2.1, 6.2, [0, 13.4, 18.8]);
-  f.box('ceramic', ARCH_PALETTE.ceramic, 42, 1.15, 5.2, [0, 14.9, 18.8]);
-  f.box('accent', trimHex, 36, 0.45, 6.6, [0, 13.9, 18.8]);
-  for (let i = -3; i <= 3; i++) {
-    f.strut('metal', ARCH_PALETTE.titanium, [i * 5.8, 12.4, 16.0], [i * 5.8 + 2.8, 14.4, 16.0], 0.3, 0.3, 6);
-  }
-
-  // 4. Differentiated Faction Command Superstructures (Blue vs Red clearly distinct at long range!)
   if (isBlue) {
-    // BLUE CARRIER · 星联苍穹级: Asymmetric Starboard Flight-Control Island + Port Tactical Radar Mast
+    // =========================================================================
+    // BLUE CARRIER · 星联苍穹级
+    // Asymmetric Naval Fleet-Carrier: Towering Starboard Cathedral Island (+X),
+    // Low Stepped Port Cantilever Launch Wing (-X), Deep Armored Ventral Keel,
+    // Open-Top Flight Deck (NO overhead goalpost bar!).
+    // Preserves pontoon colliders at local (±18, -2, +12) r=10.5 and clear throat |x|<17!
+    // =========================================================================
+
+    // 1. Twin Load-Bearing Pontoon Spines (asymmetric height & profile)
+    for (const sx of [-1, 1] as const) {
+      const px = sx * 21.5;
+      const topScale = sx > 0 ? 1.18 : 0.88;
+      f.loft(
+        'metal',
+        ARCH_PALETTE.basalt,
+        [
+          [-10, 3.1, 2.5 * topScale, px, 2.0],
+          [0, 4.4, 3.7 * topScale, px, 1.8],
+          [20, 4.8, 4.0 * topScale, px, 1.7],
+          [33, 3.6, 3.2 * topScale, px, 1.9],
+        ],
+        8,
+        0.78,
+        [0, 0, 0],
+        [Math.PI / 2, 0, 0],
+      );
+
+      // Inner recessed drydock rib gallery framing the open deck (|x| >= 17.0)
+      f.trussRailZ(ARCH_PALETTE.slate, sx * 17.4, 2.2, -4.8, -9, 27, 8, 0.34);
+      f.box('accent', trimHex, 0.72, 0.9, 36, [sx * 17.1, 1.5, 9]);
+      f.box('emissive', accentHex, 0.3, 0.26, 34, [sx * 16.85, 0.4, 9]);
+      f.box('emissive', accentHex, 0.3, 0.2, 34, [sx * 16.85, -4.8, 9]);
+
+      for (let i = 0; i < 6; i++) {
+        const rz = -7 + i * 6.6;
+        f.box('metal', ARCH_PALETTE.basalt, 1.5, 7.0, 1.2, [sx * 18.0, -1.6, rz]);
+      }
+
+      // Twin Rear Fusion Drives per flank (z = +33..+38)
+      for (const dy of [-2.4, 1.4]) {
+        f.cyl('metal', ARCH_PALETTE.basalt, 2.2, 3.0, 7.2, 14, [px + sx * 0.4, dy, 33.5], [Math.PI / 2, 0, 0]);
+        f.torus('metal', ARCH_PALETTE.titanium, 2.55, 0.36, 8, 18, [px + sx * 0.4, dy, 37.2]);
+        f.cyl('emissive', accentHex, 2.05, 2.05, 0.32, 14, [px + sx * 0.4, dy, 37.3], [Math.PI / 2, 0, 0]);
+      }
+
+      // Wide-flared Forward Docking Guide Arms (swept outward to |x|=22.8 at z=-23.5)
+      f.strut('metal', ARCH_PALETTE.slate, [px - sx * 1.8, -4.8, -10], [sx * 22.8, -1.4, -23.5], 1.1, 0.7, 8);
+      f.strut('metal', ARCH_PALETTE.titanium, [sx * 22.8, -1.4, -23.5], [sx * 22.0, 5.4, -23.5], 0.62, 0.42, 8);
+      f.box('ceramic', ARCH_PALETTE.ceramic, 2.1, 4.0, 2.8, [sx * 22.4, 5.2, -23.5]);
+      f.box('accent', ARCH_PALETTE.amber, 0.6, 3.4, 1.0, [sx * 21.1, 5.2, -23.5]);
+      f.box('emissive', accentHex, 0.36, 3.0, 0.45, [sx * 20.6, 5.2, -23.5]);
+    }
+
+    // 2. Towering Asymmetric Starboard Cathedral Command Island (+X side: x = +19.5..+31, y = +2..+30)
+    // Lower armored citadel plinth seated solidly on the starboard pontoon
     f.plate(
       'ceramic',
       ARCH_PALETTE.ceramic,
       [
-        [-6.4, 0],
-        [-5.0, 8.8],
-        [4.8, 8.8],
-        [6.4, 0],
+        [-14.5, 0],
+        [-12.0, 10.5],
+        [10.5, 11.5],
+        [14.5, 0],
       ],
-      8.8,
-      [7.2, 15.4, 18.8],
-      [0, 0, 0],
-      0.34,
+      9.4,
+      [24.2, 2.2, 9.5],
+      [0, -Math.PI / 2, 0],
+      0.42,
     );
-    f.box('metal', ARCH_PALETTE.basalt, 10.6, 2.0, 9.4, [7.2, 20.6, 18.2]);
-    f.box('emissive', accentHex, 9.6, 0.72, 0.4, [7.2, 20.6, 13.4]);
-    // Starboard offset radar wing + dorsal dish
-    f.box('metal', ARCH_PALETTE.titanium, 16.5, 0.8, 2.0, [7.2, 25.0, 19.2]);
-    f.dish('ceramic', ARCH_PALETTE.ceramic, 3.8, 1.35, [7.2, 26.2, 19.2], [-Math.PI * 0.34, 0, 0]);
-    f.cyl('metal', ARCH_PALETTE.titanium, 0.22, 0.52, 10.5, 8, [13.5, 28.5, 19.2]);
-    f.box('emissive', accentHex, 0.45, 2.0, 0.45, [13.5, 33.0, 19.2]);
+    // Dark recessed ventilation band & heavy diagonal load-bearing buttresses
+    f.box('metal', ARCH_PALETTE.basalt, 10.2, 2.2, 22.0, [24.2, 13.0, 10.5]);
+    for (const bz of [-1, 9, 19]) {
+      f.strut('metal', ARCH_PALETTE.titanium, [29.2, -1.8, bz], [27.2, 12.6, bz], 0.72, 0.56, 8);
+    }
+    // Upper cantilevered flight-control bridge tower with forward-raked observation prow
+    f.plate(
+      'ceramic',
+      ARCH_PALETTE.ceramicWarm,
+      [
+        [-10.5, 0],
+        [-12.2, 7.6],
+        [7.2, 9.2],
+        [9.8, 0],
+      ],
+      7.4,
+      [24.4, 14.2, 11.8],
+      [0, -Math.PI / 2, 0],
+      0.36,
+    );
+    f.box('metal', ARCH_PALETTE.basalt, 8.2, 1.8, 17.5, [24.4, 21.8, 11.2]);
+    f.box('accent', trimHex, 8.6, 0.95, 24.0, [24.4, 8.0, 10.2]);
+    f.box('emissive', accentHex, 0.45, 0.85, 14.5, [19.4, 18.8, 10.2]);
+    f.box('emissive', accentHex, 6.4, 0.8, 0.45, [24.4, 18.8, 1.8]);
+    // Starboard offset radar bridge wing, parabolic array & towering comms spire
+    f.box('metal', ARCH_PALETTE.titanium, 11.5, 0.9, 2.4, [26.8, 24.8, 14.0]);
+    f.dish('ceramic', ARCH_PALETTE.ceramic, 4.2, 1.45, [25.2, 26.8, 14.0], [-Math.PI * 0.3, -0.25, 0]);
+    f.cyl('metal', ARCH_PALETTE.titanium, 0.24, 0.62, 14.5, 8, [26.2, 31.2, 18.5]);
+    f.box('ceramic', ARCH_PALETTE.ceramic, 2.4, 4.2, 3.2, [26.2, 26.0, 18.5]);
+    f.box('emissive', accentHex, 0.5, 2.6, 0.5, [26.2, 38.0, 18.5]);
 
-    // Port lower tactical relay tower + horizontal solar radiator array
-    f.box('metal', ARCH_PALETTE.slate, 6.6, 5.2, 7.0, [-10.5, 18.0, 19.2]);
-    f.box('ceramic', ARCH_PALETTE.ceramicWarm, 7.4, 1.4, 6.4, [-10.5, 20.9, 19.2]);
-    f.cyl('metal', ARCH_PALETTE.titanium, 0.2, 0.45, 8.5, 8, [-10.5, 25.2, 19.2]);
-    f.box('emissive', accentHex, 0.42, 1.6, 0.42, [-10.5, 29.0, 19.2]);
+    // 3. Low-Profile Port Cantilever Launch Wing & Swept Solar Fin (-X side: x = -39..-19, y = -5..+3.5)
+    f.plate(
+      'ceramic',
+      ARCH_PALETTE.ceramic,
+      [
+        [0, -14],
+        [-11.5, -5],
+        [-12.5, 18],
+        [-5.5, 27],
+        [0, 25],
+      ],
+      3.2,
+      [-23.5, -2.0, 9.0],
+      [Math.PI / 2, 0, 0],
+      0.38,
+    );
+    f.box('metal', ARCH_PALETTE.slate, 9.5, 1.4, 28, [-28.8, -0.2, 11.5]);
+    f.box('accent', trimHex, 2.0, 0.8, 30, [-32.8, -0.6, 11.0]);
+    // Sweeping outboard horizontal radiator solar wing extending to x = -46 (signature Blue top-down L-wing asymmetry!)
     f.plate(
       'metal',
       ARCH_PALETTE.solar,
       [
-        [-14, -1.8],
-        [0, -2.4],
-        [0, 2.4],
-        [-14, 1.8],
+        [0, -6.0],
+        [-18.0, -3.2],
+        [-18.0, 6.4],
+        [0, 8.2],
       ],
-      0.42,
-      [-14.0, 18.5, 22.8],
-      [0.32, 0, 0],
-      0.08,
+      0.75,
+      [-28.0, -1.6, 15.0],
+      [Math.PI / 2, 0, 0],
+      0.14,
     );
-  } else {
-    // RED CARRIER · 赤星铁砧级: Forward-Swept Central Armored Citadel + Twin Aggressive Dorsal V-Fins
-    f.plate(
-      'ceramic',
-      ARCH_PALETTE.ceramic,
-      [
-        [-7.8, 0],
-        [-5.6, 7.8],
-        [5.6, 7.8],
-        [7.8, 0],
-      ],
-      11.6,
-      [0, 15.4, 17.0],
-      [0, 0, 0],
-      0.38,
-    );
-    // Forward-jutting armored command prow overhanging the bridge girder
+    f.box('ceramic', ARCH_PALETTE.ceramic, 4.2, 1.8, 12.0, [-44.5, -1.4, 16.5]);
+    f.box('emissive', accentHex, 0.5, 0.9, 8.5, [-46.7, -1.4, 16.5]);
+    f.strut('metal', ARCH_PALETTE.titanium, [-24.5, -5.2, 13.0], [-42.5, -1.8, 16.5], 0.65, 0.45, 6);
+    // Compact low portside flight-director pod (kept strictly below y = +5.5!)
+    f.box('ceramic', ARCH_PALETTE.ceramicWarm, 4.8, 3.0, 9.5, [-22.5, 2.6, 18.0]);
+    f.cyl('metal', ARCH_PALETTE.titanium, 0.16, 0.34, 5.2, 8, [-22.5, 6.4, 20.0]);
+
+    // 4. Deep Armored Ventral Keel & Asymmetric Open-Stern Flight Deck (y = -7 .. -22)
     f.plate(
       'metal',
       ARCH_PALETTE.basalt,
       [
-        [-5.8, -1.6],
-        [5.8, -1.6],
-        [4.2, 2.2],
-        [-4.2, 2.2],
+        [-16, -24],
+        [16, -24],
+        [24, -8],
+        [24, 18],
+        [14, 18],
+        [14, 10],
+        [-14, 10],
+        [-14, 18],
+        [-24, 18],
+        [-24, -8],
       ],
-      6.8,
-      [0, 18.6, 12.2],
-      [0, 0, 0],
-      0.22,
+      2.2,
+      [0, -7.2, 4],
+      [Math.PI / 2, 0, 0],
+      0.35,
     );
-    f.box('emissive', accentHex, 10.4, 0.72, 0.45, [0, 19.2, 8.7]);
-    f.box('accent', trimHex, 8.8, 1.1, 11.8, [0, 23.6, 17.4]);
+    // Sculpted trapezoidal ventral spine hull hanging down to y = -20.5
+    f.plate(
+      'ceramic',
+      ARCH_PALETTE.ceramicWarm,
+      [
+        [-20, 0],
+        [-13, -12.5],
+        [16, -12.5],
+        [23, 0],
+      ],
+      13.6,
+      [0, -8.0, 6.0],
+      [0, -Math.PI / 2, 0],
+      0.48,
+    );
+    f.plate(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-11, 0],
+        [-7, -5.5],
+        [11, -5.5],
+        [15, 0],
+      ],
+      5.2,
+      [0, -18.5, 8.0],
+      [0, -Math.PI / 2, 0],
+      0.32,
+    );
+    f.box('accent', trimHex, 14.4, 1.3, 30.0, [0, -14.2, 7.0]);
+    for (const sx of [-1, 1] as const) {
+      f.strut('metal', ARCH_PALETTE.slate, [sx * 19.5, -6.4, 0], [sx * 6.5, -16.5, 2], 1.2, 0.9, 8);
+      f.strut('metal', ARCH_PALETTE.slate, [sx * 19.5, -6.4, 16], [sx * 6.5, -16.5, 16], 1.2, 0.9, 8);
+    }
 
-    // Twin dramatic canted V-shaped dorsal thermal radiator wings (unmistakable Red Carrier skyline!)
+    // 5. Recessed Deck Ribs & Shuttle Capture Pad beneath (0, +4, -22)
+    for (let i = 0; i < 6; i++) {
+      const cz = -21 + i * 8.2;
+      f.box('metal', ARCH_PALETTE.slate, 28, 0.35, 1.4, [0, -6.05, cz]);
+      f.box('emissive', accentHex, 4.6, 0.16, 0.45, [0, -5.82, cz]);
+      f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [-10.5, -5.85, cz]);
+      f.box('accent', ARCH_PALETTE.amber, 0.42, 0.22, 5.4, [10.5, -5.85, cz]);
+    }
+    f.torus('metal', ARCH_PALETTE.titanium, 6.2, 0.38, 6, 24, [0, -5.85, -22], [Math.PI / 2, 0, 0]);
+    f.torus('emissive', accentHex, 5.4, 0.14, 6, 24, [0, -5.78, -22], [Math.PI / 2, 0, 0]);
+  } else {
+    // =========================================================================
+    // RED CARRIER · 赤星铁砧级
+    // Aggressive Forward-Swept Twin-Prow Catamaran Assault Dock + Heavy Aft
+    // Swept-Back Armored Citadel + Twin Swept-Outward Dorsal Blade-Fins +
+    // Flat Armored Ventral Slab (NO deep keel, NO asymmetric tower!).
+    // Preserves pontoon colliders at local (±18, -2, +12) r=10.5 and clear throat |x|<22 forward!
+    // =========================================================================
+
+    // 1. Twin Forward-Swept Catamaran Assault Hulls with Armored Ram-Prows (z = -31..+32)
+    for (const sx of [-1, 1] as const) {
+      const px = sx * 22.8;
+      // Heavy outer catamaran hull spine (flares slightly outward forward so |x|>=23 for z<-10!)
+      f.loft(
+        'metal',
+        ARCH_PALETTE.basalt,
+        [
+          [-10, 3.8, 3.4, px + sx * 1.4, 1.8],
+          [2, 5.0, 4.4, px + sx * 0.4, 1.7],
+          [18, 5.4, 4.6, px, 1.6],
+          [32, 4.4, 3.8, px - sx * 0.5, 1.8],
+        ],
+        8,
+        0.82,
+        [0, 0, 0],
+        [Math.PI / 2, 0, 0],
+      );
+
+      // Aggressive Forward-Swept Beveled Assault Prow flared outward (inner wall strictly |x| >= 28.0 for z < -10!)
+      f.plate(
+        'ceramic',
+        ARCH_PALETTE.ceramicWarm,
+        [
+          [-18, -3.0],
+          [-6, -4.6],
+          [12, -4.6],
+          [12, 4.2],
+          [-5, 4.4],
+          [-19, 1.2],
+        ],
+        5.2,
+        [sx * 31.2, -0.6, -10.0],
+        [0, -Math.PI / 2, sx * -0.12],
+        0.42,
+      );
+      // Forward armored ram-chisel tip & crimson-amber flank ribs flared cleanly outside oblique corridor
+      f.plate(
+        'metal',
+        ARCH_PALETTE.basalt,
+        [
+          [-28, -1.2],
+          [-18, -3.4],
+          [-15, 2.0],
+          [-26, 1.8],
+        ],
+        4.0,
+        [sx * 32.0, -0.8, 0],
+        [0, -Math.PI / 2, 0],
+        0.28,
+      );
+      f.box('accent', trimHex, 2.2, 3.2, 15.0, [sx * 34.4, 0.2, -15.5], [0, 0, sx * -0.18]);
+      f.box('emissive', accentHex, 0.45, 2.8, 0.55, [sx * 29.8, 1.2, -24.5]);
+
+      // Heavy canted outboard swept-delta assault wings extending to |x| = 39 at aft stern (wide Red arrowhead top-down!)
+      f.plate(
+        'ceramic',
+        ARCH_PALETTE.ceramic,
+        [
+          [0, -10],
+          [11.5, 4],
+          [15.5, 22],
+          [9.5, 32],
+          [0, 30],
+        ],
+        3.2,
+        [px + sx * 3.8, -0.8, 8],
+        [Math.PI / 2, 0, sx * -0.18],
+        0.38,
+        [sx, 1, 1],
+      );
+      for (const rz of [-2, 8, 18, 27]) {
+        f.box('accent', trimHex, 5.4, 2.4, 4.2, [px + sx * 8.6, 1.0, rz], [0, 0, sx * -0.22]);
+      }
+
+      // Recessed inner armored bay gallery (|x| >= 18.0 for z >= -8)
+      f.trussRailZ(ARCH_PALETTE.slate, sx * 18.4, 2.8, -4.6, -8, 24, 7, 0.36);
+      f.box('accent', trimHex, 0.85, 1.1, 32, [sx * 18.1, 2.2, 8]);
+      f.box('emissive', accentHex, 0.34, 0.32, 30, [sx * 17.85, 0.8, 8]);
+
+      // Heavy Rear Armored Thruster Cowlings (z = +32..+39)
+      for (const dy of [-2.2, 2.2]) {
+        f.cyl('metal', ARCH_PALETTE.basalt, 2.6, 3.4, 8.2, 12, [px - sx * 0.8, dy, 34.5], [Math.PI / 2, 0, 0]);
+        f.torus('metal', ARCH_PALETTE.titanium, 2.95, 0.42, 8, 16, [px - sx * 0.8, dy, 38.6]);
+        f.cyl('emissive', accentHex, 2.35, 2.35, 0.35, 12, [px - sx * 0.8, dy, 38.7], [Math.PI / 2, 0, 0]);
+      }
+    }
+
+    // 2. Open Catamaran Forward U-Cutout Deck + Broad Aft Bridge Slab (NO deep keel!)
+    // Narrow central shuttle capture pier extending forward to z = -24, leaving huge open catamaran slots at |x|=9..23
+    f.box('metal', ARCH_PALETTE.basalt, 14.5, 2.4, 34.0, [0, -7.2, -9.0]);
+    // Wide aft cross-bridge connecting the catamaran hulls beneath the fortress citadel (z = +8..+35)
+    f.plate(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-28, 6],
+        [28, 6],
+        [32, 24],
+        [24, 35],
+        [-24, 35],
+        [-32, 24],
+      ],
+      2.6,
+      [0, -7.4, 4],
+      [Math.PI / 2, 0, 0],
+      0.35,
+    );
+    // Twin shallow outboard ventral skids beneath the catamaran hulls (flat wide profile from underneath!)
+    for (const sx of [-1, 1] as const) {
+      f.box('metal', ARCH_PALETTE.slate, 6.8, 2.0, 38.0, [sx * 24.0, -7.8, 9.0]);
+      f.box('accent', trimHex, 2.4, 1.0, 34.0, [sx * 24.0, -8.8, 10.0]);
+    }
+    // Recessed approach deck ribs + shuttle capture pad beneath (0, +4, -22)
+    for (let i = 0; i < 6; i++) {
+      const cz = -21 + i * 7.6;
+      f.box('metal', ARCH_PALETTE.slate, 13.8, 0.36, 1.4, [0, -5.95, cz]);
+      f.box('emissive', accentHex, 5.2, 0.16, 0.45, [0, -5.78, cz]);
+      f.box('accent', ARCH_PALETTE.amber, 0.45, 0.22, 5.0, [-6.4, -5.82, cz]);
+      f.box('accent', ARCH_PALETTE.amber, 0.45, 0.22, 5.0, [6.4, -5.82, cz]);
+    }
+    f.torus('metal', ARCH_PALETTE.titanium, 6.2, 0.38, 6, 24, [0, -5.85, -22], [Math.PI / 2, 0, 0]);
+    f.torus('emissive', accentHex, 5.4, 0.14, 6, 24, [0, -5.78, -22], [Math.PI / 2, 0, 0]);
+
+    // 3. Heavy Aft Swept-Back Fortress Citadel (z = +18..+35, grounded solidly behind the deck!)
+    // Twin wide angled stern buttress walls connecting catamaran hulls up into the aft fortress block
     for (const sx of [-1, 1] as const) {
       f.plate(
         'metal',
         ARCH_PALETTE.basalt,
         [
           [0, 0],
-          [12.5, 11.2],
-          [14.2, 8.0],
-          [2.4, -2.0],
+          [8.0, 14.0],
+          [14.5, 14.0],
+          [14.5, 0],
         ],
-        0.75,
-        [sx * 6.5, 18.2, 21.5],
-        [0.18, 0, 0],
-        0.12,
+        6.5,
+        [sx * 19.5, -2.0, 25.5],
+        [0, Math.PI / 2, 0],
+        0.34,
+      );
+      f.strut('metal', ARCH_PALETTE.titanium, [sx * 22.5, 1.5, 16.5], [sx * 16.0, 11.8, 22.0], 1.5, 1.15, 8);
+    }
+    // Broad stern citadel hull (z = +19..+34, height y = +4..+14, keeping a dark recessed stern hangar tunnel below)
+    f.box('metal', ARCH_PALETTE.basalt, 44.0, 6.2, 13.5, [0, 10.6, 25.8]);
+    f.plate(
+      'ceramic',
+      ARCH_PALETTE.ceramic,
+      [
+        [-19.5, 0],
+        [-14.5, 9.2],
+        [14.5, 9.2],
+        [19.5, 0],
+      ],
+      13.0,
+      [0, 12.8, 25.5],
+      [0, 0, 0],
+      0.45,
+    );
+    // Forward-raked central armored command prow overhanging z = +14..+21
+    f.plate(
+      'metal',
+      ARCH_PALETTE.basalt,
+      [
+        [-9.2, -2.4],
+        [9.2, -2.4],
+        [6.8, 3.0],
+        [-6.8, 3.0],
+      ],
+      8.5,
+      [0, 16.8, 17.5],
+      [0, 0, 0],
+      0.28,
+    );
+    f.box('accent', trimHex, 24.0, 1.4, 13.8, [0, 22.2, 25.8]);
+    f.box('emissive', accentHex, 13.5, 0.85, 0.45, [0, 17.2, 13.1]);
+    f.box('emissive', accentHex, 5.2, 0.65, 0.45, [-14.0, 15.6, 18.9]);
+    f.box('emissive', accentHex, 5.2, 0.65, 0.45, [14.0, 15.6, 18.9]);
+
+    // 4. Twin Swept-Outward Dorsal Assault Blade-Fins (signature horned Red Carrier skyline!)
+    for (const sx of [-1, 1] as const) {
+      f.plate(
+        'metal',
+        ARCH_PALETTE.basalt,
+        [
+          [0, 0],
+          [16.5, 16.0],
+          [19.5, 11.2],
+          [4.2, -2.2],
+        ],
+        1.65,
+        [sx * 10.5, 18.5, 27.5],
+        [0.24, 0, 0],
+        0.18,
+        [sx, 1, 1],
+      );
+      f.plate(
+        'ceramic',
+        ARCH_PALETTE.ceramicWarm,
+        [
+          [1.8, 1.5],
+          [14.5, 13.8],
+          [16.4, 10.8],
+          [4.0, -0.4],
+        ],
+        2.05,
+        [sx * 10.5, 18.5, 27.5],
+        [0.24, 0, 0],
+        0.14,
         [sx, 1, 1],
       );
       f.plate(
         'accent',
         trimHex,
         [
-          [2.2, 1.8],
-          [11.4, 10.0],
-          [12.2, 8.2],
-          [3.0, 0.4],
+          [4.0, 4.0],
+          [14.2, 13.2],
+          [15.2, 11.5],
+          [5.2, 2.8],
         ],
-        0.92,
-        [sx * 6.5, 18.2, 21.5],
-        [0.18, 0, 0],
+        2.35,
+        [sx * 10.5, 18.5, 27.5],
+        [0.24, 0, 0],
         0.08,
         [sx, 1, 1],
       );
-      f.cyl('metal', ARCH_PALETTE.titanium, 0.25, 0.58, 9.2, 8, [sx * 16.5, 19.8, 19.2]);
-      f.box('emissive', accentHex, 0.48, 1.8, 0.48, [sx * 16.5, 24.4, 19.2]);
+      // Heavy aft blade-fin root strut
+      f.strut('metal', ARCH_PALETTE.titanium, [sx * 20.5, 11.5, 29.0], [sx * 22.0, 23.5, 29.5], 0.9, 0.6, 8);
     }
   }
 

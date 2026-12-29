@@ -86,8 +86,14 @@ export interface MobileControlProfile {
   joysticks?: MobileJoystickDef[];
   /** Hold / tap / toggle tactical buttons */
   actions: MobileActionDef[];
-  /** Compact safe-area top-right utility buttons */
+  /** Compact safe-area utility buttons */
   utilities?: MobileUtilityAction[];
+  /** Optional dock zone overrides for the utility strip & portrait hint to prevent HUD collisions */
+  utilityDock?: {
+    landscape?: 'top-right' | 'bottom-center';
+    portrait?: 'top-right' | 'below-top-hud';
+    portraitTopPx?: number;
+  };
   /** Optional callback to reset game-side held inputs when layout editor opens or blur fires */
   onReleaseAll?: () => void;
 }

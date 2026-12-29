@@ -146,6 +146,11 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
     }
   }, [activeShouldRender, editingLayout, releaseAllInputs]);
 
+  // Always release held touch inputs across orientation swaps so rotation never leaves stuck controls
+  useEffect(() => {
+    releaseAllInputs();
+  }, [orientation, releaseAllInputs]);
+
   useEffect(() => {
     const onBlur = () => releaseAllInputs();
     const onVis = () => {
@@ -465,21 +470,26 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
       {/* Non-Blocking Portrait Orientation Hint */}
       {profile.preferLandscape && isPortrait && !portraitBannerDismissed && !editingLayout && (
         <div
-          className="pointer-events-auto fixed left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-[8px] border border-[#ffcf6b]/45 bg-[#091724]/92 px-3 py-1.5 text-[11px] text-[#ffe9b5] shadow-lg"
-          style={{ top: 'max(0.6rem, env(safe-area-inset-top))' }}
+          className="pointer-events-auto fixed left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-[8px] border border-[#ffcf6b]/45 bg-[#091724]/92 px-2.5 py-1 text-[11px] text-[#ffe9b5] shadow-lg"
+          style={{
+            top:
+              profile.utilityDock?.portrait === 'below-top-hud'
+                ? `${(profile.utilityDock.portraitTopPx ?? 90) + 42}px`
+                : 'max(0.6rem, env(safe-area-inset-top))',
+          }}
         >
           <span className="whitespace-nowrap">建议横屏游玩，操控视野更佳</span>
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
-            className="min-h-[30px] rounded-[5px] bg-[#ffcf6b] px-2 text-[11px] font-bold text-[#14222c] whitespace-nowrap cursor-pointer"
+            className="min-h-[28px] rounded-[5px] bg-[#ffcf6b] px-2 text-[11px] font-bold text-[#14222c] whitespace-nowrap cursor-pointer"
           >
             全屏
           </button>
           <button
             type="button"
             onClick={() => setPortraitBannerDismissed(true)}
-            className="min-h-[30px] px-1.5 text-slate-300 hover:text-white cursor-pointer"
+            className="min-h-[28px] px-1.5 text-slate-300 hover:text-white cursor-pointer"
             aria-label="关闭横屏提示"
           >
             ✕
@@ -487,58 +497,77 @@ export const UnifiedMobileControls: React.FC<UnifiedMobileControlsProps> = ({
         </div>
       )}
 
-      {/* Compact Top-Right Safe-Area Utility Strip */}
-      {!editingLayout && (
-        <div
-          className="pointer-events-auto fixed z-40 flex flex-wrap items-center justify-end gap-1.5"
-          style={{
-            top: 'max(0.55rem, env(safe-area-inset-top))',
-            right: 'max(0.55rem, env(safe-area-inset-right))',
-          }}
-        >
-          {profile.utilities?.map((u) => (
+      {/* Compact Safe-Area Utility Strip (adapts dock zone to avoid HUD overlaps) */}
+      {!editingLayout && (() => {
+        const dockMode = isPortrait
+          ? (profile.utilityDock?.portrait ?? 'top-right')
+          : (profile.utilityDock?.landscape ?? 'top-right');
+        const isBottomCenter = dockMode === 'bottom-center';
+        const isBelowTopHud = dockMode === 'below-top-hud';
+        const compactBtn = isBottomCenter || isBelowTopHud;
+        const containerClass = isBottomCenter
+          ? 'pointer-events-auto fixed left-1/2 z-40 flex -translate-x-1/2 flex-nowrap items-center justify-center gap-1'
+          : isBelowTopHud
+            ? 'pointer-events-auto fixed inset-x-2 z-40 flex flex-wrap items-center justify-center gap-1'
+            : 'pointer-events-auto fixed z-40 flex flex-wrap items-center justify-end gap-1.5';
+        const containerStyle: React.CSSProperties = isBottomCenter
+          ? { bottom: 'max(0.35rem, env(safe-area-inset-bottom))' }
+          : isBelowTopHud
+            ? { top: `${profile.utilityDock?.portraitTopPx ?? 90}px` }
+            : {
+                top: 'max(0.55rem, env(safe-area-inset-top))',
+                right: 'max(0.55rem, env(safe-area-inset-right))',
+              };
+        const btnBase = compactBtn
+          ? 'min-h-[28px] rounded-[6px] border px-2 text-[10px] font-bold backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer'
+          : 'min-h-[36px] rounded-[7px] border px-2.5 text-[11px] font-bold backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer';
+
+        return (
+          <div className={containerClass} style={containerStyle} data-mobile-utility-dock={dockMode}>
+            {profile.utilities?.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                onClick={u.onClick}
+                className={`${btnBase} ${
+                  u.active
+                    ? 'border-[#ffcf6b] bg-[#ffcf6b]/25 text-[#ffdf94]'
+                    : 'border-[#e8f0f6]/25 bg-[#071422]/82 text-[#e4eef5] active:bg-[#142c44]'
+                }`}
+              >
+                {u.label}
+              </button>
+            ))}
             <button
-              key={u.id}
               type="button"
-              onClick={u.onClick}
-              className={`min-h-[36px] rounded-[7px] border px-2.5 text-[11px] font-bold backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer ${
-                u.active
-                  ? 'border-[#ffcf6b] bg-[#ffcf6b]/25 text-[#ffdf94]'
-                  : 'border-[#e8f0f6]/25 bg-[#071422]/82 text-[#e4eef5] active:bg-[#142c44]'
-              }`}
+              onClick={() => {
+                setSelectedControlId(null);
+                setEditingLayout(true);
+              }}
+              className={`${btnBase} border-[#7ee7ff]/40 bg-[#071828]/84 text-[#a9e8ff] active:bg-[#10304d]`}
             >
-              {u.label}
+              调键位
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedControlId(null);
-              setEditingLayout(true);
-            }}
-            className="min-h-[36px] rounded-[7px] border border-[#7ee7ff]/40 bg-[#071828]/84 px-2.5 text-[11px] font-bold text-[#a9e8ff] whitespace-nowrap cursor-pointer active:bg-[#10304d]"
-          >
-            调键位
-          </button>
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            className="min-h-[36px] rounded-[7px] border border-[#e8f0f6]/25 bg-[#071422]/82 px-2.5 text-[11px] font-bold text-[#e4eef5] whitespace-nowrap cursor-pointer active:bg-[#142c44]"
-          >
-            {isFullscreen ? '退全屏' : '全屏'}
-          </button>
-          {touchMode === 'on' && (
             <button
               type="button"
-              onClick={() => setTouchMode('auto')}
-              className="min-h-[36px] rounded-[7px] border border-rose-400/45 bg-[#240b14]/82 px-2 text-[11px] font-bold text-rose-200 whitespace-nowrap cursor-pointer"
-              title="恢复自动识别触屏"
+              onClick={() => void toggleFullscreen()}
+              className={`${btnBase} border-[#e8f0f6]/25 bg-[#071422]/82 text-[#e4eef5] active:bg-[#142c44]`}
             >
-              关虚拟键
+              {isFullscreen ? '退全屏' : '全屏'}
             </button>
-          )}
-        </div>
-      )}
+            {touchMode === 'on' && (
+              <button
+                type="button"
+                onClick={() => setTouchMode('auto')}
+                className={`${btnBase} border-rose-400/45 bg-[#240b14]/82 text-rose-200`}
+                title="恢复自动识别触屏"
+              >
+                关虚拟键
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Virtual Analog Joysticks */}
       {(profile.joysticks ?? []).map((joy) => {

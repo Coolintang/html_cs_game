@@ -34,16 +34,29 @@ export function App() {
 
   // Sync visualViewport height CSS variable at platform root
   useEffect(() => {
-    const syncViewport = () => {
+    let rafId: number | null = null;
+    const applyViewportHeight = () => {
       const vv = window.visualViewport;
-      const h = Math.round(vv?.height ?? window.innerHeight);
-      document.documentElement.style.setProperty('--app-h', `${h}px`);
+      const rawH = vv && vv.height > 0 ? vv.height : window.innerHeight;
+      if (rawH > 0) {
+        const h = Math.round(rawH);
+        document.documentElement.style.setProperty('--app-h', `${h}px`);
+      }
+    };
+    const syncViewport = () => {
+      applyViewportHeight();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        applyViewportHeight();
+      });
     };
     syncViewport();
     window.addEventListener('resize', syncViewport);
     window.addEventListener('orientationchange', syncViewport);
     window.visualViewport?.addEventListener('resize', syncViewport);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncViewport);
       window.removeEventListener('orientationchange', syncViewport);
       window.visualViewport?.removeEventListener('resize', syncViewport);

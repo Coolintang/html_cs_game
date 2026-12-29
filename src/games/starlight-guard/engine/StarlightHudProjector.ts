@@ -324,15 +324,146 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
   );
 }
 
-function estimateTextPx(text: string | undefined, fontSizePx: number): number {
+function estimateTextPx(text: string | undefined, fontSizePx: number, bold = false): number {
   if (!text) return 0;
   let units = 0;
+  const wideScale = bold ? 1.12 : 1.06;
+  const asciiScale = bold ? 0.72 : 0.66;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    // CJK, fullwidth punctuation & symbols occupy ~1em; ASCII/digits occupy ~0.62em
-    units += code > 0x2e7f ? 1.04 : 0.62;
+    if (code === 0x20) {
+      units += 0.36;
+    } else if (
+      code > 0x2e7f ||
+      code === 0x25c6 || // ◆
+      code === 0x25b2 || // ▲
+      code === 0x25a0 || // ■
+      code === 0x25c2 || // ◂
+      code === 0x25b8 // ▸
+    ) {
+      units += wideScale;
+    } else if (
+      code === 0x00b7 || // ·
+      code === 0x2e || // .
+      code === 0x3a || // :
+      code === 0x2d || // -
+      code === 0x28 || // (
+      code === 0x29 || // )
+      code === 0x5b || // [
+      code === 0x5d // ]
+    ) {
+      units += 0.5;
+    } else {
+      units += asciiScale;
+    }
   }
   return Math.ceil(units * fontSizePx);
+}
+
+function joinUniqueMeta(
+  parts: Array<string | undefined>,
+  distance: number,
+  includeDistance: boolean,
+): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  let hasDistanceToken = false;
+  const distPattern = /\b\d+m\b/;
+
+  for (const raw of parts) {
+    if (!raw) continue;
+    for (const seg of raw.split('·')) {
+      const token = seg.trim();
+      if (!token || seen.has(token)) continue;
+      seen.add(token);
+      if (distPattern.test(token)) hasDistanceToken = true;
+      out.push(token);
+    }
+  }
+
+  if (includeDistance && !hasDistanceToken && Number.isFinite(distance)) {
+    const distTok = `${Math.round(distance)}m`;
+    if (!seen.has(distTok)) out.push(distTok);
+  }
+  return out.join(' · ');
+}
+
+export interface FormattedMarkerDisplay {
+  displayText: string;
+  displaySubText?: string;
+}
+
+/**
+ * Single source of truth for projected 3D marker strings shared by layout estimation and DOM rendering.
+ * Prevents duplicate distance suffixes (e.g. "210m · 24s · 210m") and single-line vs multi-line drift.
+ */
+export function formatMarkerDisplay(m: ProjectedMarker, compact: boolean): FormattedMarkerDisplay {
+  switch (m.kind) {
+    case 'point': {
+      const arrow = m.offscreen ? (m.x <= 0.05 ? '◂ ' : m.x >= 0.95 ? '▸ ' : '') : '';
+      const status =
+        m.lockTimer && m.lockTimer > 0
+          ? `锁 ${m.lockTimer}s`
+          : m.contested
+            ? '争夺'
+            : undefined;
+      const meta = joinUniqueMeta([m.subLabel, status], m.distance, true);
+      return {
+        displayText: m.label,
+        displaySubText: compact ? undefined : `${arrow}${meta}`,
+      };
+    }
+    case 'shuttle': {
+      if (compact) {
+        return { displayText: `▲ ${m.owner === 'blue' ? '蓝' : '红'}运 ${Math.round(m.distance)}m` };
+      }
+      return { displayText: `▲ ${joinUniqueMeta([m.label, m.subLabel], m.distance, true)}` };
+    }
+    case 'crate': {
+      if (compact) {
+        return { displayText: `■ 货箱 ${Math.round(m.distance)}m` };
+      }
+      return { displayText: `■ ${joinUniqueMeta([m.label, m.subLabel], m.distance, true)}` };
+    }
+    case 'event': {
+      if (compact) {
+        const shortLabel = m.label.replace(/^预警\s*·\s*/, '');
+        return { displayText: `◆ ${joinUniqueMeta([shortLabel], m.distance, true)}` };
+      }
+      return { displayText: `◆ ${joinUniqueMeta([m.label, m.subLabel], m.distance, true)}` };
+    }
+    case 'ping': {
+      if (compact) {
+        return { displayText: `[${m.label}]` };
+      }
+      const meta = joinUniqueMeta([m.subLabel], m.distance, true);
+      return { displayText: meta ? `[${m.label}] ${meta}` : `[${m.label}]` };
+    }
+    case 'remote_player':
+    case 'ai_unit': {
+      return {
+        displayText: compact ? m.label : joinUniqueMeta([m.label], m.distance, true),
+      };
+    }
+    case 'base': {
+      return {
+        displayText: compact ? m.label : joinUniqueMeta([m.label, m.subLabel], m.distance, true),
+      };
+    }
+    case 'structure': {
+      return {
+        displayText: compact ? `${Math.round(m.distance)}m` : joinUniqueMeta([m.label], m.distance, true),
+      };
+    }
+    default: {
+      const isAce = m.kind === 'enemy_ace';
+      const prefix = m.jammed ? 'EMP干扰 ' : '';
+      const body = isAce ? joinUniqueMeta([m.label], m.distance, true) : '';
+      return {
+        displayText: `${prefix}${body}`.trim(),
+      };
+    }
+  }
 }
 
 export interface MarkerRectNorm {
@@ -344,7 +475,7 @@ export interface MarkerRectNorm {
 
 /**
  * Estimates the rendered DOM bounding box of a projected 3D world marker in normalized [0..1]
- * viewport coordinates so anti-overlap accounts for CJK/ASCII text length and narrow viewports.
+ * viewport coordinates using the exact single-line string produced by formatMarkerDisplay.
  */
 export function estimateMarkerRect(
   m: ProjectedMarker,
@@ -354,64 +485,66 @@ export function estimateMarkerRect(
 ): MarkerRectNorm {
   const vw = Math.max(320, viewportWidth);
   const vh = Math.max(320, viewportHeight);
+  const formatted = formatMarkerDisplay(m, compact);
 
   let widthPx = 64;
   let heightPx = 22;
 
   switch (m.kind) {
     case 'point': {
-      const topLine = m.contested ? `${m.label} 争夺中` : m.lockTimer && m.lockTimer > 0 ? `${m.label} 锁定${m.lockTimer}s` : m.label;
-      const subLine = compact ? '' : m.subLabel ?? '';
-      widthPx = Math.max(46, estimateTextPx(topLine, 12) + 20, estimateTextPx(subLine, 10) + 14);
-      heightPx = compact ? 26 : 38;
+      const subW = formatted.displaySubText ? estimateTextPx(formatted.displaySubText, 11, false) + 8 : 0;
+      widthPx = Math.max(32, subW);
+      heightPx = compact ? 30 : 48;
       break;
     }
-    case 'shuttle':
-    case 'crate':
+    case 'shuttle': {
+      widthPx = Math.max(66, estimateTextPx(formatted.displayText, 10, true) + 20);
+      heightPx = 22 + (m.hpRatio !== undefined ? 6 : 0);
+      break;
+    }
+    case 'crate': {
+      widthPx = Math.max(64, estimateTextPx(formatted.displayText, 10, true) + 20);
+      heightPx = 22;
+      break;
+    }
     case 'event': {
-      const mainW = estimateTextPx(m.label, 11) + 18;
-      const subW = compact ? 0 : estimateTextPx(m.subLabel, 10) + 14;
-      widthPx = Math.max(66, mainW, subW);
-      heightPx = (compact ? 22 : 34) + (m.hpRatio !== undefined ? 6 : 0);
+      widthPx = Math.max(76, estimateTextPx(formatted.displayText, 11, true) + 24);
+      heightPx = 24 + (m.hpRatio !== undefined ? 6 : 0);
       break;
     }
     case 'ping': {
-      const text = compact ? `[${m.label}]` : `[${m.label}] ${m.subLabel ?? ''} · ${m.distance}m`;
-      widthPx = Math.max(54, estimateTextPx(text, 10) + 18);
+      widthPx = Math.max(54, estimateTextPx(formatted.displayText, 10, true) + 20);
       heightPx = 22;
       break;
     }
     case 'remote_player':
     case 'ai_unit': {
-      const text = compact ? m.label : `${m.label} · ${m.distance}m`;
-      widthPx = Math.max(52, estimateTextPx(text, 10) + 14);
+      widthPx = Math.max(52, estimateTextPx(formatted.displayText, 10, true) + 14);
       heightPx = 18 + (m.hpRatio !== undefined ? 7 : 0);
       break;
     }
     case 'base': {
-      const text = compact ? m.label : `${m.label} · ${m.subLabel ?? ''}`;
-      widthPx = Math.max(60, estimateTextPx(text, 11) + 18);
+      widthPx = Math.max(60, estimateTextPx(formatted.displayText, 11, true) + 20);
       heightPx = 24;
       break;
     }
     case 'structure': {
-      const text = compact ? `${m.distance}m` : `${m.label} · ${m.distance}m`;
-      widthPx = Math.max(44, estimateTextPx(text, 10) + 12);
-      heightPx = 18 + (m.hpRatio !== undefined ? 6 : 0);
+      widthPx = Math.max(44, estimateTextPx(formatted.displayText, 10, false) + 14);
+      heightPx = 18 + (m.hpRatio !== undefined ? 8 : 0);
       break;
     }
     default: {
-      const text = m.label ? `${m.label} · ${m.distance}m` : '';
-      widthPx = Math.max(36, estimateTextPx(text, 10) + 12);
-      heightPx = 24 + (m.hpRatio !== undefined ? 6 : 0);
+      const textW = formatted.displayText ? estimateTextPx(formatted.displayText, 10, true) + 8 : 0;
+      widthPx = Math.max(30, textW);
+      heightPx = (formatted.displayText ? 16 : 0) + (m.kind === 'enemy_ace' ? 28 : 12) + (m.hpRatio !== undefined ? 8 : 0);
       break;
     }
   }
 
-  // Add breathing room so adjacent borders/text never touch
-  const padX = 6;
-  const padY = 5;
-  const totalW = Math.min(vw * 0.72, widthPx + padX);
+  // Add breathing room so adjacent borders/text never touch in real font rendering
+  const padX = 8;
+  const padY = 6;
+  const totalW = widthPx + padX;
   const totalH = heightPx + padY;
 
   return {
@@ -449,8 +582,8 @@ function markerPriority(m: ProjectedMarker, playerTeam: TeamId): number {
 
 /**
  * Deterministic screen-space anti-overlap & center-reticle protection pass.
- * Uses estimated rendered text bounding rectangles (CJK/ASCII aware + viewport scaled)
- * so long labels never collide or clip outside the viewport.
+ * Uses the exact single-line rendered strings from formatMarkerDisplay so long labels
+ * never duplicate distance, collide, or clip outside the viewport.
  */
 export function resolveMarkerOverlaps(
   markers: ProjectedMarker[],
@@ -458,6 +591,7 @@ export function resolveMarkerOverlaps(
   viewportWidth = 1366,
   viewportHeight = 768,
 ): ProjectedMarker[] {
+  const vw = Math.max(320, viewportWidth);
   const ordered = [...markers].sort((a, b) => {
     const dp = markerPriority(b, playerTeam) - markerPriority(a, playerTeam);
     if (dp !== 0) return dp;
@@ -467,13 +601,25 @@ export function resolveMarkerOverlaps(
   const placed: Array<{ marker: ProjectedMarker; halfW: number; halfH: number }> = [];
 
   for (const m of ordered) {
-    const baseCompact = Boolean(m.compact);
-    let rect = estimateMarkerRect(m, baseCompact, viewportWidth, viewportHeight);
+    let compact = Boolean(m.compact);
+    let rect = estimateMarkerRect(m, compact, viewportWidth, viewportHeight);
+    // Auto-compact if full single-line badge would exceed 84% of a narrow viewport
+    if (!compact && rect.widthPx > vw * 0.84) {
+      compact = true;
+      rect = estimateMarkerRect(m, true, viewportWidth, viewportHeight);
+    }
 
-    const clampPos = (cx: number, cy: number, r: MarkerRectNorm) => ({
-      x: THREE.MathUtils.clamp(cx, Math.min(0.45, 0.015 + r.halfW), Math.max(0.55, 0.985 - r.halfW)),
-      y: THREE.MathUtils.clamp(cy, Math.min(0.45, 0.075 + r.halfH), Math.max(0.55, 0.915 - r.halfH)),
-    });
+    const clampPos = (cx: number, cy: number, r: MarkerRectNorm) => {
+      const marginX = 0.015;
+      const minX = r.halfW + marginX;
+      const maxX = 1 - marginX - r.halfW;
+      const clampedX = minX <= maxX ? THREE.MathUtils.clamp(cx, minX, maxX) : 0.5;
+
+      const minY = Math.min(0.45, 0.075 + r.halfH);
+      const maxY = Math.max(0.55, 0.915 - r.halfH);
+      const clampedY = minY <= maxY ? THREE.MathUtils.clamp(cy, minY, maxY) : 0.5;
+      return { x: clampedX, y: clampedY };
+    };
 
     const overlapsAny = (cx: number, cy: number, r: MarkerRectNorm): boolean =>
       placed.some(
@@ -496,12 +642,11 @@ export function resolveMarkerOverlaps(
     const initial = clampPos(m.x, m.y, rect);
     let finalX = initial.x;
     let finalY = initial.y;
-    let compact = baseCompact;
 
     if (overlapsAny(finalX, finalY, rect)) {
       let resolved = false;
       const tryResolveWithRect = (candRect: MarkerRectNorm, allowHorizontalShift: boolean): boolean => {
-        const stepY = Math.max(0.032, candRect.halfH * 2 + 0.006);
+        const stepY = Math.max(0.032, candRect.halfH * 2 + 0.008);
         const yShifts = [
           -stepY,
           stepY,
@@ -513,10 +658,12 @@ export function resolveMarkerOverlaps(
           stepY * 4,
           -stepY * 5,
           stepY * 5,
+          -stepY * 6,
+          stepY * 6,
         ];
-        const xShifts = allowHorizontalShift
-          ? [0, -(candRect.halfW * 1.45 + 0.02), candRect.halfW * 1.45 + 0.02]
-          : [0];
+        // Limit horizontal nudge so markers stay anchored above their 3D target
+        const maxShiftX = Math.min(0.08, candRect.halfW * 1.1 + 0.015);
+        const xShifts = allowHorizontalShift ? [0, -maxShiftX, maxShiftX] : [0];
 
         for (const dx of xShifts) {
           for (const dy of yShifts) {
@@ -532,10 +679,10 @@ export function resolveMarkerOverlaps(
         return false;
       };
 
-      // Pass 1: Keep full label, nudge vertically
+      // Pass 1: Keep full label, nudge vertically first
       resolved = tryResolveWithRect(rect, false);
 
-      // Pass 2: Collapse sub-label (compact) and nudge vertically / slightly horizontally
+      // Pass 2: Collapse to compact string and nudge vertically / gently horizontally
       if (!resolved) {
         const compactRect = estimateMarkerRect(m, true, viewportWidth, viewportHeight);
         const cInit = clampPos(m.x, m.y, compactRect);
@@ -552,13 +699,14 @@ export function resolveMarkerOverlaps(
           // Pass 3: Extreme crowding — maximize separation with compacted label
           compact = true;
           rect = compactRect;
-          const stepY = Math.max(0.032, compactRect.halfH * 2 + 0.006);
-          const xShifts = [0, -(compactRect.halfW * 1.4 + 0.02), compactRect.halfW * 1.4 + 0.02];
+          const stepY = Math.max(0.032, compactRect.halfH * 2 + 0.008);
+          const maxShiftX = Math.min(0.09, compactRect.halfW * 1.15 + 0.015);
+          const xShifts = [0, -maxShiftX, maxShiftX];
           let bestX = cInit.x;
           let bestY = cInit.y;
           let bestClear = minOverlapClearance(cInit.x, cInit.y, compactRect);
           for (const dx of xShifts) {
-            for (let k = -5; k <= 5; k++) {
+            for (let k = -6; k <= 6; k++) {
               const c = clampPos(m.x + dx, m.y + k * stepY, compactRect);
               const clear = minOverlapClearance(c.x, c.y, compactRect);
               if (clear > bestClear) {
@@ -578,6 +726,7 @@ export function resolveMarkerOverlaps(
       (m.kind === 'remote_player' || m.kind === 'ai_unit' || m.kind === 'enemy_ace' || m.kind === 'enemy_trooper') &&
       m.owner !== playerTeam;
     const nearCenter = !isHostile && Math.hypot(finalX - 0.5, finalY - 0.5) < 0.088;
+    const formatted = formatMarkerDisplay({ ...m, x: finalX, y: finalY, compact }, compact);
 
     placed.push({
       marker: {
@@ -586,6 +735,8 @@ export function resolveMarkerOverlaps(
         y: finalY,
         compact,
         nearCenter,
+        displayText: formatted.displayText,
+        displaySubText: formatted.displaySubText,
       },
       halfW: rect.halfW,
       halfH: rect.halfH,

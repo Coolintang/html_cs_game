@@ -191,7 +191,12 @@ export function FlightHud({
 
   return (
     <div
-      className={'sg-flight' + (collapsed ? ' sg-compact' : '') + (h.cameraMode === 'first' ? ' sg-visor' : '')}
+      className={
+        'sg-flight' +
+        (collapsed ? ' sg-compact' : '') +
+        (h.cameraMode === 'first' ? ' sg-visor' : '') +
+        (touchControlsActive ? ' sg-touch-active' : '')
+      }
     >
       {/* Top-Left Identity, Room & Remaining Match Clock */}
       <div className="sg-id">

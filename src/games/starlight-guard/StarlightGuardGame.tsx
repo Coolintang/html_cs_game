@@ -24,6 +24,8 @@ import { SetupLobbyOverlay } from './components/SetupLobbyOverlay';
 import { HangarShopModal } from './components/HangarShopModal';
 import { PostMatchOverlay } from './components/PostMatchOverlay';
 
+import { STARLIGHT_MOBILE_DEFAULT_PLACEMENTS } from './mobileLayoutPreset';
+
 const PLAYER_NAME_STORAGE_KEY = 'saltline_starlight_guard_player_name_v1';
 const ROOM_ID_STORAGE_KEY = 'saltline_starlight_guard_room_v1';
 const profileStore = new LocalStarlightProfileStore();
@@ -244,8 +246,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           label: '推进',
           sprintUpThreshold: true,
           sprintLabel: '加力',
-          defaultLandscape: { xPct: 14, yPct: 71, scale: 1 },
-          defaultPortrait: { xPct: 20, yPct: 82, scale: 0.94 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.move.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.move.portrait,
           onChange: (x, y, sprint) => {
             boostStateRef.current.stick = sprint;
             engineRef.current?.setTouchInput({
@@ -266,8 +268,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           size: 'hero',
           dragToAim: true,
           disabled: Boolean(hud?.overheated),
-          defaultLandscape: { xPct: 88, yPct: 70, scale: 1 },
-          defaultPortrait: { xPct: 83, yPct: 81, scale: 0.96 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.fire.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.fire.portrait,
           onPress: () => engineRef.current?.setTouchInput({ fire: true }),
           onRelease: () => engineRef.current?.setTouchInput({ fire: false }),
         },
@@ -289,8 +291,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           size: 'lg',
           active: Boolean(hud?.skillReady || (hud && hud.skillActiveTimer > 0)),
           chargeRatio: hud ? Math.min(1, hud.skillCharge / 100) : 0,
-          defaultLandscape: { xPct: 76, yPct: 77, scale: 0.96 },
-          defaultPortrait: { xPct: 63, yPct: 84, scale: 0.9 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.skill.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.skill.portrait,
           onTap: () => engineRef.current?.activateSkill(),
         },
         {
@@ -302,8 +304,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           variant: 'primary',
           size: 'md',
           active: hud?.form === 'ship',
-          defaultLandscape: { xPct: 77, yPct: 57, scale: 0.96 },
-          defaultPortrait: { xPct: 65, yPct: 71, scale: 0.9 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.transform.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.transform.portrait,
           onTap: () => engineRef.current?.toggleForm(),
         },
         {
@@ -312,8 +314,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           kind: 'hold',
           variant: 'primary',
           size: 'md',
-          defaultLandscape: { xPct: 89, yPct: 48, scale: 0.92 },
-          defaultPortrait: { xPct: 86, yPct: 64, scale: 0.88 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.ascend.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.ascend.portrait,
           onPress: () => engineRef.current?.setTouchInput({ ascend: true }),
           onRelease: () => engineRef.current?.setTouchInput({ ascend: false }),
         },
@@ -323,8 +325,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           kind: 'hold',
           variant: 'neutral',
           size: 'sm',
-          defaultLandscape: { xPct: 89, yPct: 86, scale: 0.92 },
-          defaultPortrait: { xPct: 86, yPct: 53, scale: 0.86 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.descend.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.descend.portrait,
           onPress: () => engineRef.current?.setTouchInput({ descend: true }),
           onRelease: () => engineRef.current?.setTouchInput({ descend: false }),
         },
@@ -335,8 +337,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           variant: 'amber',
           size: 'md',
           disabled: Boolean(hud?.chassisOverheated),
-          defaultLandscape: { xPct: 26, yPct: 82, scale: 0.94 },
-          defaultPortrait: { xPct: 41, yPct: 86, scale: 0.88 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.boost.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.boost.portrait,
           onPress: () => {
             boostStateRef.current.btn = true;
             engineRef.current?.setTouchInput({ boost: true });
@@ -356,8 +358,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           visible: Boolean(
             hud && (hud.overheated || hud.chassisOverheated || hud.weaponHeat > 35 || hud.chassisHeat > 35),
           ),
-          defaultLandscape: { xPct: 66, yPct: 79, scale: 0.92 },
-          defaultPortrait: { xPct: 48, yPct: 75, scale: 0.88 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.vent.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.vent.portrait,
           onTap: () => engineRef.current?.triggerEmergencyVent(),
         },
         {
@@ -366,8 +368,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           kind: 'tap',
           variant: 'accent',
           size: 'sm',
-          defaultLandscape: { xPct: 66, yPct: 64, scale: 0.9 },
-          defaultPortrait: { xPct: 48, yPct: 64, scale: 0.86 },
+          defaultLandscape: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.repair.landscape,
+          defaultPortrait: STARLIGHT_MOBILE_DEFAULT_PLACEMENTS.repair.portrait,
           onTap: () => engineRef.current?.triggerEngineerRepair(),
         },
       ],
@@ -393,6 +395,11 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           onClick: () => engineRef.current?.sendTacticalPing('attack'),
         },
       ],
+      utilityDock: {
+        landscape: 'bottom-center',
+        portrait: 'below-top-hud',
+        portraitTopPx: 90,
+      },
     }),
     [hud, markersVisible],
   );
@@ -402,10 +409,10 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       className={`relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none ${
         shopOpen || hud?.phase === 'setup' ? '' : 'touch-game-surface'
       }`}
-      style={{ height: 'var(--app-h, 100vh)' }}
+      style={{ height: 'var(--app-h, 100dvh)' }}
     >
       {/* Isolated WebGL Canvas Mount */}
-      <div ref={mountRef} className="absolute inset-0 z-0" />
+      <div ref={mountRef} className="absolute inset-0 z-0 h-full w-full overflow-hidden" />
 
       {hud && !shopOpen && hud.phase === 'playing' && hud.respawnTimer <= 0 && (
         <div className="sg-thermal">
@@ -512,13 +519,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   </div>
                   {!m.compact && (
                     <span className="mt-1 text-[11px] font-mono tabular-nums text-slate-200 drop-shadow whitespace-nowrap">
-                      {m.offscreen ? (m.x <= 0.05 ? '◂ ' : m.x >= 0.95 ? '▸ ' : '') : ''}
-                      {m.subLabel}
-                      {m.lockTimer && m.lockTimer > 0
-                        ? ` · 锁 ${m.lockTimer}s`
-                        : m.contested
-                          ? ' · 争夺'
-                          : ''}
+                      {m.displaySubText ??
+                        `${m.offscreen ? (m.x <= 0.05 ? '◂ ' : m.x >= 0.95 ? '▸ ' : '') : ''}${m.subLabel ?? `${m.distance}m`}${
+                          m.lockTimer && m.lockTimer > 0
+                            ? ` · 锁 ${m.lockTimer}s`
+                            : m.contested
+                              ? ' · 争夺'
+                              : ''
+                        }`}
                     </span>
                   )}
                 </div>
@@ -539,7 +547,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                         : 'border-rose-400 bg-[#250914]/90 text-rose-200'
                     }`}
                   >
-                    ▲ {m.compact ? `${m.owner === 'blue' ? '蓝' : '红'}运 ${m.distance}m` : `${m.label} · ${m.subLabel} · ${m.distance}m`}
+                    {m.displayText ??
+                      `▲ ${m.compact ? `${m.owner === 'blue' ? '蓝' : '红'}运 ${m.distance}m` : m.label}`}
                   </div>
                   {m.hpRatio !== undefined && (
                     <div className="mt-0.5 w-16 h-1 bg-slate-950 overflow-hidden">
@@ -556,11 +565,11 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div className="px-2 py-0.5 border border-amber-400 bg-[#1e1303]/90 text-amber-200 text-[10px] font-bold whitespace-nowrap">
-                    ■ {m.label} · {m.subLabel} · {m.distance}m
+                    {m.displayText ?? `■ ${m.label}`}
                   </div>
                 </div>
               );
@@ -569,11 +578,11 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div className="px-2.5 py-0.5 border border-purple-400 bg-[#160829]/90 text-purple-200 text-[11px] font-bold whitespace-nowrap">
-                    ◆ {m.label} · {m.subLabel} · {m.distance}m
+                    {m.displayText ?? `◆ ${m.label}`}
                   </div>
                   {m.hpRatio !== undefined && (
                     <div className="mt-0.5 w-20 h-1 bg-slate-950 overflow-hidden">
@@ -590,11 +599,11 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <div className="px-2 py-0.5 border border-cyan-300 bg-[#041d2c]/90 text-cyan-200 text-[10px] font-bold whitespace-nowrap">
-                    {m.compact ? `[${m.label}]` : `[${m.label}] ${m.subLabel} · ${m.distance}m`}
+                    {m.displayText ?? `[${m.label}]`}
                   </div>
                 </div>
               );
@@ -604,7 +613,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
               return (
                 <div
                   key={m.id}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
                   <span
@@ -612,7 +621,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       isAlly ? 'text-sky-200 border-l-2 border-sky-400' : 'text-rose-200 border-l-2 border-rose-400'
                     }`}
                   >
-                    {m.compact ? m.label : `${m.label} · ${m.distance}m`}
+                    {m.displayText ?? (m.compact ? m.label : `${m.label} · ${m.distance}m`)}
                   </span>
                   {m.hpRatio !== undefined && (
                     <div className="mt-0.5 w-11 h-1 bg-slate-950 overflow-hidden">
@@ -640,7 +649,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                         : 'border-sky-400/80 bg-[#061326]/85 text-sky-200'
                     }`}
                   >
-                    {m.compact ? m.label : `${m.label} · ${m.subLabel}`}
+                    {m.displayText ?? (m.compact ? m.label : `${m.label} · ${m.subLabel ?? `${m.distance}m`}`)}
                   </div>
                 </div>
               );
@@ -656,7 +665,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                     className="text-[10px] whitespace-nowrap px-1 bg-[#041020cc] text-white"
                     style={{ borderLeft: '2px solid ' + m.signal }}
                   >
-                    {m.compact ? `${m.distance}m` : `${m.label} · ${m.distance}m`}
+                    {m.displayText ?? (m.compact ? `${m.distance}m` : `${m.label} · ${m.distance}m`)}
                   </span>
                   {m.hpRatio !== undefined && (
                     <div className="mt-1 w-10 h-1 bg-slate-900/90 overflow-hidden">
@@ -673,7 +682,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
             return (
               <div
                 key={m.id}
-                className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                 style={{ left, top }}
               >
                 {(isAce || m.jammed) && (
@@ -682,8 +691,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                       m.jammed ? 'text-purple-300' : 'text-rose-300'
                     }`}
                   >
-                    {m.jammed ? 'EMP干扰 ' : ''}
-                    {isAce ? `${m.label} · ${m.distance}m` : ''}
+                    {m.displayText ??
+                      `${m.jammed ? 'EMP干扰 ' : ''}${isAce ? `${m.label} · ${m.distance}m` : ''}`}
                   </span>
                 )}
                 <div

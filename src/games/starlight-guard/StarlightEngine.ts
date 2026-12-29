@@ -12,6 +12,8 @@ import {
   type DestructibleStructureNode,
   type StarlightArenaResult,
 } from './starlightArena';
+import { SENTRY_MUZZLE_OFFSETS } from './resourceWorks';
+import { ViewportSyncController } from './engine/viewportSync';
 import {
   buildTransformableUnit,
   createStarlightTextures,
@@ -122,6 +124,7 @@ export class StarlightEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private viewportSync: ViewportSyncController;
   private isSoftwareGl: boolean;
   private textures: StarlightTexturePack;
   private arena: StarlightArenaResult;
@@ -321,10 +324,8 @@ export class StarlightEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
-    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -343,9 +344,23 @@ export class StarlightEngine {
     studio.dispose();
     pmrem.dispose();
 
-    const w = container.clientWidth || window.innerWidth;
-    const h = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(68, w / Math.max(1, h), 0.35, 3600);
+    const initRect = container.getBoundingClientRect();
+    const initW = Math.max(1, Math.round(initRect.width || container.clientWidth || window.innerWidth));
+    const initH = Math.max(1, Math.round(initRect.height || container.clientHeight || window.innerHeight));
+    this.camera = new THREE.PerspectiveCamera(68, initW / initH, 0.35, 3600);
+    this.viewportSync = new ViewportSyncController({
+      container,
+      renderer: this.renderer,
+      camera: this.camera,
+      getQualityTier: () => this.qualityTier,
+      isSoftwareGl: this.isSoftwareGl,
+      onSynced: () => {
+        if (this.phase === 'playing') {
+          this.emitHud();
+        }
+      },
+    });
+    this.viewportSync.syncNow(true);
 
     // 3-Point Space Lighting Rig (Key Star + Cool Nebula Hemisphere + Rim Light)
     const hemi = new THREE.HemisphereLight(0x88c8ff, 0x1e2544, 0.72);
@@ -1018,7 +1033,7 @@ export class StarlightEngine {
     } catch {
       // ignore
     }
-    this.renderer.setPixelRatio(this.pixelRatio());
+    this.viewportSync.syncNow(true);
     const useShadows = !this.isSoftwareGl && tier !== 'low';
     this.renderer.shadowMap.enabled = useShadows;
     this.sunLight.castShadow = useShadows;
@@ -1553,33 +1568,16 @@ export class StarlightEngine {
     this.emitHud();
   };
 
-  private pixelRatio(): number {
-    if (this.isSoftwareGl || this.qualityTier === 'low') return 1;
-    const cap = this.qualityTier === 'medium' ? 1.35 : 2;
-    const area = Math.max(1, this.container.clientWidth * this.container.clientHeight);
-    return Math.min(window.devicePixelRatio, cap, Math.sqrt(4150000 / area));
-  }
-
-  private handleResize = () => {
-    this.renderer.setPixelRatio(this.pixelRatio());
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = w / Math.max(1, h);
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
-  };
-
   private handleContextLost = (e: Event) => {
     e.preventDefault();
   };
 
   private bindEvents(): void {
-    window.addEventListener('blur',this.resetInput);
+    window.addEventListener('blur', this.resetInput);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
-    window.addEventListener('resize', this.handleResize);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     const dom = this.renderer.domElement;
     dom.addEventListener('mousedown', this.handleMouseDown);
@@ -2466,15 +2464,22 @@ export class StarlightEngine {
       }
 
       if (targetPos) {
+        s.spinPart.position.set(0, 0, 0);
         s.spinPart.rotation.order = 'YXZ';
         s.spinPart.lookAt(targetPos);
+        s.group.updateMatrixWorld(true);
+        const [mx, my, mz] = SENTRY_MUZZLE_OFFSETS[s.muzzleIndex % SENTRY_MUZZLE_OFFSETS.length];
+        s.muzzleIndex = (s.muzzleIndex + 1) % SENTRY_MUZZLE_OFFSETS.length;
+        s.recoil = 1;
+        _v2.set(mx, my, mz);
+        s.spinPart.localToWorld(_v2);
         s.fireCooldown = 1.15 + Math.random() * 0.45;
-        _v2.copy(s.position);
         _v3.copy(targetPos).sub(_v2).normalize();
         _v3.x += (Math.random() - 0.5) * 0.08;
         _v3.y += (Math.random() - 0.5) * 0.08;
         _v3.z += (Math.random() - 0.5) * 0.08;
         _v3.normalize();
+        this.spawnBurst(_v2, s.baseEmissiveHex, 2.3, 0.14);
         this.spawnProjectile(_v2, _v3, 175, 11, turretTeam, false, s.name, 'bolt');
       } else {
         s.fireCooldown = 0.5;
@@ -2632,8 +2637,8 @@ export class StarlightEngine {
       arena: this.arena,
       friendlyBasePos: this.getFriendlyBasePos(),
       simSnap: this.simSnap,
-      viewportWidth: this.renderer.domElement.clientWidth || window.innerWidth || 1366,
-      viewportHeight: this.renderer.domElement.clientHeight || window.innerHeight || 768,
+      viewportWidth: this.viewportSync.width || this.container.clientWidth || window.innerWidth || 1366,
+      viewportHeight: this.viewportSync.height || this.container.clientHeight || window.innerHeight || 768,
     };
   }
 
@@ -3027,16 +3032,16 @@ export class StarlightEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.viewportSync.dispose();
     this.net.dispose();
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.rafId);
 
-    window.removeEventListener('blur',this.resetInput);
+    window.removeEventListener('blur', this.resetInput);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
-    window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
 
     const dom = this.renderer.domElement;
