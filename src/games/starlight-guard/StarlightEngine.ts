@@ -1,3 +1,6 @@
+import { FrontierArt } from './frontierArt';
+import { FRONTIER } from '../../shared/starlight/frontier';
+import { flightGuide } from './navigation';
 import { advanceFlight, type FlightInput } from '../../shared/starlight/flightMotion';
 import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
@@ -177,6 +180,7 @@ export class StarlightEngine {
   private maxEnergy = 100;
   // Network & Authoritative Resource War State (Starlight Guard 2.0)
   private net: StarlightNetClient;
+  private frontier = new FrontierArt();
   private convoy: StarlightConvoyVisuals;
   private simSnap: StarlightSimSnapshot | null = null;
   private roomId = 'starlight-alpha';
@@ -189,6 +193,8 @@ export class StarlightEngine {
   private shotSeq = 0;
   private pendingVent = false;
   private latestInputMove = { x: 0, y: 0, z: 0 };
+  private joinError = '';
+  private warpSeq = 0;
   private hasSyncedSpawn = false;
   private reconcileError = new THREE.Vector3();
   private predictedHistory: Array<{ seq: number; dt: number; input: FlightInput }> = [];
@@ -363,7 +369,7 @@ export class StarlightEngine {
     const initRect = container.getBoundingClientRect();
     const initW = Math.max(1, Math.round(initRect.width || container.clientWidth || window.innerWidth));
     const initH = Math.max(1, Math.round(initRect.height || container.clientHeight || window.innerHeight));
-    this.camera = new THREE.PerspectiveCamera(68, initW / initH, 0.35, 3600);
+    this.camera = new THREE.PerspectiveCamera(68, initW / initH, 0.35, 6000);
     this.viewportSync = new ViewportSyncController({
       container,
       renderer: this.renderer,
@@ -412,7 +418,7 @@ export class StarlightEngine {
     this.scene.add(this.arena.group);
 
     this.convoy = new StarlightConvoyVisuals(this.textures);
-    this.scene.add(this.convoy.root);
+    this.scene.add(this.convoy.root, this.frontier.root);
 
     try {
       const savedQ = localStorage.getItem(QUALITY_STORAGE_KEY);
@@ -448,11 +454,27 @@ export class StarlightEngine {
             not_in_base: '请返回己方母舰机库后再更换机甲/模组',
             insufficient_credits: '战局积分不足',
             reset_forbidden_mid_match: '仅房主或战局结束后可重置战场',
-            room_full: '房间已满（16人上限）',
+            room_full: '战区已满，请换房间（5 对 5）',
+            team_full: '该阵营已有 5 人，请换阵营或房间',
+            carrying: '携货时无法跃迁，请按指引进港交付',
+            emp: '离子风暴阻断跃迁',
+            recall_cooldown: '返航装置冷却中',
+            jump_cooldown: '跃迁装置冷却中',
+            gate_cooldown: '虫洞已开启或部署装置冷却中',
+            no_gate: '等待侦察机甲部署虫洞',
+            gate_origin: '请在母港或己方安全站内跃迁',
+            gate_exclusion: '请离开母港并与敌方基地保持 330 米距离',
+            blocked_gate: '虫洞出口受阻，请稍后再试',
             session_in_use: '会话已在其他窗口连接',
             out_of_range: '目标超出有效距离',
             repair_cooldown: '纳米维修冷却中',
           };
+          if (action === 'join') {
+            this.joinError = msgMap[reason] ?? reason;
+            this.net.dispose();
+            this.enterSetup();
+            return;
+          }
           this.pushFeed(`${action === 'faction_upgrade' ? '阵营支援：' : ''}${msgMap[reason] ?? reason}`, 'red');
           this.emitHud();
         }
@@ -585,11 +607,13 @@ export class StarlightEngine {
       } else if (receipt.targetKind === 'station') {
         pos = this.simSnap.stations.find((s) => s.id === receipt.targetId)?.position ?? null;
       } else if (receipt.targetKind === 'relay') {
-        pos = this.simSnap.relays.find((r) => r.id === receipt.targetId)?.position ?? null;
+        pos = this.simSnap.batteries.find(b => b.id === receipt.targetId)?.position ?? this.simSnap.relays.find((r) => r.id === receipt.targetId)?.position ?? null;
       } else if (receipt.targetKind === 'event_node' && this.simSnap.activeEvent) {
         pos = this.simSnap.activeEvent.position;
       }
       if (pos) {
+        this.frontier.strike(pos, receipt.destroyed ? 0xff8238 : receipt.critical ? 0xffd55b : 0x92eaff,
+          receipt.destroyed ? 22 : receipt.targetKind === 'relay' ? 17 : 6);
         _v1.set(pos.x, pos.y, pos.z);
         this.spawnBurst(
           _v1,
@@ -606,7 +630,7 @@ export class StarlightEngine {
         ai: '敌方战术AI',
         shuttle: '敌方运输艇',
         station: '敌方资源站核心',
-        relay: '敌方中继站',
+        relay: this.simSnap?.batteries.some(b => b.id === receipt.targetId) ? '敌方轨道炮台' : '敌方中继站',
         event_node: '富矿陨石核心',
       };
       const tag = (receipt.targetKind && kindLabel[receipt.targetKind]) || '敌方目标';
@@ -645,7 +669,12 @@ export class StarlightEngine {
         _v1.set(shot.from.x, shot.from.y, shot.from.z);
         _v2.set(shot.to.x, shot.to.y, shot.to.z);
         const beamCol = shot.team === 'blue' ? 0x38bdf8 : 0xf43f5e;
-        this.spawnBeamStreak(_v1, _v2, beamCol, 0.24, 0.16);
+        if (shot.hit && _v2.distanceToSquared(this.playerPos) < 480 ** 2) {
+          this.frontier.strike(shot.to, beamCol, shot.targetKind === 'shuttle' ? 12 : 5);
+        }
+        if (_v1.distanceToSquared(this.playerPos) > 650 ** 2 && _v2.distanceToSquared(this.playerPos) > 650 ** 2) continue;
+        const cannon = snap.batteries.some(b => b.id === shot.shooterId);
+        this.spawnBeamStreak(_v1, _v2, cannon ? 0xffae55 : beamCol, cannon ? 0.58 : 0.24, 0.16);
         _v3.copy(_v2).sub(_v1);
         const segLen = _v3.length();
         if (segLen > 1) {
@@ -709,6 +738,15 @@ export class StarlightEngine {
         }
       }
 
+      if (me.team !== this.playerTeam) {
+        this.playerTeam = me.team;
+        this.buildPlayerRig(me.unitId);
+      }
+      if ((me.warpSeq ?? 0) !== this.warpSeq) {
+        this.warpSeq = me.warpSeq ?? 0;
+        this.hasSyncedSpawn = false;
+        this.spawnBurst(new THREE.Vector3().copy(me.position), 0x62ecff, 10, 0.45);
+      }
       // Death / Respawn transitions
       if (this.lastKnownAlive && !me.alive && this.phase === 'playing') {
         this.arsenal.resetPilot();
@@ -735,6 +773,8 @@ export class StarlightEngine {
         this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan');
       } else if (me.alive && this.phase === 'playing') {
         if (!this.hasSyncedSpawn) {
+          this.playerYaw = me.yaw;
+          this.playerPitch = me.pitch;
           this.hasSyncedSpawn = true;
           this.playerPos.set(me.position.x, me.position.y, me.position.z);
           this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
@@ -923,7 +963,7 @@ export class StarlightEngine {
         this.phase = 'victory';
         this.audio.playPurchase();
       } else {
-        this.phase = 'defeat';
+        this.phase = snap.winner === 'draw' ? 'draw' : 'defeat';
       }
       if (document.pointerLockElement) document.exitPointerLock?.();
       this.emitHud();
@@ -990,7 +1030,9 @@ export class StarlightEngine {
     rawRoomId?: string,
     aiDifficulty?: AiDifficulty,
     moduleId?: MechaModuleId,
+    initialUnit: UnitChassisId = 'aegis-mk1',
   ): void {
+    this.joinError = '';
     const cleaned = rawName.trim().slice(0, 16) || '星穹指挥官';
     const nextRoom = (rawRoomId?.trim().slice(0, 28) || this.roomId || 'starlight-alpha').toLowerCase();
     this.playerTeam = team;
@@ -1004,7 +1046,7 @@ export class StarlightEngine {
       // ignore storage errors
     }
     this.audio.unlock();
-    this.resetMatch(false, false);
+    this.resetMatch(false, false, initialUnit);
     this.net.connect({
       roomId: this.roomId,
       name: this.playerName,
@@ -1136,7 +1178,7 @@ export class StarlightEngine {
     this.emitHud();
   }
 
-  public resetMatch(initial = false, stayInSetup = false): void {
+  public resetMatch(initial = false, stayInSetup = false, initialUnit: UnitChassisId = 'aegis-mk1'): void {
     this.phase = stayInSetup ? 'setup' : 'playing';
     this.elapsed = 0;
     this.credits = 0;
@@ -1147,7 +1189,9 @@ export class StarlightEngine {
     this.captures = 0;
     this.deaths = 0;
     this.ownedUnits = ['aegis-mk1', 'exoskeleton-ex09'];
-    this.chassisId = 'aegis-mk1';
+    this.chassisId = initialUnit;
+    if (!this.ownedUnits.includes(initialUnit)) this.ownedUnits.push(initialUnit);
+    this.warpSeq = 0;
     this.form = 'mecha';
     this.morphT = 0;
     this.weaponHeat = 0;
@@ -1199,7 +1243,7 @@ export class StarlightEngine {
     this.killFeed = [];
 
     if (!initial) {
-      this.buildPlayerRig('aegis-mk1');
+      this.buildPlayerRig(initialUnit);
     }
     this.respawnPlayerImmediate();
 
@@ -1367,10 +1411,11 @@ export class StarlightEngine {
   public warpToFriendlyBase(): void {
     if (this.phase !== 'playing' || this.respawnTimer > 0) return;
     this.audio.unlock();
-    const base = this.getFriendlyBasePos();
-    this.net.sendPing('rally', { x: base.x, y: base.y + 8, z: base.z });
-    this.pushFeed(`已标定${this.getFriendlyBaseName()}坐标（服务器权威定位下请切换战舰形态高速返航）`, 'cyan');
-    this.emitHud();
+    this.net.send({ type: 'recall' });
+  }
+
+  public useGate(): void {
+    if (this.phase === 'playing' && this.respawnTimer <= 0) this.net.send({ type: 'gate' });
   }
 
   public warpToBlueBase(): void {
@@ -1382,7 +1427,7 @@ export class StarlightEngine {
     const spec = getUnitSpec(targetId);
     const inBase =
       this.respawnTimer > 0 ||
-      this.playerPos.distanceTo(this.getFriendlyBasePos()) <= this.arena.baseSafeRadius + 24;
+      this.playerPos.distanceTo(this.getFriendlyBasePos()) <= FRONTIER.berth;
 
     if (!inBase) {
       return { ok: false, message: `请先返回${this.getFriendlyBaseName()}再购置/更换战甲战舰` };
@@ -1491,6 +1536,8 @@ export class StarlightEngine {
       this.toggleCameraMode();
     } else if (code === 'KeyM') {
       this.toggleMute();
+    } else if (code === 'KeyJ') {
+      this.useGate();
     } else if (code === 'KeyG') {
       this.warpToFriendlyBase();
     } else if (code === 'KeyE') {
@@ -2110,6 +2157,9 @@ export class StarlightEngine {
         checkConvergence(pt.position.x, pt.position.y, pt.position.z, 26, 'station', pt.id);
       }
       if (this.simSnap) {
+        for (const b of this.simSnap.batteries) {
+          if (b.hp && b.team === enemyTeam) checkConvergence(b.position.x,b.position.y,b.position.z,14,'relay',b.id);
+        }
         for (const rl of this.simSnap.relays) {
           if (rl.team === this.playerTeam) continue;
           checkConvergence(rl.position.x, rl.position.y, rl.position.z, 11, 'relay', rl.id);
@@ -2720,6 +2770,8 @@ export class StarlightEngine {
       (snap?.missions ?? []).find((m) => m.team === this.playerTeam && !m.completed) ?? null;
 
     this.onHudUpdate({
+      joinError: this.joinError,
+      guide: flightGuide(snap, this.net.playerId, this.playerPos, this.playerYaw),
       phase: this.phase,
       playerTeam: this.playerTeam,
       playerName: this.playerName,
@@ -2732,7 +2784,7 @@ export class StarlightEngine {
       aiDifficulty: this.aiDifficulty,
       moduleId: this.moduleId,
       fps: this.currentFps,
-      elapsedSec: this.elapsed,
+      elapsedSec: snap?.matchTime ?? this.elapsed,
       timeRemainingSec: snap?.timeRemaining ?? STARLIGHT_MATCH_DEFAULTS.matchDurationSec,
       targetEnergy: snap?.targetEnergy ?? STARLIGHT_MATCH_DEFAULTS.targetEnergy,
       blueEnergy: snap?.factions.blue.bankedEnergy ?? 0,
@@ -2803,7 +2855,7 @@ export class StarlightEngine {
       structuresTotal: this.arena.destructibles.length,
       captures: this.captures,
       deaths: this.deaths,
-      inFriendlyBase: this.respawnTimer > 0 || distToBase <= this.arena.baseSafeRadius + 24,
+      inFriendlyBase: this.respawnTimer > 0 || distToBase <= FRONTIER.berth,
       distToFriendlyBase: Math.round(distToBase),
       respawnTimer: Number(this.respawnTimer.toFixed(1)),
       points: pointStates,
@@ -2948,6 +3000,7 @@ export class StarlightEngine {
         }
       }
       this.arena.updateVisuals(dt, this.elapsed, this.playerPos, owners, contested, locked, stockRatios, stStates);
+      this.frontier.update(dt, this.elapsed, this.simSnap, this.camera);
       this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId, this.camera.position);
 
       const spec = getUnitSpec(this.chassisId);

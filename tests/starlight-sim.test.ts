@@ -340,12 +340,12 @@ test('P0-3: Station contestation pauses capture, full pipeline docks idempotentl
 
   // Red withdraws -> Blue completes capture of B
   flyPlayerTo(sim, red.player.id, { x: 240, y: 20, z: -200 }, 24);
-  advanceSim(sim, 16);
+  advanceSim(sim, 9);
   let snap = sim.getSnapshot();
   assert.equal(snap.stations.find((s) => s.id === 'B')!.owner, 'blue');
 
   // Wait for shuttle launch and docking at Blue Carrier
-  let sawLoading = false;
+  let sawLoading = snap.shuttles.some(sh => sh.status === 'loading');
   let sawEnRoute = false;
   for (let sec = 0; sec < 85; sec++) {
     advanceSim(sim, 1);
@@ -412,7 +412,13 @@ test('P0-3: Station contestation pauses capture, full pipeline docks idempotentl
   flyPlayerTo(sim, red.player.id, crate.position, 14);
   advanceSim(sim, STARLIGHT_MATCH_DEFAULTS.crateClaimSec + 1);
   snap = sim.getSnapshot();
-  assert.ok(snap.factions.red.bankedEnergy >= crate.energyValue, 'Red banks energy from salvaged crate');
+  assert.equal(snap.factions.red.bankedEnergy, 0);
+  assert.equal(getPlayer(sim, red.player.id).cargo?.id, crate.id);
+  assert.equal(sim.travel(red.player.id, 'recall').ok, false);
+  flyPlayerTo(sim, red.player.id, { x: 0, y: 24, z: -1032 }, 10, 70);
+  advanceSim(sim, 2.2);
+  snap = sim.getSnapshot();
+  assert.equal(snap.factions.red.bankedEnergy, crate.energyValue, 'Red banks once after returning to base');
 
   // Fast-forward to match end & verify post-match lock
   advanceSim(sim, Math.ceil(snap.timeRemaining) + 2, 0.25);
@@ -521,7 +527,7 @@ test('P1: Server-authoritative Tactical AI spawns 4 archetypes per faction, obey
   const simAce = new StarlightWarSim({ roomId: 'ai-ace', seed: 801, aiDifficulty: 'ace', enableAi: true });
 
   const snapN = simNormal.getSnapshot();
-  assert.equal(snapN.aiUnits.length, 8, '4 archetypes per faction = 8 authoritative AI units');
+  assert.equal(snapN.aiUnits.length, 24, '12 authoritative AI units per faction');
   const blueTypes = new Set(snapN.aiUnits.filter((u) => u.team === 'blue').map((u) => u.archetype));
   assert.deepEqual(blueTypes, new Set(['patrol', 'escort', 'assault', 'recon']));
 
@@ -529,7 +535,7 @@ test('P1: Server-authoritative Tactical AI spawns 4 archetypes per faction, obey
   advanceSim(simNormal, 25);
   advanceSim(simAce, 25);
   const afterAce = simAce.getSnapshot();
-  const movedUnits = afterAce.aiUnits.filter((u) => Math.abs(u.position.z) < 420);
+  const movedUnits = afterAce.aiUnits.filter((u) => Math.abs(u.position.z) < 1020);
   assert.ok(movedUnits.length >= 6, 'AI units should actively deploy from bases into the battlefield');
   assert.ok(simAce.lastAiDecisionMs < 3, `AI decision tick must stay lightweight (got ${simAce.lastAiDecisionMs}ms)`);
 
@@ -564,7 +570,7 @@ test('P2 & P3: Command broadcasts, credit-only tactical missions, 4 space events
   // Complete the mission by capturing its target station -> awards credits only, NOT free faction energy
   const targetStation = snap.stations.find((s) => s.id === mission.targetId)!;
   const energyBeforeCapture = snap.factions.blue.bankedEnergy;
-  flyPlayerTo(sim, p.player.id, targetStation.position, 15);
+  flyPlayerTo(sim, p.player.id, { ...targetStation.position, y: targetStation.position.y + 19, z: targetStation.position.z + 21 }, 8, 60);
   advanceSim(sim, 14);
   snap = sim.getSnapshot();
   const pAfter = getPlayer(sim, p.player.id);

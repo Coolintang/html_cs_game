@@ -329,7 +329,7 @@ test('Full 6-route fine-step shuttle audit: nozzle/plume/bridge alignment, pitch
     let dockingFrames = 0;
     const zeroVec = new THREE.Vector3();
 
-    for (let step = 0; step < 1200; step++) {
+    for (let step = 0; step < 2000; step++) {
       sim.step(dt);
       const snap = sim.getSnapshot();
       convoy.syncAndAnimate(dt, sim.matchTime, snap, '', zeroVec);
@@ -514,13 +514,13 @@ test('Blue & Red carriers have distinct silhouettes, clear docks, and preserved 
   // Full Arena Collider Preservation Check
   const arena = buildStarlightArena(tex);
   const expectedStatic = [
-    { x: -18, y: 16, z: 492, radius: 10.5 },
-    { x: 18, y: 16, z: 492, radius: 10.5 },
-    { x: 18, y: 16, z: -492, radius: 10.5 },
-    { x: -18, y: 16, z: -492, radius: 10.5 },
-    { x: -380, y: 62, z: -45, radius: 5.5 },
+    { x: -18, y: 16, z: 1092, radius: 10.5 },
+    { x: 18, y: 16, z: 1092, radius: 10.5 },
+    { x: 18, y: 16, z: -1092, radius: 10.5 },
+    { x: -18, y: 16, z: -1092, radius: 10.5 },
+    { x: -855, y: 62, z: -101.25, radius: 5.5 },
     { x: 0, y: 0, z: 0, radius: 5.5 },
-    { x: 380, y: -54, z: 45, radius: 5.5 },
+    { x: 855, y: -54, z: 101.25, radius: 5.5 },
   ];
   for (const exp of expectedStatic) {
     const hit = arena.colliders.find(

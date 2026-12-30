@@ -1,4 +1,5 @@
 import type { StarlightUnitId, Vec3Net } from '../starlightProtocol.ts';
+import { SITES, DOCKS, BEACONS } from './frontier.ts';
 import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS, buildConvoyRoute } from './simConfig.ts';
 
 export interface SphereSolid {
@@ -50,12 +51,14 @@ function buildCover() {
   ]);
   const rocks = [];
   let index = 0;
-  for (let i = 0; i < 128; i++) {
-    const x = (rand() * 2 - 1) * 520;
+  for (let i = 0; i < 240; i++) {
+    const x = (rand() * 2 - 1) * 1190;
     const y = (rand() * 2 - 1) * 115;
-    const z = (rand() * 2 - 1) * 420;
+    const z = (rand() * 2 - 1) * 990;
     const scale = 5.4 + rand() * 12.5;
     const pad = scale + 14;
+    if (SITES.some(b => Math.hypot(x-b.position.x, y-b.position.y, z-b.position.z) < pad + 15) ||
+        BEACONS.some(p => Math.hypot(x-p.x, y-p.y, z-p.z) < pad + 10)) continue;
     if ([BLUE_CARRIER_POS, RED_CARRIER_POS].some(p => Math.hypot(x-p.x, y-p.y, z-p.z) < 54 + pad) ||
         STATION_BLUEPRINTS.some(({ position: p, captureRadius }) =>
           Math.hypot(x-p.x, y-p.y, z-p.z) < captureRadius + pad)) continue;
@@ -115,7 +118,7 @@ function buildStaticArenaWorld(): ArenaCollisionWorld {
   const spheres: SphereSolid[] = [];
 
   // ===========================================================================
-  // 1. BLUE CARRIER CITADEL (0, 18, +480), rotY = 0
+  // 1. BLUE CARRIER CITADEL (0, 18, +1080), rotY = 0
   // Central docking throat (|x| < 16.5, y > -5.2, z < +20) stays 100% open
   // for shuttle docking at local (0, +4, -22) and player sortie launch!
   // ===========================================================================
@@ -138,7 +141,7 @@ function buildStaticArenaWorld(): ArenaCollisionWorld {
   addLocalBox(boxes, blue, 0, -19.0, 19.0, -6.5, 13.5, 20.5, 35.5);
 
   // ===========================================================================
-  // 2. RED CARRIER CITADEL (0, 18, -480), rotY = Math.PI
+  // 2. RED CARRIER CITADEL (0, 18, -1080), rotY = Math.PI
   // Twin catamaran prows + swept delta wings + aft fortress citadel & V-fins.
   // Central docking throat (|x| < 15, y > -4.5, z < +13 local) stays 100% open!
   // ===========================================================================
@@ -255,6 +258,10 @@ function buildStaticArenaWorld(): ArenaCollisionWorld {
   }
 
   const asteroidSpheres = COVER_ROCKS;
+  for (const b of SITES) spheres.push({ ...b.position, r: 14 });
+  for (const p of BEACONS) spheres.push({ ...p, r: 9 });
+  for (const { position, width:w, height:h, depth:d } of DOCKS)
+    addLocalBox(boxes, position, 0, -w/2,w/2,-h/2,h/2,-d/2,d/2);
   return { boxes, spheres, asteroidSpheres };
 }
 

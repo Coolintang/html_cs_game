@@ -297,7 +297,24 @@ export interface AiUnitNet {
   spottedByRedUntil: number;
 }
 
+export interface BatteryNet {
+  id: string;
+  position: Vec3Net;
+  team: StarlightTeam;
+  hp: number;
+  maxHp: number;
+  lockId?: string;
+  fireAt: number;
+  restoreAt: number;
+}
+
 export interface RemotePlayerNet {
+  cargo?: Pick<CargoCrateNet, 'id' | 'sourceTeam' | 'energyValue'> & { progress: number };
+  recallUntil?: number;
+  deployUntil?: number;
+  jumpUntil?: number;
+  warpSeq?: number;
+  gate?: { position: Vec3Net; expires: number };
   id: string;
   name: string;
   team: StarlightTeam;
@@ -375,6 +392,7 @@ export interface StarlightSimSnapshot {
   stations: ResourceStationNet[];
   shuttles: TransportShuttleNet[];
   crates: CargoCrateNet[];
+  batteries: BatteryNet[];
   relays: DeployableRelayNet[];
   aiUnits: AiUnitNet[];
   activeEvent: DynamicEventNet | null;
@@ -450,6 +468,8 @@ export type StarlightClientMessage =
       targetKind: 'station' | 'shuttle';
       targetId: string;
     }
+  | { type: 'recall' }
+  | { type: 'gate' }
   | {
       type: 'use_skill';
     }
@@ -715,20 +735,20 @@ export const TACTICAL_PING_LABELS: Record<TacticalPingKind, string> = {
 };
 
 export const STARLIGHT_MATCH_DEFAULTS = {
-  targetEnergy: 1200,
-  matchDurationSec: 480, // 8 minutes
+  targetEnergy: 2400,
+  matchDurationSec: 900, // 15 minutes
   tickHz: 20,
   pingRateLimitSec: 2.5,
-  pingMaxRange: 650,
+  pingMaxRange: 1800,
   pingTtlSec: 14,
   shuttleDispatchThreshold: 120,
   shuttleCargoAmount: 120,
-  crateTtlSec: 45,
+  crateTtlSec: 75,
   crateClaimSec: 2.4,
   baseRadarRange: 250,
   respawnSec: 5.0,
   repairCooldownSec: 1.8,
-  worldBoundXZ: 840,
+  worldBoundXZ: 1440,
   worldBoundYMin: -240,
   worldBoundYMax: 270,
 };

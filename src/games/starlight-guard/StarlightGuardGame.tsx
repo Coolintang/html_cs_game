@@ -55,6 +55,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   });
   const [profile, setProfile] = useState<StarlightPlayerProfile>(() => profileStore.load(callsign));
   const [lastReward, setLastReward] = useState<MatchRewardSummary | null>(null);
+  const [initialUnit, setInitialUnit] = useState<UnitChassisId>('aegis-mk1');
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('blue');
   const [selectedQuality, setSelectedQuality] = useState<QualityTier>('medium');
   const [selectedAiDifficulty, setSelectedAiDifficulty] = useState<AiDifficulty>('elite');
@@ -142,11 +143,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       setLastReward(null);
       return;
     }
-    if ((hud.phase === 'victory' || hud.phase === 'defeat') && !recordedMatchRef.current) {
+    if ((hud.phase === 'victory' || hud.phase === 'defeat' || hud.phase === 'draw') && !recordedMatchRef.current) {
       recordedMatchRef.current = true;
       const me = hud.playersContribution.find((p) => p.id === hud.localPlayerId);
       const { profile: updated, reward } = recordMatchIntoProfile(profile, {
         won: hud.phase === 'victory',
+        draw: hud.phase === 'draw',
         unitId: hud.chassisId,
         matchScore: hud.totalScore,
         stats: me?.stats ?? {
@@ -194,6 +196,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       cleanRoom,
       selectedAiDifficulty,
       selectedModule,
+      initialUnit,
     );
   };
 
@@ -602,7 +605,8 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
                   className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-opacity ${fadeCls}`}
                   style={{ left, top }}
                 >
-                  <div className="px-2 py-0.5 border border-cyan-300 bg-[#041d2c]/90 text-cyan-200 text-[10px] font-bold whitespace-nowrap">
+                  <div className="px-2 py-0.5 border border-cyan-300 bg-[#041d2c]/90 text-cyan-200 text-[10px] font-bold whitespace-nowrap"
+                    style={m.owner && m.owner !== hud.playerTeam ? {color:'#ffb89c',borderColor:'#fa735f',background:'#351621ea'} : undefined}>
                     {m.displayText ?? `[${m.label}]`}
                   </div>
                 </div>
@@ -869,6 +873,9 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       {/* Pre-Game Team, Room, AI Difficulty, Tactical Module & Pilot Profile Overlay */}
       {hud && hud.phase === 'setup' && (
         <SetupLobbyOverlay
+          joinError={hud.joinError}
+          initialUnit={initialUnit}
+          onUnit={setInitialUnit}
           profile={profile}
           profileOpen={profileOpen}
           onToggleProfile={() => setProfileOpen((v) => !v)}
@@ -935,7 +942,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       )}
 
       {/* Match Victory / Defeat Modal with Multi-Metric Contribution Breakdown */}
-      {hud && (hud.phase === 'victory' || hud.phase === 'defeat') && (
+      {hud && (hud.phase === 'victory' || hud.phase === 'defeat' || hud.phase === 'draw') && (
         <PostMatchOverlay
           hud={hud}
           lastReward={lastReward}

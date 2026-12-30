@@ -124,7 +124,7 @@ export class StarlightNetClient {
       this.ws = ws;
 
       const connectTimeout = window.setTimeout(() => {
-        if (!opened && !this.disposed) {
+        if (!opened && !this.disposed && ws === this.ws) {
           try {
             ws.close();
           } catch {
@@ -135,6 +135,7 @@ export class StarlightNetClient {
       }, 3500);
 
       ws.onopen = () => {
+        if (ws !== this.ws) return;
         opened = true;
         window.clearTimeout(connectTimeout);
         this.stopLocalFallback();
@@ -155,6 +156,7 @@ export class StarlightNetClient {
       };
 
       ws.onmessage = (ev) => {
+        if (ws !== this.ws) return;
         try {
           const msg = JSON.parse(String(ev.data)) as StarlightServerMessage;
           if (msg.type === 'welcome') {
@@ -179,6 +181,7 @@ export class StarlightNetClient {
 
       ws.onclose = () => {
         window.clearTimeout(connectTimeout);
+        if (ws !== this.ws) return;
         if (this.heartbeatTimer) {
           window.clearInterval(this.heartbeatTimer);
           this.heartbeatTimer = null;
@@ -276,6 +279,13 @@ export class StarlightNetClient {
       case 'repair_entity': {
         const res = sim.applyRepair(this.playerId, msg.targetKind, msg.targetId);
         this.callbacks.onActionResult?.(res.ok, 'repair_entity', res.reason);
+        break;
+      }
+      case 'gate':
+      case 'recall': {
+        const res = sim.travel(this.playerId, msg.type);
+        this.callbacks.onActionResult?.(res.ok, msg.type, res.reason);
+        this.callbacks.onSnapshot(sim.getSnapshot());
         break;
       }
       case 'use_skill': {

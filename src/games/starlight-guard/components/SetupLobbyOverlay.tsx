@@ -1,5 +1,5 @@
 import React from 'react';
-import type { TeamId } from '../starlightTypes';
+import type { TeamId, UnitChassisId } from '../starlightTypes';
 import {
   STARLIGHT_MECHA_MODULES,
   type AiDifficulty,
@@ -29,6 +29,9 @@ export interface SetupLobbyOverlayProps {
   roomId: string;
   onRoomIdChange: (val: string) => void;
   activeRooms: StarlightRoomSummary[];
+  joinError?: string;
+  initialUnit: UnitChassisId;
+  onUnit: (id: UnitChassisId) => void;
   selectedTeam: TeamId;
   onSelectTeam: (team: TeamId) => void;
   selectedAiDifficulty: AiDifficulty;
@@ -51,6 +54,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
   roomId,
   onRoomIdChange,
   activeRooms,
+  joinError, initialUnit, onUnit,
   selectedTeam,
   onSelectTeam,
   selectedAiDifficulty,
@@ -68,7 +72,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
           <div>
             <div className="text-[11px] font-mono tracking-[0.22em] text-sky-300/90">
-              STARLIGHT GUARD 2.0 · 服务端权威深空战争
+              STARLIGHT GUARD · 远航战线 / 5 V 5
             </div>
             <h1 className="mt-0.5 text-2xl font-bold tracking-wider text-white">星空守卫</h1>
             <p className="mt-1 text-xs text-slate-400">
@@ -207,7 +211,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
               </div>
               <div>
                 <label htmlFor="sg-room-input" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  联机战区房间号（最多 16 人/房）
+                  联机战区房间号（每方 5 名驾驶员 + 12 架 AI）
                 </label>
                 <input
                   id="sg-room-input"
@@ -257,7 +261,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  护送己方运输艇入库或拦截猩红航线，率先达成 1200 能源入库获胜。
+                  护送己方运输艇入库或拦截猩红航线，率先达成 2400 能源入库获胜。
                 </p>
               </button>
 
@@ -282,6 +286,20 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
               </button>
             </div>
 
+            <label className="flex flex-wrap items-center gap-2 border-l-2 border-cyan-400 bg-sky-950/40 px-3 py-2 text-xs text-sky-100">
+              出击机甲
+              <select value={initialUnit} className="bg-slate-950 text-cyan-200 border border-sky-700 px-2 py-2"
+                onChange={e => onUnit(e.target.value as UnitChassisId)}>
+                <option value="zephyr-rx07">近战 · RX-07 双刃 / 快速夺站与拾取</option>
+                <option value="exoskeleton-ex09">远程 · EX-09 卡宾 / 中距离截击</option>
+                <option value="solaris-omega">远程 · Ω 重炮 / 击破运输线</option>
+                <option value="titan-tn99">防御 · TN-99 盾域 / 保护编队</option>
+                <option value="aegis-mk1">救援 · MK-I 中继 / 随队修复</option>
+                <option value="valkyrie-vx42">侦察 · VX-42 扫描 / J 部署虫洞</option>
+              </select>
+              <span>G 返航 · J 从母港或己方站增援</span>
+              <span className="w-full text-amber-200">拾取货箱会公开位置并锁定跃迁。飞回母港或己方安全站，停留 2 秒交付。</span>
+            </label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="bg-[#040b18] border border-slate-800 p-3">
                 <div className="text-[11px] font-semibold text-slate-300 mb-2">
@@ -364,6 +382,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
                     : 'bg-rose-400 hover:bg-rose-300'
                 }`}
               >
+                {joinError && <span role="alert" className="block bg-rose-950 p-2 text-rose-100">{joinError}</span>}
                 进入战区 · {selectedTeam === 'blue' ? '蓝方出击' : '红方出击'}
               </button>
             </div>

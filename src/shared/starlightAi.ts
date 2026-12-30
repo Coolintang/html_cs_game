@@ -15,6 +15,7 @@ import type {
 import { resolveArenaCollision, resolveActorContacts, unitRadius } from './starlight/arenaCollision.ts';
 
 export interface AiCombatTarget {
+  carrying?: boolean;
   unitId?: StarlightUnitId;
   id: string;
   kind: 'player' | 'ai' | 'shuttle' | 'station';
@@ -187,7 +188,7 @@ export class StarlightAiDirector {
 
   private spawnSquads(blueBase: Vec3Net, redBase: Vec3Net): void {
     this.units = [];
-    // 4 distinct tactical archetypes per faction = 8 lightweight authoritative AI units total
+    // Four specialist roles plus station wings for each faction.
     const roster: Array<{ archetype: AiArchetypeId; home: 'A' | 'B' | 'C'; code: string }> = [
       { archetype: 'patrol', home: 'A', code: '巡逻-01' },
       { archetype: 'escort', home: 'B', code: '护航-02' },
@@ -195,15 +196,20 @@ export class StarlightAiDirector {
       { archetype: 'recon', home: 'C', code: '侦察-04' },
     ];
 
+    for (const home of ['A', 'B', 'C'] as const) {
+      roster.push({ archetype: 'patrol', home, code: home + '驻防' },
+                  { archetype: 'patrol', home, code: home + '先锋' });
+    }
+    roster.push({ archetype: 'assault', home: 'C', code: '截击' }, { archetype: 'escort', home: 'A', code: '支援' });
     (['blue', 'red'] as StarlightTeam[]).forEach((team) => {
       const base = team === 'blue' ? blueBase : redBase;
       const prefix = team === 'blue' ? '蓝翼' : '赤星';
       roster.forEach((entry, idx) => {
         const spec = ARCHETYPE_SPECS[entry.archetype];
         const spawn: Vec3Net = {
-          x: base.x + (idx - 1.5) * 28,
+          x: base.x + (idx % 4 - 1.5) * 28,
           y: base.y + 10,
-          z: base.z + (team === 'blue' ? -48 : 48),
+          z: base.z + (team === 'blue' ? -1 : 1) * (60 + Math.floor(idx / 4) * 18),
         };
         resolveArenaCollision(spawn, null, unitRadius(spec));
         this.units.push({
@@ -315,6 +321,10 @@ export class StarlightAiDirector {
         u.shield = Math.min(u.maxShield, u.shield + 7 * dt);
       }
 
+      if (u.state === 'retreat' && dist3(u.position, u.team === 'blue' ? ctx.blueBase : ctx.redBase) <= 72) {
+        u.hp = Math.min(u.maxHp, u.hp + 28 * dt);
+      }
+
       // Lightweight waypoint steering
       const spec = ARCHETYPE_SPECS[u.archetype];
       const dx = u.waypoint.x - u.position.x;
@@ -333,9 +343,9 @@ export class StarlightAiDirector {
       const radius = unitRadius(u);
       const steps = Math.max(1, Math.ceil((d * move + Math.abs(evade)) / (radius * 0.6)));
       for (let i = 0; i < steps; i++) {
-        u.position.x = clamp(u.position.x + (dx * move + evade) / steps, -820, 820);
+        u.position.x = clamp(u.position.x + (dx * move + evade) / steps, -1420, 1420);
         u.position.y = clamp(u.position.y + dy * move / steps, -210, 240);
-        u.position.z = clamp(u.position.z + dz * move / steps, -820, 820);
+        u.position.z = clamp(u.position.z + dz * move / steps, -1420, 1420);
         resolveActorContacts(u.position, null, radius, world, u.id);
       }
 
@@ -380,6 +390,7 @@ export class StarlightAiDirector {
 
       // Track claimed mission targets and limit simultaneous AI focus-fire on any single player
       const claimedStations = new Set<string>();
+      const carrier = ctx.targets.find(t => t.team === team && t.carrying);
       const playerFocusCounts = new Map<string, number>();
       let eventClaimed = false;
 
@@ -394,8 +405,8 @@ export class StarlightAiDirector {
           })
           .map((t) => ({ target: t, dist: dist3(u.position, t.position) }))
           .sort((a, b) => a.dist - b.dist);
-        const closestEnemy = nearbyEnemies[0] ?? null;
-        if (closestEnemy && closestEnemy.target.kind === 'player' && closestEnemy.dist <= 168) {
+        const closestEnemy = nearbyEnemies.find(e => e.target.carrying && e.dist <= spec.range) ?? nearbyEnemies[0] ?? null;
+        if (closestEnemy && closestEnemy.target.kind === 'player' && closestEnemy.dist <= spec.range) {
           playerFocusCounts.set(
             closestEnemy.target.id,
             (playerFocusCounts.get(closestEnemy.target.id) ?? 0) + 1,
@@ -423,6 +434,20 @@ export class StarlightAiDirector {
           continue;
         }
 
+        if (carrier && u.archetype === 'escort' && u.homeStationId === 'A') {
+          u.state = 'escort';
+          u.waypoint = { ...carrier.position, x: carrier.position.x + 16, y: carrier.position.y + 9 };
+          u.targetId = closestEnemy && closestEnemy.dist <= spec.range ? closestEnemy.target.id : null;
+          u.targetKind = closestEnemy?.target.kind ?? null;
+          continue;
+        }
+        if (closestEnemy?.target.carrying && closestEnemy.dist <= spec.range && u.archetype !== 'recon') {
+          u.state = 'attack';
+          u.targetId = closestEnemy.target.id;
+          u.targetKind = 'player';
+          u.waypoint = { ...closestEnemy.target.position, y: closestEnemy.target.position.y + 18 };
+          continue;
+        }
         // Priority 2: Escort endangered friendly shuttle (Escort archetype always prioritizes; Ace/Elite assist)
         if (
           endangeredShuttle &&
@@ -483,9 +508,9 @@ export class StarlightAiDirector {
             const awayZ = u.position.z - closestEnemy.target.position.z;
             const len = Math.max(1, Math.hypot(awayX, awayZ));
             u.waypoint = {
-              x: clamp(u.position.x + (awayX / len) * 140, -760, 760),
+              x: clamp(u.position.x + (awayX / len) * 140, -1360, 1360),
               y: 45,
-              z: clamp(u.position.z + (awayZ / len) * 140, -760, 760),
+              z: clamp(u.position.z + (awayZ / len) * 140, -1360, 1360),
             };
             u.targetId = null;
           } else {
@@ -528,9 +553,9 @@ export class StarlightAiDirector {
           const distToSt = dist3(u.position, targetStation.position);
           u.assignedStationId = targetStation.id;
           u.waypoint = {
-            x: targetStation.position.x + u.strafeSign * 30,
+            x: targetStation.position.x + u.strafeSign * 19,
             y: targetStation.position.y + 16,
-            z: targetStation.position.z + (team === 'blue' ? 28 : -28),
+            z: targetStation.position.z + (team === 'blue' ? 21 : -21),
           };
           if (closestEnemy && closestEnemy.dist <= spec.range) {
             u.state = 'attack';
@@ -576,9 +601,9 @@ export class StarlightAiDirector {
           u.state = guardStation.owner !== team ? 'capture' : 'patrol';
           u.targetId = null;
           u.waypoint = {
-            x: guardStation.position.x + Math.cos(u.patrolAngle) * 52,
+            x: guardStation.position.x + Math.cos(u.patrolAngle) * 27,
             y: guardStation.position.y + 16,
-            z: guardStation.position.z + Math.sin(u.patrolAngle) * 52,
+            z: guardStation.position.z + Math.sin(u.patrolAngle) * 27,
           };
         }
       }

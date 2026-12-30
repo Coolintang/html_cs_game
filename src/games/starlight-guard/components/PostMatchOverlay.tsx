@@ -44,7 +44,7 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
         <div className="text-center">
           <div
             className={`text-xs font-semibold tracking-widest ${
-              hud.phase === 'victory' ? 'text-sky-300' : 'text-rose-400'
+              hud.phase === 'defeat' ? 'text-rose-400' : 'text-sky-300'
             }`}
           >
             {hud.winReason === 'energy_target'
@@ -52,7 +52,7 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
               : '战局时间结束 · 按阵营入库总能源裁定'}
           </div>
           <h2 className="mt-1.5 text-3xl font-bold text-white">
-            {hud.phase === 'victory' ? '星空防线告捷' : '轨道防线失利'}
+            {hud.phase === 'victory' ? '星空防线告捷' : hud.phase === 'draw' ? '双方能源持平 · 平局' : '轨道防线失利'}
           </h2>
           <div className="mt-1 text-xs text-slate-400">
             驾驶员：{hud.playerName} · {hud.playerTeam === 'blue' ? '蓝方 · 星穹守卫' : '红方 · 猩红舰队'} ·

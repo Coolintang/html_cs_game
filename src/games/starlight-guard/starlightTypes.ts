@@ -12,7 +12,7 @@ export type UnitChassisId =
   | 'titan-tn99'
   | 'solaris-omega';
 
-export type MatchPhase = 'setup' | 'playing' | 'victory' | 'defeat';
+export type MatchPhase = 'setup' | 'playing' | 'victory' | 'defeat' | 'draw';
 
 export type UnitSkillKind = 'heal' | 'berserk' | 'jam' | 'fortress' | 'orbital';
 export type WeaponArchetype =
@@ -118,10 +118,10 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'aegis-mk1',
     code: 'MK-I',
     name: '苍穹卫士',
-    role: '工程支援 · 护航抢修',
+    role: '救援工程 · 随队抢修',
     cost: 0,
     loadoutLabel: '连发脉冲子弹炮 + 纳米力场圆盾',
-    description: `跟随运输队，用 E 抢修设施和运输艇。等队友靠拢再部署中继塔，给自己和友军补盾。`,
+    description: `跟随运输队，用 E 抢修设施和运输艇。为 65 米内脱战友军每秒修复 9 点机体，部署中继塔为全队补盾。`,
     maxHp: 230,
     maxShield: 150,
     defenseRating: 0.16,
@@ -161,7 +161,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'exoskeleton-ex09',
     code: 'EX-09',
     name: '苍骸猎手',
-    role: '机动游击 · 中距追猎',
+    role: '远程游击 · 中距追猎',
     cost: 0,
     loadoutLabel: '双联磁轨破甲卡宾 + 腕部矢量动能翼刃',
     description: `利用快速变形在矿点之间转场。切回战甲，以磁轨卡宾追击侧翼，保留超频解除过热。`,
@@ -204,10 +204,10 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'zephyr-rx07',
     code: 'RX-07',
     name: '疾风游隼',
-    role: '近战突击 · 侧翼截击',
+    role: '近战突击 · 夺站抢运',
     cost: 320,
     loadoutLabel: '双持高频等离子光刀 + 极速脉冲机炮',
-    description: `战甲开火时，双刃能扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。从侧后方贴身切入。`,
+    description: `战甲开火时，双刃能扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。占领权重 1.65，货箱拾取速率增加 50%。`,
     maxHp: 195,
     maxShield: 130,
     defenseRating: 0.1,
@@ -247,10 +247,10 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     id: 'valkyrie-vx42',
     code: 'VX-42',
     name: '鹰眼天枢',
-    role: '远程狙击 · 侦察标记',
+    role: '侦察狙击 · 虫洞增援',
     cost: 550,
     loadoutLabel: '高能聚焦激光炮 + 量子干扰波发生器',
-    description: `战甲停止加力后，主炮在 ${traits.focusRange} 米及以外命中目标中心，伤害额外提高 ${traits.focusBonus}%。先标记，再集火。`,
+    description: `战甲停止加力后，主炮在 ${traits.focusRange} 米及以外命中目标中心，伤害额外提高 ${traits.focusBonus}%。在前线按 J 打开虫洞，队友可从母港或安全站增援。`,
     maxHp: 220,
     maxShield: 175,
     defenseRating: 0.17,
@@ -319,7 +319,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       durationSec: 8,
       colorHex: 0x38bdf8,
       accentCss: '#38bdf8',
-      description: `穹盾持续 8 秒，自身减伤 55%。启动时为自己和 90 米内友方运输艇各补充最多 140 点护盾，自身可超载。`,
+      description: `穹盾持续 8 秒，自身减伤 55%，72 米内友军驾驶员减伤 30%。启动时为自己和 90 米内友方运输艇各补充最多 140 点护盾，自身可超载。`,
     },
     scale: 1.16,
     blueprint: {
@@ -463,6 +463,8 @@ export interface KillFeedItem {
 }
 
 export interface StarlightHudSnapshot {
+  joinError?: string;
+  guide?: ReturnType<typeof import('./navigation').flightGuide>;
   phase: MatchPhase;
   playerTeam: TeamId;
   playerName: string;

@@ -302,7 +302,7 @@ export class StarlightConvoyVisuals {
 
     shipConfigs.forEach((cfg, idx) => {
       const g = new THREE.Group();
-      g.position.set(cfg.x, cfg.y, cfg.z + Math.sign(cfg.z) * 340); // keep scenery outside flight bounds
+      g.position.set(cfg.x, cfg.y, cfg.z + Math.sign(cfg.z) * 1050); // keep scenery outside flight bounds
       g.rotation.y = cfg.rotY;
       g.scale.setScalar(cfg.scale);
 
@@ -890,6 +890,14 @@ export class StarlightConvoyVisuals {
     // 5. Server-Authoritative Tactical AI Squads
     const activeAiIds = new Set<string>();
     for (const ai of snap.aiUnits ?? []) {
+      if (cameraPosition.distanceToSquared(ai.position) > 540 ** 2) {
+        const cached = this.aiVisuals.get(ai.id);
+        if (cached) {
+          activeAiIds.add(ai.id);
+          cached.root.visible = false;
+        }
+        continue;
+      }
       activeAiIds.add(ai.id);
       let vis = this.aiVisuals.get(ai.id);
       if (!vis || vis.unitId !== ai.unitId || vis.team !== ai.team || vis.archetype !== ai.archetype) {

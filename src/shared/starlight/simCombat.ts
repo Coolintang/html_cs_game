@@ -1,3 +1,4 @@
+import { dropCargo } from './frontier.ts';
 import { bearing, facingSource, shotTrait, traits } from './roleTraits.ts';
 import {
   STARLIGHT_MATCH_DEFAULTS,
@@ -205,6 +206,9 @@ export function processFireShotAction(
     consider('station', st.id, st.position, 28);
   }
 
+  for (const b of ctx.batteries) {
+    if (b.team !== attacker.team && b.hp > 0) consider('relay', b.id, b.position, 14);
+  }
   for (const rl of ctx.relays) {
     if (rl.team === attacker.team) continue;
     consider('relay', rl.id, rl.position, 11);
@@ -235,7 +239,8 @@ export function processFireShotAction(
       if (st) hintCenter = st.position;
     } else if (intent.targetHintKind === 'relay') {
       const rl = ctx.relays.find((r) => r.id === intent.targetHintId && r.team !== attacker.team);
-      if (rl) hintCenter = rl.position;
+      const b = ctx.batteries.find(b => b.id === intent.targetHintId && b.team !== attacker.team && b.hp > 0);
+      hintCenter = rl?.position ?? b?.position ?? null;
     } else if (
       intent.targetHintKind === 'event_node' &&
       ctx.activeEvent &&
@@ -377,7 +382,8 @@ export function applyAuthoritativeDamageAction(
           : target.unitId === 'aegis-mk1'
             ? 0.92
             : 0.96;
-    const domeMit = target.shieldDomeUntil > ctx.matchTime ? 0.45 : 1.0;
+    const domeMit = target.shieldDomeUntil > ctx.matchTime ? 0.45 :
+      ctx.hasNearbyShieldDome(target.team, target.position, 72) ? 0.7 : 1.0;
     const markedMult = target.markedUntil > ctx.matchTime ? 1.2 : 1.0;
     const guarded = target.unitId === 'titan-tn99' && target.form === 'mecha' && !target.boosting &&
       !!source && facingSource(target, source);
@@ -405,6 +411,7 @@ export function applyAuthoritativeDamageAction(
     if (target.hp <= 0) {
       destroyed = true;
       target.alive = false;
+      dropCargo(ctx, target);
       target.respawnTimer = STARLIGHT_MATCH_DEFAULTS.respawnSec;
       target.velocity = { x: 0, y: 0, z: 0 };
       target.stats.deaths += 1;
@@ -521,6 +528,18 @@ export function applyAuthoritativeDamageAction(
   }
 
   if (targetKind === 'relay') {
+    const tower = ctx.batteries.find(b => b.id === targetId && b.team !== attackerTeam && b.hp > 0);
+    if (tower) {
+      const applied = Math.min(tower.hp, rawDamage);
+      tower.hp -= applied;
+      if (attacker) attacker.stats.damageDealt += applied;
+      if (!tower.hp) {
+        tower.lockId = undefined;
+        tower.restoreAt = ctx.matchTime + 45;
+        ctx.pushBroadcast('TOWER_DOWN', (tower.team === 'blue' ? '蓝方' : '红方') + ' 防线被击穿，炮台离线 45 秒', 'warning', 'warn', 'all', tower.position);
+      }
+      return { applied, shieldAbsorbed: 0, destroyed: !tower.hp, creditsAwarded: 0 };
+    }
     const idx = ctx.relays.findIndex((r) => r.id === targetId);
     if (idx < 0) return { applied: 0, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
     const rl = ctx.relays[idx];

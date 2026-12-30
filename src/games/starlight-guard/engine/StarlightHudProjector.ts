@@ -257,11 +257,30 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       });
     }
 
+    for (const b of input.simSnap.batteries ?? []) {
+      const dist = Math.round(input.playerPos.distanceTo(b.position));
+      if (dist > 400) continue;
+      const pp = projectWorld(_v1.set(b.position.x, b.position.y + 16, b.position.z));
+      if (!pp.visible || pp.x < 0.04 || pp.x > 0.96 || pp.y < 0.08 || pp.y > 0.92) continue;
+      markers.push({
+        id: b.id,
+        label: b.hp
+          ? '轨道炮 ' + Math.ceil((b.hp / b.maxHp) * 100) + '%'
+          : '离线 ' + Math.ceil(b.restoreAt - input.simSnap.matchTime) + 's',
+        subLabel: dist + 'm',
+        kind: 'ping',
+        owner: b.team,
+        x: pp.x,
+        y: pp.y,
+        distance: dist,
+        hpRatio: b.hp / b.maxHp,
+      });
+    }
     for (const rp of input.simSnap.players) {
       if (rp.id === input.localPlayerId || !rp.connected || !rp.alive) continue;
       if (
         rp.team !== input.playerTeam &&
-        !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)
+        !rp.cargo && !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)
       ) {
         continue;
       }
@@ -271,7 +290,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       const dist = Math.round(input.playerPos.distanceTo(_v1));
       markers.push({
         id: rp.id,
-        label: rp.name,
+        label: rp.cargo ? '◆ 携货 ' + rp.name : rp.name,
         subLabel: `${dist}m`,
         x: pp.x,
         y: pp.y,
@@ -781,7 +800,7 @@ export function buildRadarBlips(input: HudProjectionInput): RadarBlip[] {
     for (const rp of input.simSnap.players) {
       if (rp.id === input.localPlayerId || !rp.connected || !rp.alive) continue;
       const isEnemy = rp.team !== input.playerTeam;
-      if (isEnemy && !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)) {
+      if (isEnemy && !rp.cargo && !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)) {
         continue;
       }
       const rel = toLocal(rp.position.x, rp.position.y, rp.position.z);

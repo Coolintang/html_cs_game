@@ -77,5 +77,5 @@ export function buildWorks(group: THREE.Group, _points: ControlPointSceneNode[],
       radial(391, 0.9, 1, 0, 1, amber, true);
     }
   }
-  finish(new THREE.Vector3(880, -410, -1040), -0.28);
+  finish(new THREE.Vector3(1480, -410, -1720), -0.28);
 }

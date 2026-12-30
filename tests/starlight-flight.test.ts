@@ -19,7 +19,7 @@ const pilot: FlightInput = {
 test('braking, steering and cruise remain stable across render and input cadences', () => {
   const distances = [];
   for (const fps of [20, 30, 60, 90, 144]) {
-    const pos = { x: 0, y: 180, z: 432 };
+    const pos = { x: 0, y: 180, z: 1032 };
     const vel = { x: 0, y: 0, z: 0 };
     const step = (input: FlightInput, count: number) => {
       for (let i = 0; i < count; i++) advanceFlight(pos, vel, 1 / fps, input, {}, null);
@@ -39,7 +39,7 @@ test('braking, steering and cruise remain stable across render and input cadence
 });
 
 test('boost and correction do not cross a thin deck, and pressing into it does not bounce', () => {
-  const pos = { x: 0, y: 20, z: 470 };
+  const pos = { x: 0, y: 20, z: 1070 };
   const vel = { x: 0, y: -130, z: 0 };
   const input: FlightInput = { ...pilot, form: 'ship', unitId: 'zephyr-rx07', moveZ: 0, moveY: -1, boost: true };
   const deck = 18 - 5.2 + unitRadius(input);
@@ -59,9 +59,9 @@ test('boost and correction do not cross a thin deck, and pressing into it does n
 
 test('close chase camera respects walls inside preferred distance and moving freighters', () => {
   const out = { x: 0, y: 0, z: 0 };
-  const anchor = { x: 0, y: 23.5, z: 496.9 };
-  assert.ok(resolveCameraObstruction(anchor, { ...anchor, z: 510 }, out));
-  assert.ok(out.z <= 500.5 - 0.85 && out.z > anchor.z);
+  const anchor = { x: 0, y: 23.5, z: 1096.9 };
+  assert.ok(resolveCameraObstruction(anchor, { ...anchor, z: 1110 }, out));
+  assert.ok(out.z <= 1100.5 - 0.85 && out.z > anchor.z);
   const sh = { position: { x: 200, y: 180, z: 110 }, yaw: Math.PI / 2 };
   assert.ok(resolveCameraObstruction({ x: 200, y: 180, z: 95 }, sh.position, out, 0.85, 3.6, { shuttles: [sh] }));
   assert.ok(out.z < 103);
@@ -70,8 +70,8 @@ test('close chase camera respects walls inside preferred distance and moving fre
 test('deep intersections clear even between overlapping hulls and split arch faces', () => {
   const world = getArenaCollisionWorld();
   for (const p of [
-    { x: -9, y: 6, z: 504 }, { x: -21, y: 12, z: -495 },
-    { x: -368, y: 56, z: -57 }, { x: -6, y: 30, z: -15 }, { x: 368, y: -63, z: 57 },
+    { x: -9, y: 6, z: 1104 }, { x: -21, y: 12, z: -1095 },
+    { x: -843, y: 56, z: -113.25 }, { x: -6, y: 30, z: -15 }, { x: 843, y: -63, z: 113.25 },
   ]) {
     assert.ok(resolveArenaCollision(p, null, 4.6));
     for (const b of world.boxes) {
@@ -80,9 +80,9 @@ test('deep intersections clear even between overlapping hulls and split arch fac
     }
     for (const s of world.spheres) assert.ok(Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z) >= s.r + 4.58);
   }
-  const p = { x: 0, y: 22, z: 496 };
+  const p = { x: 0, y: 22, z: 1096 };
   resolveActorContacts(p, null, 3.6, { players: [{ id: 'peer', position: { ...p, z: 494 } }] }, 'self');
-  assert.ok(p.z <= 496.9);
+  assert.ok(p.z <= 1096.9);
 });
 
 test('16 simultaneous launches leave live hulls clear and within repair range', () => {
@@ -94,7 +94,7 @@ test('16 simultaneous launches leave live hulls clear and within repair range', 
   assert.equal(players.length, 16);
   for (const p of players) {
     const v = new THREE.Vector3().copy(p.position);
-    assert.ok(v.distanceTo(new THREE.Vector3(0, 18, p.team === 'blue' ? 480 : -480)) <= 72);
+    assert.ok(v.distanceTo(new THREE.Vector3(0, 18, p.team === 'blue' ? 1080 : -1080)) <= 72);
     assert.ok(!resolveArenaCollision(v.clone(), null, unitRadius(p)));
     for (const other of [...players, ...aiUnits]) {
       if (other.id !== p.id) assert.ok(v.distanceTo(other.position) >= unitRadius(p) + unitRadius(other) - 0.1);

@@ -207,7 +207,7 @@ export function FlightHud({
           </svg>
         </button>
         <div>
-          <b>星空守卫 2.0</b>
+          <b>星空守卫 · 远航战线</b>
           <small style={{ color: colors[h.playerTeam] }}>
             {h.playerName} · {h.playerTeam === 'blue' ? '蓝方' : '红方'} · {h.roleLabel}
           </small>
@@ -288,6 +288,11 @@ export function FlightHud({
           </div>
         </div>
 
+        {h.guide && <div className="sg-route">
+          <button onClick={() => engine?.warpToFriendlyBase()}><b>G</b> {h.guide.home}</button>
+          <button onClick={() => engine?.useGate()}><b>J</b> {h.guide.gate}</button>
+          {h.guide.warning && <strong className={h.guide.danger ? 'sg-danger' : ''}>{h.guide.warning}</strong>}
+        </div>}
         {/* Dynamic Space Event or Authoritative Command Broadcast */}
         {h.activeEvent ? (
           <div className={'sg-event-banner ' + (h.activeEvent.phase === 'telegraph' ? 'sg-event-warn' : 'sg-event-live')}>
@@ -562,9 +567,6 @@ export function FlightHud({
               </button>
               <button onClick={hangar}>
                 <kbd>B</kbd>机库
-              </button>
-              <button onClick={() => engine?.warpToFriendlyBase()}>
-                <kbd>G</kbd>标母舰
               </button>
               <button onClick={() => engine?.toggleCameraMode()}>
                 <kbd>V</kbd>

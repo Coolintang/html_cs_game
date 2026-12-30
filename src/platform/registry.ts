@@ -112,7 +112,7 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     id: 'starlight-guard',
     title: '星空守卫',
     englishTitle: 'STARLIGHT GUARDIAN',
-    subtitle: '失重太空推进 · 战甲/战舰双形态变形 · 红蓝3资源点阵营攻防',
+    subtitle: '远航战线 · 5 对 5 + 24 架 AI · 抢夺与护航',
     description:
       '现已正式开放！置身未来感深空轨道战场，体验服务器权威深空攻防、资源站开采护航与战甲/战舰双形态变形；现已接入平台统一触屏操控，支持模拟飞行摇杆、拉顶加力、划屏瞄准连射与自定义键位。',
     category: 'action',
@@ -127,7 +127,7 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     highlights: [
       '模拟飞行摇杆 + 划屏瞄准连射 + 独立升降/变形/职能技能/紧急散热触屏按钮',
       'Q/触屏无缝切换战甲/战舰形态 · F/触屏释放五大机甲专属职能技能',
-      '红蓝 3 资源站开采护航 + 运输艇拦截 + 四大动态星域事件多人同步',
+      '拦截运输艇后携货交付 · G 空载返航 · J 侦察虫洞增援',
     ],
   },
   {

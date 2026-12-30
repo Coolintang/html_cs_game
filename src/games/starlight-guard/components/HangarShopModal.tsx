@@ -76,7 +76,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
               母舰机库 · {STARLIGHT_UNITS.length} 类职能战甲
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              击杀太空兵 +50 · 击毁王牌 +180 · 占领/护航/拦截运输艇与回收货箱均获丰厚积分 · E 键抢修设施与运输艇
+              击杀太空兵 +50 · 击毁王牌 +180 · 占领/护航/拦截运输艇与交付货箱均获丰厚积分 · E 键抢修设施与运输艇
             </p>
           </div>
           <div className="flex items-center gap-4">
@@ -105,7 +105,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
               onClick={onWarpToBase}
               className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
             >
-              标记母舰坐标返航
+              G 直接返航（空载）
             </button>
           </div>
         )}

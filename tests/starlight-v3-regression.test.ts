@@ -598,7 +598,7 @@ test('P1-1 Full 6-route mid-route corridor audit against instanced asteroids, de
     let facilityHit: (typeof report)[number]['facilityHit'] = null;
     let rotatingHit: (typeof report)[number]['rotatingHit'] = null;
 
-    for (let step = 0; step < 600; step++) {
+    for (let step = 0; step < 950; step++) {
       sim.step(0.1);
       const snap = sim.getSnapshot();
       convoy.syncAndAnimate(0.1, sim.matchTime, snap, '', zero);

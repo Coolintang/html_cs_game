@@ -13,6 +13,9 @@ export function toPublicPlayer(p: InternalPlayer): RemotePlayerNet {
     name: p.name,
     team: p.team,
     unitId: p.unitId,
+    cargo: p.cargo && { ...p.cargo },
+    gate: p.gate && { ...p.gate, position: { ...p.gate.position } },
+    recallUntil: p.recallUntil, deployUntil: p.deployUntil, jumpUntil: p.jumpUntil, warpSeq: p.warpSeq,
     role: p.role,
     moduleId: p.moduleId,
     form: p.form,
@@ -166,6 +169,7 @@ export function buildSimSnapshot(ctx: StarlightSimContext): StarlightSimSnapshot
       ttl: Math.ceil(c.ttl),
       claimProgress: Number(c.claimProgress.toFixed(2)),
     })),
+    batteries: ctx.batteries.map(b => ({ ...b, position: { ...b.position } })),
     relays: ctx.relays.map((r) => ({
       ...r,
       position: { ...r.position },

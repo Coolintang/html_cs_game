@@ -177,7 +177,7 @@ export function updateStationsSystem(ctx: StarlightSimContext, dt: number): void
     ctx.players.forEach((p) => {
       if (!p.connected || !p.alive) return;
       if (dist3(p.position, st.position) <= st.captureRadius) {
-        const w = p.role === 'heavy_guard' ? 1.35 : p.role === 'engineer' ? 1.2 : 1.0;
+        const w = p.unitId === 'zephyr-rx07' ? 1.65 : p.role === 'heavy_guard' ? 1.35 : p.role === 'engineer' ? 1.2 : 1.0;
         if (p.team === 'blue') {
           blueWeight += w;
           blueCapturers.push(p);
@@ -256,6 +256,10 @@ export function updateStationsSystem(ctx: StarlightSimContext, dt: number): void
     }
 
     if (st.contested) continue;
+    if (st.lockTimer <= 0 && (st.owner === 'blue' ? redWeight : blueWeight) > 0) {
+      st.state = 'capturing';
+      continue;
+    }
 
     const forwardBoost = ctx.factions[st.owner].forwardRepairUntil > ctx.matchTime ? 1.3 : 1.0;
     const effRate = st.extractRate * st.damagedPenalty * forwardBoost;
@@ -365,11 +369,9 @@ export function updateShuttlesSystem(ctx: StarlightSimContext, dt: number): void
       sh.yaw = Math.atan2(-dx, -dz);
     }
 
-    const segFrac =
-      sh.route.length > 1
-        ? (sh.waypointIndex + (d > 0 ? 1 - clamp(d / 240, 0, 1) : 1)) / (sh.route.length - 1)
-        : 1;
-    sh.progress = clamp(segFrac, 0, 1);
+    const segment = dist3(sh.route[sh.waypointIndex], target);
+    const fraction = segment ? 1 - dist3(sh.position, target) / segment : 0;
+    sh.progress = clamp((sh.waypointIndex + fraction) / (sh.route.length - 1), 0, 1);
 
     if (!sh.announcedNearArrival && sh.progress >= 0.78) {
       sh.announcedNearArrival = true;
@@ -406,7 +408,7 @@ export function updateCratesSystem(ctx: StarlightSimContext, dt: number): void {
     const redClaimers: InternalPlayer[] = [];
     ctx.players.forEach((p) => {
       if (!p.connected || !p.alive) return;
-      if (dist3(p.position, c.position) <= 32) {
+      if (!p.cargo && dist3(p.position, c.position) <= 32) {
         if (p.team === 'blue') blueClaimers.push(p);
         else redClaimers.push(p);
       }
@@ -418,7 +420,7 @@ export function updateCratesSystem(ctx: StarlightSimContext, dt: number): void {
         c.claimProgress = 0;
       }
       c.claimProgress = clamp(
-        c.claimProgress + (dt / STARLIGHT_MATCH_DEFAULTS.crateClaimSec) * (1 + (blueClaimers.length - 1) * 0.35),
+        c.claimProgress + (dt / STARLIGHT_MATCH_DEFAULTS.crateClaimSec) * (1 + (blueClaimers.length - 1) * 0.35 + (blueClaimers.some(p => p.unitId === 'zephyr-rx07') ? 0.5 : 0)),
         0,
         1,
       );
@@ -432,7 +434,7 @@ export function updateCratesSystem(ctx: StarlightSimContext, dt: number): void {
         c.claimProgress = 0;
       }
       c.claimProgress = clamp(
-        c.claimProgress + (dt / STARLIGHT_MATCH_DEFAULTS.crateClaimSec) * (1 + (redClaimers.length - 1) * 0.35),
+        c.claimProgress + (dt / STARLIGHT_MATCH_DEFAULTS.crateClaimSec) * (1 + (redClaimers.length - 1) * 0.35 + (redClaimers.some(p => p.unitId === 'zephyr-rx07') ? 0.5 : 0)),
         0,
         1,
       );

@@ -83,7 +83,7 @@ function run(id,team) {
   const base=triangles(carrier);
   const dots=[],hits={},counts={};
   let prev,done=false;
-  for(let tick=0;tick<1200;tick++) {
+  for(let tick=0;tick<1900;tick++) {
     sim.step(.05);
     const sh=sim.shuttles.find(s=>s.originStationId===id);
     if(!sh) continue;

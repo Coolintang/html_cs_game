@@ -122,6 +122,7 @@ export function recordMatchIntoProfile(
   profile: StarlightPlayerProfile,
   params: {
     won: boolean;
+    draw?: boolean;
     unitId: StarlightUnitId;
     matchScore: number;
     stats: ContributionStats;
@@ -164,7 +165,7 @@ export function recordMatchIntoProfile(
     level: nextLevel,
     matchesPlayed: profile.matchesPlayed + 1,
     wins: profile.wins + (params.won ? 1 : 0),
-    losses: profile.losses + (params.won ? 0 : 1),
+    losses: profile.losses + (params.won || params.draw ? 0 : 1),
     unitUsage: {
       ...profile.unitUsage,
       [params.unitId]: (profile.unitUsage[params.unitId] ?? 0) + 1,

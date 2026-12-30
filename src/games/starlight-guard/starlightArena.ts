@@ -290,7 +290,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   // Outer perimeter scenic asteroid ring (grand horizon depth framing)
   for (let i = 0; i < 135; i++) {
     const ang = rand() * Math.PI * 2;
-    const dist = 1260 + rand() * 440; // beyond the corners of the 840 m sector
+    const dist = 2160 + rand() * 440; // beyond the playable sector
     const x = Math.cos(ang) * dist;
     const z = Math.sin(ang) * dist;
     const y = (rand() * 2 - 1) * 195;

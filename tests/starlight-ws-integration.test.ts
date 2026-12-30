@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocket } from 'ws';
 import { attachStarlightServer, type StarlightServerHandle } from '../src/server/starlightServer.ts';
 import {
+  STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_WEAPONS,
   type HitConfirmNet,
   type StarlightServerMessage,
@@ -270,6 +271,12 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
     });
     clients.push(blue, red, roomB);
 
+    roomB.sendObj({type:'recall', position:{x:0,y:0,z:0}});
+    assert.ok((await roomB.waitForActionResult('recall')).ok);
+    await roomB.waitForSnapshot(s=>s.players.some(p=>p.id===roomB.playerId && p.warpSeq===1 && p.position.z>1000));
+    roomB.sendObj({type:'gate'});
+    assert.equal((await roomB.waitForActionResult('gate')).reason,'no_gate');
+
     assert.equal(blue.isHost, true);
     assert.equal(red.isHost, false);
 
@@ -400,8 +407,8 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
     // Verify AI non-double-settlement: both clients observe the exact same authoritative AI unit IDs & HP
     const snapBlueNow = await blue.waitForSnapshot();
     const snapRedNow = await redReconn.waitForSnapshot();
-    assert.equal(snapBlueNow.aiUnits.length, 8);
-    assert.equal(snapRedNow.aiUnits.length, 8);
+    assert.equal(snapBlueNow.aiUnits.length, 24);
+    assert.equal(snapRedNow.aiUnits.length, 24);
     assert.deepEqual(
       snapBlueNow.aiUnits.map((u) => u.id),
       snapRedNow.aiUnits.map((u) => u.id),
@@ -412,28 +419,32 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
   }
 });
 
-test('WS Integration 10–15: 8/16-player full room cap, simulated latency/drop/reconnect & live 16-player stress benchmark', async () => {
+test('WS Integration 10–15: 5v5 full room cap, simulated latency/drop/reconnect & live 10-player stress benchmark', async () => {
   const srv = await startTestServer();
   const clients: TestClient[] = [];
   try {
-    // Join 16 concurrent players into one room (8 Blue vs 8 Red)
+    // Join 10 concurrent players into one room (5 Blue vs 5 Red)
     const units: StarlightUnitId[] = ['aegis-mk1', 'zephyr-rx07', 'valkyrie-vx42', 'titan-tn99', 'solaris-omega'];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 10; i++) {
       const c = await joinClient(srv.port, {
-        roomId: 'stress-16p',
+        roomId: 'stress-10p',
         sessionToken: `tok_stress_player_${String(i).padStart(2, '0')}`,
         name: `Pilot${i + 1}`,
         team: i % 2 === 0 ? 'blue' : 'red',
         unitId: units[i % units.length],
       });
       clients.push(c);
+      if(i===8) {
+        await assert.rejects(()=>joinClient(srv.port,{roomId:'stress-10p', sessionToken:'tok_extra_blue_06',
+          name:'SixthPilot',team:'blue'}), /join_rejected:team_full/);
+      }
     }
 
-    // 17th player in same room must be rejected with room_full
+    // 11th player in same room must be rejected with room_full
     await assert.rejects(
       () =>
         joinClient(srv.port, {
-          roomId: 'stress-16p',
+          roomId: 'stress-10p',
           sessionToken: 'tok_stress_player_17',
           name: 'OverflowPilot',
           team: 'blue',
@@ -441,11 +452,11 @@ test('WS Integration 10–15: 8/16-player full room cap, simulated latency/drop/
       /join_rejected:room_full/,
     );
 
-    // Confirm all 16 players synced
-    const fullSnap = await clients[0].waitForSnapshot((s) => s.players.length === 16);
-    assert.equal(fullSnap.players.length, 16);
+    // Confirm all 10 players synced
+    const fullSnap = await clients[0].waitForSnapshot((s) => s.players.length === 10);
+    assert.equal(fullSnap.players.length, 10);
 
-    // Run 2.5 seconds of active 16-player movement + firing + simulated 120ms latency & 10% packet loss on client[1]
+    // Run 2.5 seconds of active 10-player movement + firing + simulated 120ms latency & 10% packet loss on client[1]
     const stressStart = Date.now();
     let tickCount = 0;
     const driver = setInterval(() => {
@@ -509,13 +520,13 @@ test('WS Integration 10–15: 8/16-player full room cap, simulated latency/drop/
     await clients[2].close();
     await sleep(180);
     clients[2] = await joinClient(srv.port, {
-      roomId: 'stress-16p',
+      roomId: 'stress-10p',
       sessionToken: 'tok_stress_player_02',
       name: 'Pilot3',
       team: 'blue',
       unitId: units[2 % units.length],
     });
-    assert.equal(clients[2].playerId, oldP2Id, 'Mid-combat reconnect under 16-player load restores exact player');
+    assert.equal(clients[2].playerId, oldP2Id, 'Mid-combat reconnect under 10-player load restores exact player');
 
     await sleep(1600);
     clearInterval(driver);
@@ -540,21 +551,21 @@ test('WS Integration 10–15: 8/16-player full room cap, simulated latency/drop/
     };
 
     console.log(
-      `[STRESS-16P ${elapsedSec.toFixed(1)}s] players=${metrics.players} msgs/s=${metrics.msgsPerSec} ` +
+      `[STRESS-10P ${elapsedSec.toFixed(1)}s] players=${metrics.players} msgs/s=${metrics.msgsPerSec} ` +
         `avgTick=${metrics.avgTickMs}ms avgAi=${metrics.avgAiDecisionMs}ms snap=${metrics.avgSnapshotBytes}B ` +
         `rss=${metrics.rssMb}MB heap=${metrics.heapUsedMb}MB cpu=${metrics.cpuPercent}%`,
     );
 
-    assert.equal(metrics.players, 16);
-    assert.ok(metrics.avgTickMs < 15, `16-player server tick must stay well under 15ms (got ${metrics.avgTickMs}ms)`);
-    assert.ok(metrics.avgSnapshotBytes < 28000, `16-player snapshot must stay compact (got ${metrics.avgSnapshotBytes}B)`);
+    assert.equal(metrics.players, 10);
+    assert.ok(metrics.avgTickMs < 15, `10-player server tick must stay well under 15ms (got ${metrics.avgTickMs}ms)`);
+    assert.ok(metrics.avgSnapshotBytes < 28000, `10-player snapshot must stay compact (got ${metrics.avgSnapshotBytes}B)`);
     assert.ok(metrics.rssMb < 400, `Server RSS must stay well within 2C2G budget (got ${metrics.rssMb}MB)`);
 
     // Verify lagged/packet-loss client #1 still converged to valid authoritative seq & bounded coordinates
     const laggedSnap = await clients[1].waitForSnapshot();
     const p1 = laggedSnap.players.find((p) => p.id === clients[1].playerId)!;
     assert.ok(p1.lastProcessedSeq > 5, 'Lagged/packet-loss client progressed authoritatively');
-    assert.ok(Math.abs(p1.position.x) <= 920 && Math.abs(p1.position.z) <= 920);
+    assert.ok(Math.abs(p1.position.x) <= STARLIGHT_MATCH_DEFAULTS.worldBoundXZ && Math.abs(p1.position.z) <= STARLIGHT_MATCH_DEFAULTS.worldBoundXZ);
   } finally {
     await Promise.all(clients.map((c) => c.close()));
     await srv.close();

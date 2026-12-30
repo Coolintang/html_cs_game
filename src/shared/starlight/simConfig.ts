@@ -1,5 +1,6 @@
 import {
   type AiDifficulty,
+  type BatteryNet,
   type CargoCrateNet,
   type CombatShotNet,
   type CommandBroadcastNet,
@@ -22,8 +23,8 @@ import {
 } from '../starlightProtocol.ts';
 import type { StarlightAiDirector } from '../starlightAi.ts';
 
-export const BLUE_CARRIER_POS: Vec3Net = { x: 0, y: 18, z: 480 };
-export const RED_CARRIER_POS: Vec3Net = { x: 0, y: 18, z: -480 };
+export const BLUE_CARRIER_POS: Vec3Net = { x: 0, y: 18, z: 1080 };
+export const RED_CARRIER_POS: Vec3Net = { x: 0, y: 18, z: -1080 };
 
 export const STATION_BLUEPRINTS: Array<{
   id: 'A' | 'B' | 'C';
@@ -41,7 +42,7 @@ export const STATION_BLUEPRINTS: Array<{
     name: 'A · 苍穹精炼中继站',
     moduleKind: 'refinery_relay',
     moduleLabel: '精炼模块 + 雷达中继',
-    position: { x: -380, y: 62, z: -45 },
+    position: { x: -855, y: 62, z: -101.25 },
     captureRadius: 42,
     maxHp: 1100,
     stockCap: 240,
@@ -63,7 +64,7 @@ export const STATION_BLUEPRINTS: Array<{
     name: 'C · 陨石开采坞',
     moduleKind: 'extractor_dock',
     moduleLabel: '陨石采掘 + 侧翼货坞',
-    position: { x: 380, y: -54, z: 45 },
+    position: { x: 855, y: -54, z: 101.25 },
     captureRadius: 42,
     maxHp: 1100,
     stockCap: 260,
@@ -155,6 +156,8 @@ export const EVENT_ROTATION: DynamicEventKind[] = [
   'orbital_supply',
 ];
 
+const scaleLane = (p: Vec3Net) => ({ x: p.x * 2.25, y: p.y, z: p.z * 2.25 });
+
 export function buildConvoyRoute(stationId: 'A' | 'B' | 'C', team: StarlightTeam): Vec3Net[] {
   const station = STATION_BLUEPRINTS.find((s) => s.id === stationId) ?? STATION_BLUEPRINTS[1];
   const base = team === 'blue' ? BLUE_CARRIER_POS : RED_CARRIER_POS;
@@ -169,16 +172,16 @@ export function buildConvoyRoute(stationId: 'A' | 'B' | 'C', team: StarlightTeam
   if (stationId === 'A') {
     const mid1: Vec3Net = { x: -280, y: 48, z: team === 'blue' ? 140 : -210 };
     const mid2: Vec3Net = { x: -135, y: 30, z: team === 'blue' ? 320 : -340 };
-    return [start, mid1, mid2, dock];
+    return [start, scaleLane(mid1), scaleLane(mid2), dock];
   }
   if (stationId === 'C') {
     const mid1: Vec3Net = { x: 280, y: -26, z: team === 'blue' ? 210 : -140 };
     const mid2: Vec3Net = { x: 135, y: 4, z: team === 'blue' ? 340 : -320 };
-    return [start, mid1, mid2, dock];
+    return [start, scaleLane(mid1), scaleLane(mid2), dock];
   }
   const mid1: Vec3Net = { x: team === 'blue' ? -42 : 42, y: 26, z: team === 'blue' ? 165 : -165 };
   const mid2: Vec3Net = { x: team === 'blue' ? -18 : 18, y: 24, z: team === 'blue' ? 330 : -330 };
-  return [start, mid1, mid2, dock];
+  return [start, scaleLane(mid1), scaleLane(mid2), dock];
 }
 
 export interface InternalPlayer extends RemotePlayerNet {
@@ -278,6 +281,7 @@ export interface StarlightSimContext {
   stationAttackAnnouncedAt: Record<'A' | 'B' | 'C', number>;
   shuttles: InternalShuttle[];
   crates: CargoCrateNet[];
+  batteries: BatteryNet[];
   relays: DeployableRelayNet[];
   pings: TacticalPingNet[];
   broadcasts: CommandBroadcastNet[];

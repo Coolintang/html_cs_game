@@ -917,3 +917,52 @@
 @media (prefers-reduced-motion:reduce) {
   .sg-thermal .sg-morph-sweep {display:none}
 }
+
+.sg-route {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #b7f5ff;
+}
+.sg-route button, .sg-route strong {
+  padding: 5px 10px;
+  background: linear-gradient(100deg, #051323ee, #092038db);
+  border-bottom: 1px solid #6ae3fa99;
+  white-space: nowrap;
+}
+.sg-route button { pointer-events: auto; cursor: pointer; touch-action: manipulation; }
+.sg-route button:hover { background: #134664; }
+.sg-route b { color: white; padding-right: 4px; }
+.sg-route .sg-danger { color: #ffd08a; border-color: #ff9357; background: #431826ed; }
+@media (max-width: 960px), (max-height: 540px) {
+  .sg-route { font-size: 15px; width: 145%; }
+  .sg-route button { padding: 8px; }
+}
+
+/* Keep long room IDs and pilot names clear of the central score. */
+@media (min-width: 861px) and (min-height: 541px) {
+  .sg-id { max-width: calc(23vw - var(--edge)); }
+  .sg-id > div:not(.sg-clock-box) { min-width: 0; }
+  .sg-id small, .sg-id b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sg-clock-box { flex: none; }
+  .sg-score-wrap { width: min(52vw,660px); }
+}
+@media (orientation: portrait) and (max-width: 640px) {
+  .sg-route { width: 192vw; font-size: 23px; gap: 6px; }
+  .sg-route button { padding: 10px 14px; min-height: 60px; }
+  .sg-route strong { position: absolute; top: 364px; }
+  .sg-touch-active .sg-quality-bar { display: none; }
+  .sg-route ~ .sg-broadcast, .sg-route ~ .sg-event-banner { display: none; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .sg-route { width: 106vw; font-size: 17px; }
+  .sg-route button { min-height: 46px; }
+}
+/* The platform look surface occupies the right side at z-30. Only HUD
+   buttons take pointer input, so swiping elsewhere still moves the view. */
+.sg-flight.sg-touch-active { z-index: 31; }

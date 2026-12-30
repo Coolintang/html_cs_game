@@ -20,7 +20,7 @@ export function triggerDynamicEventAction(
   const chosen = kind ?? EVENT_ROTATION[ctx.eventIndex % EVENT_ROTATION.length];
   ctx.eventIndex += 1;
   ctx.lastEventSide *= -1;
-  const xPos = ctx.lastEventSide * (120 + Math.round(ctx.rand() * 140));
+  const xPos = ctx.lastEventSide * (245 + Math.round(ctx.rand() * 340));
   const yPos = Math.round((ctx.rand() - 0.5) * 60);
   const zPos = Math.round((ctx.rand() - 0.5) * 140);
 
@@ -106,7 +106,7 @@ function onEventActivated(ctx: StarlightSimContext, ev: DynamicEventNet): void {
         sourceTeam: ctx.rand() > 0.5 ? 'blue' : 'red',
         energyValue: ev.rewardEnergy,
         position: {
-          x: clamp(ev.position.x + off.x, -420, 420),
+          x: clamp(ev.position.x + off.x, -660, 660),
           y: clamp(ev.position.y + off.y, -90, 110),
           z: clamp(ev.position.z + off.z, -160, 160),
         },
@@ -325,7 +325,7 @@ export function updateTacticalMissionsSystem(ctx: StarlightSimContext, dt: numbe
         targetPos: { ...lostStation.position },
         rewardCredits: 120,
         progress: 0,
-        timeRemaining: 55,
+        timeRemaining: 90,
         completed: false,
       };
     }

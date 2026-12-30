@@ -12,6 +12,7 @@ import type {
   StarlightUnitId,
   TacticalPingKind,
 } from '../shared/starlightProtocol.ts';
+import { FRONTIER } from '../shared/starlight/frontier.ts';
 import { StarlightWarSim } from '../shared/starlightSim.ts';
 
 interface RateBucket {
@@ -72,7 +73,7 @@ const VALID_PINGS = new Set<TacticalPingKind>([
 // Security & 2C2G stability limits
 const MAX_WS_PAYLOAD_BYTES = 4096;
 const MAX_WS_BUFFERED = 65536;
-const MAX_ROOM_PLAYERS = 16;
+const MAX_ROOM_PLAYERS = FRONTIER.squad * 2;
 const MAX_ROOMS = 48;
 const EMPTY_ROOM_TTL_MS = 180_000;
 const GLOBAL_MSG_PER_SEC = 160;
@@ -85,6 +86,8 @@ const TYPE_RATE_LIMITS: Record<string, number> = {
   select_module: 4,
   repair_entity: 4,
   use_skill: 4,
+  recall: 3,
+  gate: 3,
   faction_upgrade: 3,
   request_reset: 2,
   heartbeat: 4,
@@ -410,6 +413,10 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
           return;
         }
 
+        if ((isExisting && meta.sessionToken !== sessionToken) || !rec.sim.canJoinTeam(team, sessionToken)) {
+          sendJson(ws, { type: 'action_result', ok: false, action: 'join', reason: 'team_full' });
+          return;
+        }
         const { player, reconnected } = rec.sim.joinOrReconnect({
           sessionToken,
           name,
@@ -505,6 +512,12 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
           // Server ignores any client-supplied amount and computes repair authoritatively
           const res = rec.sim.applyRepair(meta.playerId, msg.targetKind, msg.targetId.slice(0, 48));
           sendJson(ws, { type: 'action_result', ok: res.ok, action: 'repair_entity', reason: res.reason });
+          break;
+        }
+        case 'gate':
+        case 'recall': {
+          const res = rec.sim.travel(meta.playerId, msg.type);
+          sendJson(ws, { type: 'action_result', ok: res.ok, action: msg.type, reason: res.reason });
           break;
         }
         case 'use_skill': {

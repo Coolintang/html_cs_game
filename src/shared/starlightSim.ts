@@ -1,3 +1,4 @@
+import { FRONTIER, SITES, deliveryZone, homeOf, dropCargo } from './starlight/frontier.ts';
 import {
   STARLIGHT_FACTION_UPGRADE_CONFIG,
   STARLIGHT_MATCH_DEFAULTS,
@@ -60,7 +61,7 @@ import {
   updateShuttlesSystem,
   updateStationsSystem,
 } from './starlight/simEconomy.ts';
-import { MAX_UNIT_RADIUS, resolveActorContacts, unitRadius } from './starlight/arenaCollision.ts';
+import { MAX_UNIT_RADIUS, resolveActorContacts, resolveCameraObstruction, unitRadius } from './starlight/arenaCollision.ts';
 import {
   checkMissionProgressOnEventComplete,
   checkMissionProgressOnShuttleDelivered,
@@ -104,6 +105,7 @@ export class StarlightWarSim {
   stationAttackAnnouncedAt: Record<'A' | 'B' | 'C', number> = { A: -30, B: -30, C: -30 };
   shuttles: InternalShuttle[] = [];
   crates: CargoCrateNet[] = [];
+  batteries: StarlightSimSnapshot['batteries'] = [];
   relays: DeployableRelayNet[] = [];
   pings: TacticalPingNet[] = [];
   broadcasts: CommandBroadcastNet[] = [];
@@ -181,6 +183,7 @@ export class StarlightWarSim {
       set shuttles(v) { self.shuttles = v; },
       get crates() { return self.crates; },
       set crates(v) { self.crates = v; },
+      get batteries() { return self.batteries; },
       get relays() { return self.relays; },
       set relays(v) { self.relays = v; },
       get pings() { return self.pings; },
@@ -278,6 +281,7 @@ export class StarlightWarSim {
     this.stationAttackAnnouncedAt = { A: -30, B: -30, C: -30 };
     this.shuttles = [];
     this.crates = [];
+    this.batteries = SITES.map(b => ({ ...b, hp: 650, maxHp: 650, fireAt: 0, restoreAt: 0 }));
     this.relays = [];
     this.pings = [];
     this.broadcasts = [];
@@ -313,6 +317,9 @@ export class StarlightWarSim {
       p.maxAmmo = wpn.ammoCapacity;
       p.reloadingUntil = 0;
       p.alive = true;
+      p.cargo = p.gate = undefined;
+      p.recallUntil = p.deployUntil = p.jumpUntil = undefined;
+      p.warpSeq = (p.warpSeq ?? 0) + 1;
       p.respawnTimer = 0;
       p.weaponHeat = 0;
       p.chassisHeat = 0;
@@ -510,6 +517,8 @@ export class StarlightWarSim {
   disconnectPlayer(playerId: string): void {
     const p = this.players.get(playerId);
     if (!p) return;
+    dropCargo(this.ctx, p);
+    p.gate = undefined;
     p.connected = false;
     p.boosting = false;
     p.firing = false;
@@ -561,6 +570,8 @@ export class StarlightWarSim {
   ): { ok: boolean; reason?: string } {
     const p = this.players.get(playerId);
     if (!p) return { ok: false, reason: 'player_not_found' };
+    if (p.alive && (p.cargo || dist3(p.position, homeOf(p.team)) > FRONTIER.berth))
+      return { ok: false, reason: 'not_in_base' };
     if (!(unitId in UNIT_ROLE_MAP)) return { ok: false, reason: 'invalid_unit' };
     const base = UNIT_STATS_BASE[unitId];
     if (moduleId && moduleId in STARLIGHT_MECHA_MODULES) {
@@ -716,6 +727,7 @@ export class StarlightWarSim {
     this.players.forEach((p) => {
       if (
         p.team === team &&
+        p.connected &&
         p.alive &&
         p.shieldDomeUntil > this.matchTime &&
         dist3(p.position, pos) <= radius
@@ -799,26 +811,193 @@ export class StarlightWarSim {
     );
   }
 
-  private settleCrateRecovery(
-    crate: CargoCrateNet,
-    claimingTeam: StarlightTeam,
-    claimers: InternalPlayer[],
-  ): void {
+  private settleCrateRecovery(crate: CargoCrateNet, claimingTeam: StarlightTeam, claimers: InternalPlayer[]): void {
     if (this.winner || this.settledCrateIds.has(crate.id)) return;
-    this.settledCrateIds.add(crate.id);
+    const p = claimers
+      .filter((a) => !a.cargo)
+      .sort((a, b) => dist3(a.position, crate.position) - dist3(b.position, crate.position))[0];
+    if (!p) return;
     crate.recovered = true;
+    p.cargo = { id: crate.id, sourceTeam: crate.sourceTeam, energyValue: crate.energyValue, progress: 0 };
+    this.pushBroadcast(
+      'CARGO_TAKEN',
+      (claimingTeam === 'blue' ? '蓝方 ' : '红方 ') + p.name + ' 携带 ' + crate.energyValue + ' 能源，坐标已公开！',
+      'critical',
+      'gold',
+      'all',
+      p.position,
+    );
+  }
 
-    this.creditFactionEnergy(claimingTeam, crate.energyValue);
-    for (const p of claimers) {
-      p.stats.cratesRecovered += 1;
-      p.stats.energyDelivered += Math.round(crate.energyValue / Math.max(1, claimers.length));
+  canJoinTeam(team: StarlightTeam, token: string) {
+    const prior = this.players.get(this.tokenToPlayerId.get(token.trim().slice(0, 64)) ?? '');
+    const actual = prior?.team ?? team;
+    return (
+      prior?.connected ||
+      [...this.players.values()].filter((p) => p.connected && p.team === actual).length < FRONTIER.squad
+    );
+  }
+
+  travel(id: string, action: 'gate' | 'recall'): { ok: boolean; reason?: string } {
+    const p = this.players.get(id);
+    const now = this.matchTime;
+    if (!p?.connected || !p.alive || this.winner) return { ok: false, reason: 'not_ready' };
+    if (p.cargo) return { ok: false, reason: 'carrying' };
+    if (this.isInsideEmpStorm(p.position)) return { ok: false, reason: 'emp' };
+    if (action === 'recall') {
+      if ((p.recallUntil ?? 0) > now) return { ok: false, reason: 'recall_cooldown' };
+      p.position = this.getTeamSpawn(p.team, p.id);
+      p.recallUntil = now + FRONTIER.recall;
+      p.yaw = p.team === 'blue' ? 0 : Math.PI;
+      p.pitch = 0;
+    } else {
+      const players = [...this.players.values()];
+      const gate = players.find((a) => a.team === p.team && a.gate && a.gate.expires > now)?.gate;
+      const origin = deliveryZone(p, this.stations);
+      if (gate && origin.inside) {
+        if ((p.jumpUntil ?? 0) > now) return { ok: false, reason: 'jump_cooldown' };
+        if (this.isInsideEmpStorm(gate.position)) return { ok: false, reason: 'emp' };
+        const world = {
+          players,
+          aiUnits: this.enableAi ? this.aiDirector.units : [],
+          shuttles: this.shuttles,
+          relays: this.relays,
+          activeEvent: this.activeEvent,
+        };
+        let landing: Vec3Net | undefined;
+        for (let i = 0; i < 16; i++) {
+          const angle = (i * Math.PI) / 4;
+          const r = i < 8 ? 12 : 23;
+          const pos = {
+            x: gate.position.x + r * Math.cos(angle),
+            y: gate.position.y,
+            z: gate.position.z + r * Math.sin(angle),
+          };
+          if (
+            Math.max(Math.abs(pos.x), Math.abs(pos.z)) > STARLIGHT_MATCH_DEFAULTS.worldBoundXZ ||
+            dist3(pos, homeOf(p.team === 'blue' ? 'red' : 'blue')) < FRONTIER.exclusion ||
+            this.isInsideEmpStorm(pos)
+          )
+            continue;
+          const test = { ...pos };
+          resolveActorContacts(test, null, MAX_UNIT_RADIUS, world, id);
+          if (dist3(test, pos) < 0.001) {
+            landing = test;
+            break;
+          }
+        }
+        if (!landing) return { ok: false, reason: 'blocked_gate' };
+        p.position = landing;
+        p.jumpUntil = now + FRONTIER.transit;
+      } else {
+        if (p.role !== 'recon') return { ok: false, reason: gate ? 'gate_origin' : 'no_gate' };
+        if ((p.deployUntil ?? 0) > now || gate) return { ok: false, reason: 'gate_cooldown' };
+        if (
+          dist3(p.position, homeOf(p.team)) <= FRONTIER.berth ||
+          dist3(p.position, homeOf(p.team === 'blue' ? 'red' : 'blue')) < FRONTIER.exclusion
+        )
+          return { ok: false, reason: 'gate_exclusion' };
+        p.gate = { position: { ...p.position }, expires: now + FRONTIER.gateLife };
+        p.deployUntil = now + FRONTIER.deploy;
+        this.pushBroadcast(
+          'JUMP_READY',
+          p.name + ' 已开虫洞，母港或己方站按 J 增援！',
+          'critical',
+          p.team,
+          p.team,
+          p.position,
+        );
+        return { ok: true };
+      }
+    }
+    p.velocity = { x: 0, y: 0, z: 0 };
+    p.firing = p.boosting = false;
+    p.warpSeq = (p.warpSeq ?? 0) + 1;
+    return { ok: true };
+  }
+
+  private updateFrontier(dt: number) {
+    const pilots = [...this.players.values()].filter((p) => p.connected && p.alive);
+    for (const p of this.players.values()) {
+      if (p.gate && p.gate.expires <= this.matchTime) p.gate = undefined;
+      if (!p.connected || !p.alive) {
+        dropCargo(this.ctx, p);
+        continue;
+      }
+      if (
+        p.hp < p.maxHp &&
+        this.matchTime - p.lastDamageAt > 4.2 &&
+        pilots.some((a) => a !== p && a.team === p.team && a.role === 'engineer' && dist3(p.position, a.position) <= 65)
+      )
+        p.hp = Math.min(p.maxHp, p.hp + dt * 9);
+      const c = p.cargo;
+      if (!c || this.winner) continue;
+      p.spottedByEnemyUntil = Math.max(p.spottedByEnemyUntil, this.matchTime + 1);
+      c.progress = deliveryZone(p, this.stations).inside ? Math.min(1, c.progress + dt / FRONTIER.handoff) : 0;
+      if (c.progress < 1) continue;
+      p.cargo = undefined;
+      if (this.settledCrateIds.has(c.id)) continue;
+      this.settledCrateIds.add(c.id);
+      p.stats.cratesRecovered++;
+      p.stats.energyDelivered += c.energyValue;
       p.credits += 110;
       p.skillCharge = clamp(p.skillCharge + 20, 0, 100);
+      this.creditFactionEnergy(p.team, c.energyValue);
+      this.pushBroadcast(
+        'CARGO_DELIVERED',
+        p.name + ' 完成交付，能源 +' + c.energyValue,
+        'critical',
+        'gold',
+        'all',
+        p.position,
+      );
     }
-    this.pushLog(
-      `${claimingTeam === 'blue' ? '蓝方' : '红方'}回收掉落货箱，入库 +${crate.energyValue} 阵营能源！`,
-      claimingTeam,
-    );
+    if (this.winner) return;
+    const units = this.enableAi ? [...pilots, ...this.aiDirector.units] : pilots;
+    for (const b of this.batteries) {
+      if (!b.hp) {
+        if (this.matchTime < b.restoreAt) continue;
+        b.hp = b.maxHp;
+      }
+      let nearest = FRONTIER.range;
+      let target: (typeof units)[number] | undefined;
+      for (const u of units) {
+        if (!u.alive || u.team === b.team) continue;
+        const d = dist3(u.position, b.position);
+        if ((d > nearest && u.id !== b.lockId) || d > FRONTIER.range || d < 1) continue;
+        const from = {
+          x: b.position.x + ((u.position.x - b.position.x) * 15) / d,
+          y: b.position.y + ((u.position.y - b.position.y) * 15) / d,
+          z: b.position.z + ((u.position.z - b.position.z) * 15) / d,
+        };
+        if (resolveCameraObstruction(from, u.position, { ...from }, 0.15, 0)) continue;
+        target = u;
+        nearest = d;
+        if (b.lockId === u.id) break;
+      }
+      if (!target) {
+        b.lockId = undefined;
+        continue;
+      }
+      if (target.id !== b.lockId) {
+        b.lockId = target.id;
+        b.fireAt = this.matchTime + 1.25;
+      }
+      if (this.matchTime < b.fireAt) continue;
+      b.fireAt = this.matchTime + 0.9;
+      const kind = 'connected' in target ? 'player' : 'ai';
+      const result = applyAuthoritativeDamageAction(this.ctx, null, kind, target.id, 32, 1, b.team, b.position);
+      this.pushCombatShot({
+        team: b.team,
+        shooterKind: 'ai',
+        shooterId: b.id,
+        from: b.position,
+        to: target.position,
+        hit: result.applied > 0,
+        targetKind: kind,
+        targetId: target.id,
+      });
+    }
   }
 
   private awardEventEnergy(
@@ -874,6 +1053,7 @@ export class StarlightWarSim {
     updateStationsSystem(this.ctx, dt);
     updateShuttlesSystem(this.ctx, dt);
     updateCratesSystem(this.ctx, dt);
+    this.updateFrontier(dt);
     updateDynamicEventsSystem(this.ctx, dt);
     // Moving objects can make contact even when no new input arrives.
     const players = Array.from(this.players.values());
@@ -904,6 +1084,7 @@ export class StarlightWarSim {
       targets.push({
         id: p.id,
         kind: 'player',
+        carrying: !!p.cargo,
         unitId: p.unitId,
         team: p.team,
         position: p.position,
