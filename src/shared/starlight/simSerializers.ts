@@ -1,4 +1,5 @@
 import {
+  VENT_COOLDOWN_SEC,
   STARLIGHT_FACTION_UPGRADE_CONFIG,
   type FactionStateNet,
   type RemotePlayerNet,
@@ -8,7 +9,7 @@ import {
 } from '../starlightProtocol.ts';
 import type { InternalFaction, InternalPlayer, StarlightSimContext } from './simConfig.ts';
 
-export function toPublicPlayer(p: InternalPlayer): RemotePlayerNet {
+export function toPublicPlayer(p: InternalPlayer, now: number): RemotePlayerNet {
   return {
     id: p.id,
     name: p.name,
@@ -37,13 +38,15 @@ export function toPublicPlayer(p: InternalPlayer): RemotePlayerNet {
     yaw: Number(p.yaw.toFixed(3)),
     pitch: Number(p.pitch.toFixed(3)),
     lastProcessedSeq: p.lastProcessedSeq,
+    lastShotSeq: p.lastShotSeq || undefined,
     hp: Math.round(p.hp),
     maxHp: p.maxHp,
     shield: Math.round(p.shield),
     maxShield: p.maxShield,
     ammo: p.ammo,
     maxAmmo: p.maxAmmo,
-    reloadingUntil: Number(p.reloadingUntil.toFixed(1)),
+    reloadingUntil: p.reloadingUntil,
+    ventReadyAt: p.lastVentAt + VENT_COOLDOWN_SEC > now ? p.lastVentAt + VENT_COOLDOWN_SEC : undefined,
     alive: p.alive,
     respawnTimer: Number(p.respawnTimer.toFixed(1)),
     weaponHeat: Math.round(p.weaponHeat),
@@ -109,17 +112,18 @@ export function buildSimSnapshot(
   viewerTeam?: StarlightTeam,
 ): StarlightSimSnapshot {
   const missionsList: TacticalMissionNet[] = [];
-  if (ctx.missions.blue) {
+  if ((!viewerTeam || viewerTeam === 'blue') && ctx.missions.blue) {
     missionsList.push({ ...ctx.missions.blue, targetPos: { ...ctx.missions.blue.targetPos } });
   }
-  if (ctx.missions.red) {
+  if ((!viewerTeam || viewerTeam === 'red') && ctx.missions.red) {
     missionsList.push({ ...ctx.missions.red, targetPos: { ...ctx.missions.red.targetPos } });
   }
 
   return {
     roomId: ctx.roomId,
+    round: ctx.round,
     tick: ctx.tick,
-    matchTime: Number(ctx.matchTime.toFixed(1)),
+    matchTime: ctx.matchTime,
     matchDuration: ctx.matchDuration,
     timeRemaining: Math.max(0, Math.ceil(ctx.matchDuration - ctx.matchTime)),
     targetEnergy: ctx.targetEnergy,
@@ -191,17 +195,17 @@ export function buildSimSnapshot(
         }
       : null,
     nextEventCountdown: ctx.activeEvent ? 0 : Math.max(0, Math.ceil(ctx.nextEventAt - ctx.matchTime)),
-    pings: ctx.pings.map((p) => ({
+    pings: ctx.pings.filter((p) => !viewerTeam || p.team === viewerTeam).map((p) => ({
       ...p,
       position: { ...p.position },
       ttl: Number(p.ttl.toFixed(1)),
     })),
-    broadcasts: ctx.broadcasts.map((b) => ({
+    broadcasts: ctx.broadcasts.filter((b) => !viewerTeam || b.teamScope === 'all' || b.teamScope === viewerTeam).map((b) => ({
       ...b,
       ttl: Number(b.ttl.toFixed(1)),
     })),
     missions: missionsList,
-    players: Array.from(ctx.players.values()).map((p) => toPublicPlayer(p)),
+    players: Array.from(ctx.players.values()).map((p) => toPublicPlayer(p, ctx.matchTime)),
     recentLogs: (viewerTeam
       ? ctx.logs.filter((entry) => entry.scope === 'all' || entry.scope === viewerTeam)
       : ctx.logs

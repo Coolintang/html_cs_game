@@ -95,6 +95,7 @@ export class StarlightWarSim {
   aiDifficulty: AiDifficulty;
   readonly enableAi: boolean;
 
+  private round = 0;
   tick = 0;
   matchTime = 0;
   winner: StarlightTeam | 'draw' | null = null;
@@ -165,6 +166,7 @@ export class StarlightWarSim {
       get eventIntervalSec() { return self.eventIntervalSec; },
       get enableAi() { return self.enableAi; },
       get aiDifficulty() { return self.aiDifficulty; },
+      get round() { return self.round; },
       get tick() { return self.tick; },
       set tick(v) { self.tick = v; },
       get matchTime() { return self.matchTime; },
@@ -269,6 +271,7 @@ export class StarlightWarSim {
     if (typeof newSeed === 'number') this.seed = newSeed;
     if (aiDifficulty) this.aiDifficulty = aiDifficulty;
     this.randFn = createMulberry32(this.seed);
+    this.round++;
     this.tick = 0;
     this.matchTime = 0;
     this.winner = null;
@@ -333,6 +336,9 @@ export class StarlightWarSim {
       p.skillCharge = 0;
       p.skillCooldown = 0;
       p.skillActiveUntil = 0;
+      p.lastDamageAt = p.lastPingAt = p.lastInputAt = -10;
+      p.firing = p.boosting = false;
+      p.lastHitGuarded = false;
       p.lastFireAt = -10;
       p.lastRepairAt = -10;
       p.lastVentAt = -10;
@@ -443,7 +449,7 @@ export class StarlightWarSim {
       const p = this.players.get(existingId)!;
       p.connected = true;
       if (params.name.trim()) p.name = params.name.trim().slice(0, 18);
-      return { player: toPublicPlayer(p), reconnected: true };
+      return { player: toPublicPlayer(p, this.matchTime), reconnected: true };
     }
 
     const id = `slp-${this.seq++}`;
@@ -517,7 +523,7 @@ export class StarlightWarSim {
       p.team,
       'all',
     );
-    return { player: toPublicPlayer(p), reconnected: false };
+    return { player: toPublicPlayer(p, this.matchTime), reconnected: false };
   }
 
   disconnectPlayer(playerId: string): void {

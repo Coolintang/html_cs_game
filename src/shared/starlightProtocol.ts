@@ -99,6 +99,8 @@ export interface ContributionStats {
   interceptions: number;
   cratesRecovered: number;
   kills: number;
+  npcKills?: number;
+  aiMechKills?: number;
   deaths: number;
   damageDealt: number;
   missionsCompleted: number;
@@ -333,6 +335,7 @@ export interface RemotePlayerNet {
   yaw: number;
   pitch: number;
   lastProcessedSeq: number;
+  lastShotSeq?: number;
   hp: number;
   maxHp: number;
   shield: number;
@@ -340,6 +343,7 @@ export interface RemotePlayerNet {
   ammo: number;
   maxAmmo: number;
   reloadingUntil: number;
+  ventReadyAt?: number;
   alive: boolean;
   respawnTimer: number;
   weaponHeat: number;
@@ -379,6 +383,7 @@ export interface CombatShotNet {
 }
 
 export interface StarlightSimSnapshot {
+  round?: number;
   roomId: string;
   tick: number;
   matchTime: number;
@@ -423,6 +428,7 @@ export interface StarlightRoomSummary {
 export type StarlightClientMessage =
   | {
       type: 'join';
+      compactV1?: boolean;
       roomId: string;
       sessionToken: string;
       name: string;
@@ -511,6 +517,7 @@ export interface HitConfirmNet {
 
 // Server -> Client WebSocket messages
 export type StarlightServerMessage =
+  | { type: 'frame_v1'; snapshot: ReturnType<typeof import('./starlight/snapshotWire.ts').packSnapshot> }
   | {
       type: 'welcome';
       playerId: string;
@@ -737,6 +744,8 @@ export const TACTICAL_PING_LABELS: Record<TacticalPingKind, string> = {
   repair: '请求维修',
   rally: '紧急集合',
 };
+
+export const VENT_COOLDOWN_SEC = 6.5;
 
 export const STARLIGHT_MATCH_DEFAULTS = {
   targetEnergy: 2400,

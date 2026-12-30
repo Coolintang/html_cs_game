@@ -5,6 +5,11 @@ import {
 import { UNIT_STATS_BASE } from './simConfig.ts';
 import { resolveActorContacts, unitRadius, type ContactWorld } from './arenaCollision.ts';
 
+/** Keep the camera, thrusters, HUD and transmitted intent on one hysteresis latch. */
+export function boostLocked(energy: number, exhausted: boolean, overdrive: boolean): boolean {
+  return !overdrive && (energy <= 1 || (exhausted && energy < 24));
+}
+
 export interface FlightInput {
   moveX: number;
   moveY: number;

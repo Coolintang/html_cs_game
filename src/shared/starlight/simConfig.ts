@@ -272,6 +272,7 @@ export interface StarlightSimContext {
   readonly eventIntervalSec: number;
   readonly enableAi: boolean;
   readonly aiDifficulty: AiDifficulty;
+  readonly round: number;
   tick: number;
   matchTime: number;
   winner: StarlightTeam | 'draw' | null;

@@ -1,6 +1,7 @@
 import { dropCargo } from './frontier.ts';
 import { bearing, facingSource, shotTrait, traits } from './roleTraits.ts';
 import {
+  VENT_COOLDOWN_SEC,
   STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
   STARLIGHT_WEAPONS,
@@ -58,8 +59,8 @@ export function applyPlayerInputAction(
   const canBoost = Boolean(intent.boost) && !p.chassisOverheated;
   p.boosting = canBoost;
 
-  // Authoritative emergency cooling vent (R key)
-  if (intent.vent && ctx.matchTime - p.lastVentAt >= 6.5) {
+  // Authoritative emergency cooling vent (Q key)
+  if (intent.vent && ctx.matchTime >= p.lastVentAt + VENT_COOLDOWN_SEC) {
     p.lastVentAt = ctx.matchTime;
     const inEmp = ctx.isInsideEmpStorm(p.position);
     const ventDrop = inEmp ? 24 : 42;
@@ -422,7 +423,7 @@ export function applyAuthoritativeDamageAction(
         attacker.stats.kills += 1;
         attacker.credits += creditsAwarded;
         attacker.skillCharge = clamp(attacker.skillCharge + 35, 0, 100);
-        ctx.pushLog(`${attacker.name} 击毁了敌方机甲 ${target.name}（+180 积分）`, attacker.team, 'all');
+        ctx.pushLog(`${attacker.name} 击毁了机甲 ${target.name}（+180 积分）`, attacker.team, 'all');
       }
     }
     return { applied: total, shieldAbsorbed, destroyed, creditsAwarded, guarded };
@@ -440,6 +441,8 @@ export function applyAuthoritativeDamageAction(
       attacker.stats.damageDealt += res.applied;
       if (res.destroyed) {
         const isAiMech = target.unitClass === 'ai_mech';
+        const counter = isAiMech ? 'aiMechKills' : 'npcKills';
+        attacker.stats[counter] = (attacker.stats[counter] ?? 0) + 1;
         creditsAwarded = isAiMech
           ? target.archetype === 'assault' || target.archetype === 'escort'
             ? 110
@@ -449,7 +452,7 @@ export function applyAuthoritativeDamageAction(
         attacker.credits += creditsAwarded;
         attacker.skillCharge = clamp(attacker.skillCharge + (isAiMech ? 24 : 10), 0, 100);
         ctx.pushLog(
-          `${attacker.name} 摧毁敌方${isAiMech ? ' AI 机甲 ' : '驻防小兵 '}${target.name}（+${creditsAwarded} 积分）`,
+          `${attacker.name} 摧毁${isAiMech ? ' AI 机甲 ' : '驻防小兵 '}${target.name}（+${creditsAwarded} 积分）`,
           attacker.team,
           isAiMech ? 'all' : attacker.team,
         );

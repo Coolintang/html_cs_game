@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { unpackSnapshot } from '../src/shared/starlight/snapshotWire.ts';
 import http from 'node:http';
 import express from 'express';
 import { WebSocket } from 'ws';
@@ -91,6 +92,7 @@ async function joinClient(
     name: string;
     team: StarlightTeam;
     unitId?: StarlightUnitId;
+    compactV1?: boolean;
     aiDifficulty?: 'normal' | 'elite' | 'ace';
   },
 ): Promise<TestClient> {
@@ -102,7 +104,12 @@ async function joinClient(
 
   ws.on('message', (raw) => {
     try {
-      const msg = JSON.parse(String(raw)) as StarlightServerMessage;
+      let msg = JSON.parse(String(raw)) as StarlightServerMessage;
+      if (msg.type === 'frame_v1' && opts.compactV1) {
+        msg = { type: 'snapshot', snapshot: unpackSnapshot(msg.snapshot) };
+      } else if (msg.type === 'snapshot' && opts.compactV1) {
+        throw new Error('Expected a compact frame');
+      }
       if (msg.type === 'snapshot') latestSnapshot = msg.snapshot;
       if (msg.type === 'welcome') latestSnapshot = msg.snapshot;
       if (msg.type === 'action_result') {
@@ -137,6 +144,7 @@ async function joinClient(
   ws.send(
     JSON.stringify({
       type: 'join',
+      compactV1: opts.compactV1,
       roomId: opts.roomId,
       sessionToken: opts.sessionToken,
       name: opts.name,
@@ -259,6 +267,7 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
       roomId: 'room-alpha',
       sessionToken: 'tok_alpha_red_02',
       name: 'RedGuest',
+      compactV1: true,
       team: 'red',
       unitId: 'aegis-mk1',
     });
@@ -346,6 +355,17 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
     const receipt1 = await hitP1;
     assert.equal(receipt1.shotSeq, s1);
 
+    blue.sendObj({ type: 'reload' });
+    const reload = await blue.waitForSnapshot(s => s.players.some(p => p.id === blue.playerId && p.reloadingUntil > s.matchTime));
+    assert.equal(reload.players.find(p => p.id === blue.playerId)?.lastShotSeq, s1);
+
+    const sender = reload.players.find(p => p.id === blue.playerId)!;
+    blue.sendObj({ type: 'ping', kind: 'defend', position: sender.position });
+    const marked = await blue.waitForSnapshot(s => s.pings.some(p => p.senderId === blue.playerId));
+    const enemyView = await red.waitForSnapshot(s => s.tick >= marked.tick);
+    assert.ok(!enemyView.pings.some(p => p.team === 'blue'));
+    assert.ok(!enemyView.recentLogs.some(l => l.scope === 'blue'));
+
     // Duplicate shotSeq rejected
     blue.sendObj({
       type: 'fire_shot',
@@ -398,6 +418,7 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
       roomId: 'room-alpha',
       sessionToken: 'tok_alpha_red_02',
       name: 'RedGuest',
+      compactV1: true,
       team: 'red',
       unitId: 'aegis-mk1',
     });
@@ -431,6 +452,7 @@ test('WS Integration 10–15: 5v5 full room cap, simulated latency/drop/reconnec
     for (let i = 0; i < 10; i++) {
       const c = await joinClient(srv.port, {
         roomId: 'stress-10p',
+        compactV1: true,
         sessionToken: `tok_stress_player_${String(i).padStart(2, '0')}`,
         name: `Pilot${i + 1}`,
         team: i % 2 === 0 ? 'blue' : 'red',
@@ -525,6 +547,7 @@ test('WS Integration 10–15: 5v5 full room cap, simulated latency/drop/reconnec
     clients[2] = await joinClient(srv.port, {
       roomId: 'stress-10p',
       sessionToken: 'tok_stress_player_02',
+      compactV1: true,
       name: 'Pilot3',
       team: 'blue',
       unitId: units[2 % units.length],

@@ -29,6 +29,7 @@ interface EntityTrack {
   head: number; // index of oldest sample
   count: number;
   lastTouchedTick: number;
+  warpSeq?: number;
   initialized: boolean;
   wasAlive: boolean;
   smoothX: number;
@@ -68,14 +69,11 @@ function createTrack(): EntityTrack {
   };
 }
 
-/**
- * Zero-GC snapshot timeline interpolator with adaptive jitter buffer and damped dead-reckoning.
- * Eliminates AI mech, NPC trooper, remote pilot, and shuttle stutter/flicker under real WebSocket latency
- * and Cloud Run packet batching while keeping render-loop allocations at zero.
- */
+/** Reusable pose tracks with an adaptive jitter buffer and bounded extrapolation. */
 export class EntityInterpolator {
   private tracks = new Map<string, EntityTrack>();
   private latestTick = -1;
+  private nextSweepTick = 30;
   private latestServerTime = 0;
   private renderTime = 0;
   private hasTime = false;
@@ -87,6 +85,7 @@ export class EntityInterpolator {
   reset(): void {
     this.tracks.clear();
     this.latestTick = -1;
+    this.nextSweepTick = 30;
     this.latestServerTime = 0;
     this.renderTime = 0;
     this.hasTime = false;
@@ -110,10 +109,7 @@ export class EntityInterpolator {
    */
   ingestSnapshot(snap: StarlightSimSnapshot, arrivalWallSec?: number): void {
     const tick = snap.tick;
-    if (tick < this.latestTick - 3) {
-      // Match reset or reconnected room
-      this.reset();
-    }
+    // Only the session owner can reset the timeline. Late bursts must never rewind it.
     if (tick <= this.latestTick) return;
 
     const serverTime = tick * SERVER_TICK_DT;
@@ -175,6 +171,7 @@ export class EntityInterpolator {
         p.yaw,
         p.pitch,
         p.alive,
+        p.warpSeq,
       );
     }
 
@@ -196,7 +193,8 @@ export class EntityInterpolator {
     }
 
     // Periodically prune tracks not present for > 45 ticks (1.5s) to prevent unbounded map growth
-    if (tick % 30 === 0) {
+    if (tick >= this.nextSweepTick) {
+      this.nextSweepTick = tick + 30;
       this.tracks.forEach((tr, key) => {
         if (tick - tr.lastTouchedTick > 45) {
           this.tracks.delete(key);
@@ -215,12 +213,24 @@ export class EntityInterpolator {
     yaw: number,
     pitch: number,
     alive: boolean,
+    warpSeq?: number,
   ): void {
     let tr = this.tracks.get(key);
     if (!tr) {
       tr = createTrack();
       this.tracks.set(key, tr);
     }
+    if (tr.count > 0) {
+      const prev = tr.samples[(tr.head + tr.count - 1) % RING_CAPACITY];
+      // Visibility follows the authoritative life state, so old samples cannot be
+      // replayed after respawn, reconnect or a short-range wormhole jump.
+      if (alive !== prev.alive || warpSeq !== tr.warpSeq || tick - tr.lastTouchedTick > 15 ||
+          (x - prev.x) ** 2 + (y - prev.y) ** 2 + (z - prev.z) ** 2 > TELEPORT_DIST_SQ) {
+        tr.head = tr.count = 0;
+        tr.initialized = false;
+      }
+    }
+    tr.warpSeq = warpSeq;
     tr.lastTouchedTick = tick;
 
     let writeIdx: number;
@@ -245,8 +255,8 @@ export class EntityInterpolator {
    * Advance the smooth render clock once per display frame before sampling entity poses.
    */
   advanceClock(dt: number): void {
-    if (!this.hasTime) return;
-    const clampedDt = Math.max(0.0005, Math.min(0.1, dt));
+    if (!this.hasTime || dt <= 0) return;
+    const clampedDt = Math.min(0.25, dt);
     const prevRender = this.renderTime;
     const targetRender = Math.max(0, this.latestServerTime - this.interpDelay);
     const drift = targetRender - (this.renderTime + clampedDt);

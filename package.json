@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
+    "check:starlight": "node --import tsx --test --test-concurrency=1 tests/starlight-control-stability.test.ts && node --import tsx scripts/audit-starlight.mjs --check",
+    "prebuild": "npm run check:starlight",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

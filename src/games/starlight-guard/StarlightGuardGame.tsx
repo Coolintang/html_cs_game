@@ -152,7 +152,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         unitId: hud.chassisId,
         matchScore: hud.totalScore,
         stats: me?.stats ?? {
-          kills: hud.trooperKills,
+          kills: hud.totalKills,
           deaths: hud.deaths,
           captures: hud.captures,
           energyDelivered: 0,
@@ -354,7 +354,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         {
           id: 'vent',
           label: '散热',
-          subLabel: hud && hud.ventCooldown > 0 ? `${hud.ventCooldown.toFixed(0)}s` : undefined,
+          subLabel: hud && hud.ventCooldown > 0 ? `${Math.ceil(hud.ventCooldown)}s` : undefined,
           kind: 'tap',
           variant: hud?.overheated || hud?.chassisOverheated ? 'danger' : 'amber',
           size: 'sm',

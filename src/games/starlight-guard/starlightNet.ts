@@ -12,6 +12,7 @@ import type {
   TacticalPingKind,
   Vec3Net,
 } from '../../shared/starlightProtocol';
+import { unpackSnapshot } from '../../shared/starlight/snapshotWire';
 import { StarlightWarSim } from '../../shared/starlightSim';
 
 export type NetConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'local_fallback';
@@ -85,6 +86,10 @@ export class StarlightNetClient {
     aiDifficulty?: AiDifficulty;
   }): void {
     this.disposed = false;
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.roomId = opts.roomId.trim() || 'starlight-alpha';
     this.joinConfig = {
       roomId: this.roomId,
@@ -141,6 +146,7 @@ export class StarlightNetClient {
         this.stopLocalFallback();
         this.send({
           type: 'join',
+          compactV1: true,
           roomId: this.joinConfig.roomId,
           sessionToken: this.sessionToken,
           name: this.joinConfig.name,
@@ -165,6 +171,8 @@ export class StarlightNetClient {
             this.isHost = msg.isHost;
             this.setStatus('online', msg.reconnected);
             this.callbacks.onSnapshot(msg.snapshot);
+          } else if (msg.type === 'frame_v1') {
+            this.callbacks.onSnapshot(unpackSnapshot(msg.snapshot));
           } else if (msg.type === 'snapshot') {
             this.callbacks.onSnapshot(msg.snapshot);
           } else if (msg.type === 'hit_confirm') {
@@ -211,6 +219,11 @@ export class StarlightNetClient {
     }, 2000);
   }
 
+  private emitLocalSnapshot(sim: StarlightWarSim): void {
+    const team = sim.players.get(this.playerId)?.team;
+    if (team) this.callbacks.onSnapshot(sim.getSnapshotForTeam(team));
+  }
+
   private startLocalFallback(): void {
     if (this.localSim || this.disposed) return;
     const sim = new StarlightWarSim({
@@ -228,11 +241,11 @@ export class StarlightNetClient {
     this.isHost = true;
     this.localSim = sim;
     this.setStatus('local_fallback');
-    this.callbacks.onSnapshot(sim.getSnapshot());
+    this.emitLocalSnapshot(sim);
     this.localTimer = window.setInterval(() => {
       if (!this.localSim) return;
       this.localSim.step(1 / 30);
-      this.callbacks.onSnapshot(this.localSim.getSnapshot());
+      this.emitLocalSnapshot(this.localSim);
     }, 33);
   }
 
@@ -289,7 +302,7 @@ export class StarlightNetClient {
       case 'recall': {
         const res = sim.travel(this.playerId, msg.type);
         this.callbacks.onActionResult?.(res.ok, msg.type, res.reason);
-        this.callbacks.onSnapshot(sim.getSnapshot());
+        this.emitLocalSnapshot(sim);
         break;
       }
       case 'use_skill': {
@@ -309,7 +322,7 @@ export class StarlightNetClient {
       }
       case 'request_reset':
         sim.resetMatch();
-        this.callbacks.onSnapshot(sim.getSnapshot());
+        this.emitLocalSnapshot(sim);
         break;
       default:
         break;

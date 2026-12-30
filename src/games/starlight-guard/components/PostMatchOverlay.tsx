@@ -117,7 +117,7 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
                 {sortedContributions.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-3 px-3 text-center text-slate-400">
-                      本局积分 {hud.totalScore} · 太空兵 {hud.trooperKills} · 王牌 {hud.aceKills} · 占点{' '}
+                      本局积分 {hud.totalScore} · 驻防小兵 {hud.trooperKills} · AI 机甲 {hud.aceKills} · 占点{' '}
                       {hud.captures}
                     </td>
                   </tr>
@@ -158,8 +158,8 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
           <span>
-            个人积分 {hud.totalScore}（历史最高 {hud.bestScore}） · 太空兵 {hud.trooperKills} · 王牌{' '}
-            {hud.aceKills} · 阵亡 {hud.deaths}
+            个人积分 {hud.totalScore}（历史最高 {hud.bestScore}） · 驻防小兵 {hud.trooperKills} · AI 机甲{' '}
+            {hud.aceKills} · 玩家 {hud.totalKills - hud.trooperKills - hud.aceKills} · 阵亡 {hud.deaths}
           </span>
           <div className="flex flex-wrap items-center gap-2.5">
             <button

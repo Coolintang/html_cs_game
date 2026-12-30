@@ -126,7 +126,7 @@ export const PLATFORM_GAMES: GameModuleDef[] = [
     artTheme: 'starlight',
     highlights: [
       '模拟飞行摇杆 + 划屏瞄准连射 + 独立升降/变形/职能技能/紧急散热触屏按钮',
-      'Q/触屏无缝切换战甲/战舰形态 · F/触屏释放五大机甲专属职能技能',
+      'Q 散热 · R 换弹 · X/右键变形 · F 释放机甲职能技能',
       '拦截运输艇后携货交付 · G 空载返航 · J 侦察虫洞增援',
     ],
   },

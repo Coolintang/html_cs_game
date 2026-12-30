@@ -348,7 +348,7 @@ export function FlightHud({
       {/* Left Comms, Active Tactical Mission, Faction Support Upgrades & Pings */}
       <div className="sg-comms">
         <div>
-          积分 <b>{h.credits}</b>　击毁 <b>{h.trooperKills}</b>　占点 <b>{h.captures}</b>　航运/货箱{' '}
+          积分 <b>{h.credits}</b>　击毁 <b>{h.totalKills}</b>　占点 <b>{h.captures}</b>　航运/货箱{' '}
           <b>
             {h.shuttles.length}/{h.crates.length}
           </b>
@@ -603,7 +603,7 @@ export function FlightHud({
             <div className="sg-actions">
               <button onClick={() => engine?.triggerEmergencyVent()} title="按 Q 紧急散热，快速降低武器与机体热量">
                 <kbd>Q</kbd>
-                {h.ventCooldown > 0 ? `散热 ${h.ventCooldown.toFixed(0)}s` : '散热'}
+                {h.ventCooldown > 0 ? `散热 ${h.ventCooldown.toFixed(1)}s` : '散热'}
               </button>
               <button onClick={() => engine?.triggerReload()} title="按 R 手动装填弹药">
                 <kbd>R</kbd>

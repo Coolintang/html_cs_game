@@ -151,3 +151,34 @@ const gateFailed =
 if(process.argv.includes('--check') && (gateFailed || results.some(r=>r.dots.some(d=>d>-.95)||Object.keys(r.hits).length)))
   process.exitCode=1;
 
+
+// Exercise the real Three.js transforms, including the instanced NPC body, on a slow display.
+// The 50ms physics cap must not delay distant actors by another 50ms every frame.
+function probeSlowFrames() {
+  const scene = new StarlightConvoyVisuals(textures);
+  const snap = gateSim.getSnapshot();
+  const units = ['npc_trooper','ai_mech'].map(kind => snap.aiUnits.find(u => u.unitClass === kind && u.team === 'blue'));
+  snap.aiUnits = units;
+  const camera = new T.Vector3(0,0,100);
+  const transform = new T.Matrix4();
+  let maxLag = 0;
+  for (let frame = 1; frame <= 60; frame++) {
+    for (let i = 0; i < 3; i++) {
+      snap.tick++;
+      for (const u of units) u.position = { x: snap.tick * 0.8, y: 0, z: 0 };
+      scene.ingestSnapshot(snap);
+    }
+    scene.syncAndAnimate(0.05, frame / 10, snap, '', camera, 0.1);
+    const body = scene.trooperBatches.blue.bodyMeshes[0];
+    if (body.count !== 1) throw Error('NPC batch visibility changed in open space');
+    body.getMatrixAt(0, transform);
+    const mech = scene.getRenderedAiPosition(units[1].id);
+    if (!mech) throw Error('Tactical mech disappeared in open space');
+    for (const x of [transform.elements[12], mech.x]) {
+      maxLag = Math.max(maxLag, Math.abs(units[0].position.x - x));
+    }
+  }
+  console.log(JSON.stringify({ slowFrameMaxLagMetres: maxLag }));
+  if (!(maxLag < 5)) throw Error('Slow-frame timeline fell behind by 5m or more at 24m/s');
+}
+if (process.argv.includes('--check')) probeSlowFrames();

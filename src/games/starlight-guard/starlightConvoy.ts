@@ -245,6 +245,7 @@ export class StarlightConvoyVisuals {
       const bodyMeshes = assets.geometries.map((geo, i) => {
         const im = new THREE.InstancedMesh(geo, assets.materials[i], MAX_INSTANCED_TROOPERS_PER_TEAM);
         im.count = 0;
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         im.frustumCulled = false;
         this.trooperBatchGroup.add(im);
         return im;
@@ -255,6 +256,7 @@ export class StarlightConvoyVisuals {
         MAX_INSTANCED_TROOPERS_PER_TEAM * 2,
       );
       plumeMesh.count = 0;
+      plumeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       plumeMesh.frustumCulled = false;
       this.trooperBatchGroup.add(plumeMesh);
       return { bodyMeshes, plumeMesh };
@@ -269,6 +271,7 @@ export class StarlightConvoyVisuals {
       MAX_INSTANCED_TROOPERS_PER_TEAM * 2,
     );
     this.trooperMarkRingMesh.count = 0;
+    this.trooperMarkRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.trooperMarkRingMesh.frustumCulled = false;
     this.trooperBatchGroup.add(this.trooperMarkRingMesh);
 
@@ -780,6 +783,10 @@ export class StarlightConvoyVisuals {
     };
   }
 
+  resetTimeline(): void {
+    this.interpolator.reset();
+  }
+
   ingestSnapshot(snap: StarlightSimSnapshot): void {
     this.interpolator.ingestSnapshot(snap);
   }
@@ -804,6 +811,7 @@ export class StarlightConvoyVisuals {
     snap: StarlightSimSnapshot | null,
     localPlayerId: string,
     cameraPosition: THREE.Vector3,
+    frameDelta = dt,
   ): void {
     const detailRangeSq = (this.quality === 'low' ? 65 : this.quality === 'high' ? 155 : 105) ** 2;
     const detailOffSq = detailRangeSq * 1.38;
@@ -818,7 +826,7 @@ export class StarlightConvoyVisuals {
     if (!snap) return;
     // Defensive idempotent ingest (real online frames are already ingested immediately on WS receipt)
     this.interpolator.ingestSnapshot(snap);
-    this.interpolator.advanceClock(dt);
+    this.interpolator.advanceClock(frameDelta);
 
     // 1. Shuttles — unified orientation, smooth turn banking, slope pitch & docked plume retraction
     const activeShuttleIds = this.scratchShuttleIds;

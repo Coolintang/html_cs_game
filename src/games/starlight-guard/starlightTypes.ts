@@ -547,6 +547,7 @@ export interface StarlightHudSnapshot {
   // Scoring & stats
   credits: number;
   totalScore: number;
+  totalKills: number;
   trooperKills: number;
   aceKills: number;
   structuresDestroyed: number;

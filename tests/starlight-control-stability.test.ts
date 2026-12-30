@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { StarlightWarSim } from '../src/shared/starlightSim.ts';
-import { advanceFlight, type FlightInput } from '../src/shared/starlight/flightMotion.ts';
+import { packSnapshot, unpackSnapshot } from '../src/shared/starlight/snapshotWire.ts';
+import { STARLIGHT_WEAPONS, VENT_COOLDOWN_SEC } from '../src/shared/starlightProtocol.ts';
+import { advanceFlight, boostLocked, type FlightInput } from '../src/shared/starlight/flightMotion.ts';
 import { UNIT_STATS_BASE } from '../src/shared/starlight/simConfig.ts';
 import type { StarlightSimSnapshot, StarlightUnitId } from '../src/shared/starlightProtocol.ts';
 import { EntityInterpolator, type InterpolatedPose } from '../src/games/starlight-guard/engine/EntityInterpolator.ts';
@@ -14,41 +16,27 @@ import { EntityInterpolator, type InterpolatedPose } from '../src/games/starligh
  */
 
 test('PERMANENT GATE 1: Boost energy hysteresis eliminates Shift-hold 15-20Hz flicker', () => {
-  // Mirrors StarlightEngine.ts boost hysteresis logic across 12s (720 frames @ 60Hz) of continuous Shift hold
-  let energy = 100;
-  let boostExhausted = false;
-  let prevBoost = false;
-  let transitions = 0;
-  let minFramesBetweenTransitions = Infinity;
-  let framesSinceLastTransition = 999;
-
-  const dt = 1 / 60;
-  for (let frame = 0; frame < 720; frame++) {
-    if (energy <= 1) boostExhausted = true;
-    else if (energy >= 24) boostExhausted = false;
-
-    const wantBoost = !boostExhausted;
-    if (frame > 0 && wantBoost !== prevBoost) {
-      transitions += 1;
-      minFramesBetweenTransitions = Math.min(minFramesBetweenTransitions, framesSinceLastTransition);
-      framesSinceLastTransition = 0;
-    } else {
-      framesSinceLastTransition += 1;
+  for (const hz of [30, 60, 144]) {
+    let energy = 100;
+    let exhausted = false;
+    let last = -Infinity;
+    let transitions = 0;
+    for (let frame = 0; frame < 12 * hz; frame++) {
+      const next = boostLocked(energy, exhausted, false);
+      if (exhausted !== next) {
+        assert.ok((frame - last) / hz >= 0.75, 'Boost chattered while holding Shift');
+        transitions++;
+        last = frame;
+      }
+      exhausted = next;
+      energy = Math.max(0, Math.min(100, energy + (exhausted ? 16 : -28) / hz));
     }
-    prevBoost = wantBoost;
-
-    if (wantBoost) {
-      energy = Math.max(0, energy - dt * 28);
-    } else {
-      energy = Math.min(100, energy + dt * 16);
-    }
+    assert.ok(transitions >= 2 && transitions <= 8);
   }
-
-  assert.ok(transitions >= 2 && transitions <= 8, `Expected smooth macro boost cycles, got ${transitions} toggles`);
-  assert.ok(
-    minFramesBetweenTransitions >= 45,
-    `Boost chattered after only ${minFramesBetweenTransitions} frames (< 0.75s) — anti-flicker gate violated`,
-  );
+  assert.equal(boostLocked(1, false, false), true);
+  assert.equal(boostLocked(23.99, true, false), true);
+  assert.equal(boostLocked(24, true, false), false);
+  assert.equal(boostLocked(0, true, true), false);
 });
 
 test('PERMANENT GATE 2: 30Hz authoritative sync has zero transform or flight rubber-band flicker', () => {
@@ -261,6 +249,20 @@ test('PERMANENT GATE 3: Combat logs strictly separate global broadcasts from Blu
   assert.equal(sim.activatePlayerSkill(blueP.id).ok, true);
   assert.equal(sim.activatePlayerSkill(redP.id).ok, true);
 
+  for (const p of [blueP, redP]) {
+    assert.ok(sim.sendPing(p.id, 'rally', p.position).ok);
+    sim.broadcasts.push({
+      id: 456, code: 'private', teamScope: p.team, text: 'orders', tone: p.team,
+      priority: 'info', time: 0, ttl: 2,
+    });
+  }
+  sim.step(1 / 30);
+  for (const team of ['blue', 'red'] as const) {
+    const frame = sim.getSnapshotForTeam(team);
+    assert.deepEqual(frame.pings.map(p => p.team), [team]);
+    assert.deepEqual(frame.missions.map(m => m.team), [team]);
+    assert.deepEqual(frame.broadcasts.filter(b => b.code === 'private').map(b => b.teamScope), [team]);
+  }
   // Trigger a global event log
   sim.triggerEventNow('meteor_fall');
 
@@ -294,7 +296,7 @@ test('PERMANENT GATE 4: Expanded 44-unit battlefield (12 AI mechs + 32 fixed NPC
     seed: 515,
     aiDifficulty: 'ace',
     enableAi: true,
-    firstEventDelaySec: 9999,
+    firstEventDelaySec: 38,
   });
 
   // Join 10 players (5v5) to stress worst-case snapshot & tick budget
@@ -319,22 +321,31 @@ test('PERMANENT GATE 4: Expanded 44-unit battlefield (12 AI mechs + 32 fixed NPC
   assert.equal(npcTroopers.filter((u) => u.team === 'blue').length, 16);
   assert.equal(npcTroopers.filter((u) => u.team === 'red').length, 16);
 
-  // Run 15 seconds (300 ticks @ 20Hz or 450 @ 30Hz) and verify lively combat + tick/snapshot budgets
+  // Include the first event and peak volleys, not just the last tick.
   let totalStepMs = 0;
   let shotsObserved = 0;
-  const ticks = 300;
+  const ticks = 2700;
+  let peakBytes = 0;
+  let totalAiMs = 0;
   for (let i = 0; i < ticks; i++) {
     sim.step(1 / 30);
     totalStepMs += sim.lastStepDurationMs;
-    const s = sim.getSnapshotForTeam('blue');
+    totalAiMs += sim.lastAiDecisionMs;
+    const s = sim.getSnapshotForTeam(i % 2 ? 'blue' : 'red');
+    const json = JSON.stringify({ type: 'frame_v1', snapshot: packSnapshot(s) });
+    peakBytes = Math.max(peakBytes, Buffer.byteLength(json));
+    if (i % 60 === 0 || (!shotsObserved && s.recentShots?.length)) {
+      const restored = unpackSnapshot(JSON.parse(json).snapshot);
+      assert.deepEqual(JSON.parse(JSON.stringify(restored)), JSON.parse(JSON.stringify(s)));
+    }
     if (s.recentShots && s.recentShots.length > 0) shotsObserved += s.recentShots.length;
   }
 
   const avgStepMs = totalStepMs / ticks;
-  const snapBytes = Buffer.byteLength(JSON.stringify(sim.getSnapshotForTeam('blue')), 'utf8');
+  console.log({ peakBytes, avgStepMs, avgAiMs: totalAiMs / ticks });
   assert.ok(avgStepMs < 15, `Average 10P+44AI step time ${avgStepMs.toFixed(2)}ms exceeded 15ms fluidity gate`);
-  assert.ok(sim.lastAiDecisionMs < 3, `AI decision tick ${sim.lastAiDecisionMs.toFixed(2)}ms exceeded 3ms budget`);
-  assert.ok(snapBytes < 28000, `10P+44AI snapshot payload ${snapBytes}B exceeded 28000B budget`);
+  assert.ok(totalAiMs / ticks < 3, `AI decision tick ${(totalAiMs / ticks).toFixed(2)}ms exceeded 3ms budget`);
+  assert.ok(peakBytes < 28000, `10P+44AI snapshot payload ${peakBytes}B exceeded 28000B budget`);
   assert.ok(shotsObserved > 0, 'Frontline NPC troopers and AI mechs should actively exchange fire');
 });
 
@@ -436,19 +447,18 @@ test('PERMANENT GATE 6: AI mechs and NPC troopers glide smoothly at 60Hz under 1
       const prev = prevPos.get(ai.id);
       if (prev && prev.alive) {
         const stepDist = Math.hypot(pose.x - prev.x, pose.y - prev.y, pose.z - prev.z);
-        if (stepDist < 30) {
-          if (stepDist > maxStepJumpM) {
-            maxStepJumpM = stepDist;
-            maxStepUnit = ai.id;
-          }
-          if (stepDist > 0.02) movedSampleCount++;
-          else if (ai.state === 'patrol' || ai.state === 'capture') stallFrameCount++;
+        if (stepDist > maxStepJumpM) {
+          maxStepJumpM = stepDist;
+          maxStepUnit = ai.id;
         }
+        if (stepDist > 0.02) movedSampleCount++;
+        else if (ai.state === 'patrol' || ai.state === 'capture') stallFrameCount++;
       }
       prevPos.set(ai.id, { x: pose.x, y: pose.y, z: pose.z, alive: true });
     }
   }
 
+  console.log({ maxStepJumpM, movedSampleCount, stallFrameCount });
   assert.ok(movedSampleCount > 500, 'Expected active 60Hz motion samples across 44 units');
   assert.ok(
     maxStepJumpM < 2.2,
@@ -459,4 +469,107 @@ test('PERMANENT GATE 6: AI mechs and NPC troopers glide smoothly at 60Hz under 1
     stallRatio < 0.08,
     `AI/trooper stall ratio ${(stallRatio * 100).toFixed(1)}% under 140ms WS burst jitter exceeded 8% smoothness gate`,
   );
+});
+
+test('PERMANENT GATE 7: late packets cannot rewind NPCs, revive a corpse or replay movement across a warp', () => {
+  const sim = new StarlightWarSim({ roomId: 'life', seed: 991, enableAi: true });
+  sim.joinOrReconnect({ sessionToken: 'life-blue', name: 'Blue', team: 'blue', unitId: 'aegis-mk1' });
+  const snap = sim.getSnapshot();
+  const npc = snap.aiUnits.find(u => u.unitClass === 'npc_trooper')!;
+  const pilot = snap.players[0];
+  const interp = new EntityInterpolator();
+  const pose = {} as InterpolatedPose;
+  function ingest(tick: number) {
+    snap.tick = tick;
+    interp.ingestSnapshot(snap, tick / 30);
+    interp.advanceClock(1 / 30);
+  }
+  for (let i = 1; i <= 10; i++) {
+    npc.position.x = i;
+    ingest(i);
+  }
+  const time = interp.getRenderTime();
+  interp.ingestSnapshot({ ...snap, tick: 3 }, 0.45);
+  assert.equal(interp.getRenderTime(), time);
+  npc.alive = false;
+  ingest(11);
+  assert.ok(interp.sample('ai:' + npc.id, 1 / 60, pose));
+  assert.equal(pose.alive, false);
+  npc.position.x = 32;
+  npc.alive = true;
+  pilot.warpSeq = (pilot.warpSeq ?? 0) + 1;
+  pilot.position.x += 20;
+  ingest(12);
+  for (const [key, expected] of [['ai:' + npc.id, npc.position.x], ['pl:' + pilot.id, pilot.position.x]] as const) {
+    assert.ok(interp.sample(key, 1 / 60, pose));
+    assert.ok(pose.alive);
+    assert.equal(pose.x, expected);
+  }
+  interp.reset();
+  assert.equal(interp.sample('ai:' + npc.id, 1 / 60, pose), false);
+  ingest(0);
+  assert.ok(interp.sample('ai:' + npc.id, 1 / 60, pose));
+});
+
+test('PERMANENT GATE 8: vent, reload, and restart use the authoritative match clock', () => {
+  const sim = new StarlightWarSim({ roomId: 'cooling', enableAi: false });
+  const { player } = sim.joinOrReconnect({ sessionToken: 'cool-blue', name: 'Blue', team: 'blue', unitId: 'aegis-mk1' });
+  const p = sim.players.get(player.id)!;
+  const vent = (seq: number) => sim.applyPlayerInput(p.id, {
+    seq, dt: 1 / 30, moveX: 0, moveY: 0, moveZ: 0, yaw: 0, pitch: 0, boost: false, fire: false, vent: true,
+  });
+  p.weaponHeat = p.chassisHeat = 80;
+  p.ammo -= 2;
+  assert.ok(sim.requestReload(p.id).ok);
+  assert.equal(sim.requestReload(p.id).reason, 'reloading');
+  vent(1);
+  assert.equal(p.weaponHeat, 38);
+  assert.ok(p.chassisHeat < 45);
+  assert.equal(sim.getSnapshotForTeam(p.team).players[0].ventReadyAt, VENT_COOLDOWN_SEC);
+  for (let i = 0; i < 90; i++) sim.step(1 / 30);
+  assert.equal(p.ammo, p.maxAmmo);
+  p.weaponHeat = 70;
+  vent(2);
+  assert.equal(p.weaponHeat, 70);
+  for (let i = 0; i < 110; i++) sim.step(1 / 30);
+  p.weaponHeat = 70;
+  vent(3);
+  assert.equal(p.weaponHeat, 28);
+  p.lastDamageAt = p.lastPingAt = sim.matchTime;
+  p.firing = p.boosting = true;
+  const round = sim.getSnapshot().round!;
+  sim.resetMatch();
+  assert.equal(sim.getSnapshot().round, round + 1);
+  assert.ok(sim.sendPing(p.id, 'defend', p.position).ok);
+  assert.equal(p.firing || p.boosting, false);
+  assert.equal(sim.getSnapshotForTeam(p.team).players[0].ventReadyAt, undefined);
+  p.position.z = 750;
+  p.shield = 1;
+  sim.step(1 / 30);
+  assert.ok(p.shield > 1);
+});
+
+test('NPC kills stay on the allied channel, mech kills are public and the scoreboard separates both', () => {
+  const sim = new StarlightWarSim({ roomId: 'score', enableAi: true, seed: 82 });
+  const { player } = sim.joinOrReconnect({ sessionToken: 'blue-ace', name: 'Blue', team: 'blue', unitId: 'solaris-omega' });
+  const p = sim.players.get(player.id)!;
+  p.position = { x: 250, y: 170, z: 450 };
+  for (const unitClass of ['npc_trooper', 'ai_mech']) {
+    const target = sim.aiDirector.units.find(u => u.team === 'red' && u.unitClass === unitClass)!;
+    target.position = { ...p.position, z: 410 };
+    target.shield = 0;
+    target.hp = 1;
+    const result = sim.processFireShot(p.id, {
+      shotSeq: p.lastShotSeq + 1, weaponId: STARLIGHT_WEAPONS[p.unitId].weaponId,
+      inputSeq: 1, aimDir: { x: 0, y: 0, z: -1 },
+    });
+    assert.equal(result.targetId, target.id);
+    assert.equal(result.destroyed, true);
+    const logged = (team: 'blue' | 'red') => sim.getSnapshotForTeam(team).recentLogs.some(l => l.text.includes(target.name));
+    assert.ok(logged('blue'));
+    assert.equal(logged('red'), unitClass === 'ai_mech');
+    for (let i = 0; i < 30; i++) sim.step(1 / 30);
+  }
+  const stats = sim.getSnapshotForTeam('blue').players[0].stats;
+  assert.deepEqual([stats.kills, stats.npcKills, stats.aiMechKills], [2, 1, 1]);
 });

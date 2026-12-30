@@ -1,7 +1,7 @@
 import { FrontierArt } from './frontierArt';
 import { FRONTIER } from '../../shared/starlight/frontier';
 import { flightGuide } from './navigation';
-import { advanceFlight, type FlightInput } from '../../shared/starlight/flightMotion';
+import { advanceFlight, boostLocked, type FlightInput } from '../../shared/starlight/flightMotion';
 import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
 import { ArsenalFx, crescent, type ShotKind as ProjectileVisualKind } from './arsenalFx';
@@ -44,6 +44,7 @@ import {
 import {
   STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
+  VENT_COOLDOWN_SEC,
   STARLIGHT_WEAPONS,
   type AiDifficulty,
   type FactionUpgradeId,
@@ -199,6 +200,7 @@ export class StarlightEngine {
   private inputSeq = 0;
   private shotSeq = 0;
   private pendingVent = false;
+  private ventAckSeq = 0;
   private latestInputMove = { x: 0, y: 0, z: 0 };
   private joinError = '';
   private warpSeq = 0;
@@ -269,6 +271,7 @@ export class StarlightEngine {
   // Scoring & stats
   private credits = 0;
   private totalScore = 0;
+  private totalKills = 0;
   private trooperKills = 0;
   private aceKills = 0;
   private structuresDestroyed = 0;
@@ -442,7 +445,10 @@ export class StarlightEngine {
       onHitConfirm: (receipt) => this.handleHitConfirm(receipt),
       onStatusChange: (status, reconnected) => {
         this.connectionStatus = status;
-        if (status === 'online' || status === 'local_fallback') this.hasSyncedSpawn = false;
+        if (status === 'online' || status === 'local_fallback') {
+          this.simSnap = null;
+          this.resetTimeline(!reconnected);
+        }
         if (reconnected) {
           this.pushFeed('已断线重连并恢复权威战局状态！', 'cyan');
         }
@@ -607,9 +613,11 @@ export class StarlightEngine {
     if (receipt.targetKind && receipt.targetId && this.simSnap) {
       let pos: { x: number; y: number; z: number } | null = null;
       if (receipt.targetKind === 'ai') {
-        pos = this.simSnap.aiUnits.find((u) => u.id === receipt.targetId)?.position ?? null;
+        pos = this.convoy.getRenderedAiPosition(receipt.targetId) ??
+          this.simSnap.aiUnits.find((u) => u.id === receipt.targetId)?.position ?? null;
       } else if (receipt.targetKind === 'player') {
-        pos = this.simSnap.players.find((p) => p.id === receipt.targetId)?.position ?? null;
+        pos = this.convoy.getRenderedRemotePosition(receipt.targetId) ??
+          this.simSnap.players.find((p) => p.id === receipt.targetId)?.position ?? null;
       } else if (receipt.targetKind === 'shuttle') {
         pos = this.simSnap.shuttles.find((s) => s.id === receipt.targetId)?.position ?? null;
       } else if (receipt.targetKind === 'station') {
@@ -635,7 +643,8 @@ export class StarlightEngine {
       this.audio.playExplosion(0.72);
       const kindLabel: Record<string, string> = {
         player: '敌方机师',
-        ai: '敌方战术AI',
+        ai: this.simSnap?.aiUnits.find(u => u.id === receipt.targetId)?.unitClass === 'npc_trooper'
+          ? '敌方驻防小兵' : '敌方 AI 机甲',
         shuttle: '敌方运输艇',
         station: '敌方资源站核心',
         relay: this.simSnap?.batteries.some(b => b.id === receipt.targetId) ? '敌方轨道炮台' : '敌方中继站',
@@ -659,7 +668,34 @@ export class StarlightEngine {
     }
   }
 
+  private resetTimeline(clearFeed: boolean): void {
+    this.convoy.resetTimeline();
+    this.hasSyncedSpawn = false;
+    this.pendingVent = false;
+    this.pendingTransformTarget = null;
+    this.pendingTransformUntil = 0;
+    this.ventAckSeq = 0;
+    this.ventCooldown = 0;
+    this.reloadingUntil = 0;
+    this.pendingReloadUntilPerf = 0;
+    if (clearFeed) {
+      this.seenLogId = this.seenBroadcastId = this.seenShotEventId = 0;
+      this.killFeed = [];
+    }
+  }
+
   private handleServerSnapshot(snap: StarlightSimSnapshot): void {
+    const prev = this.simSnap;
+    if (prev) {
+      // A reset can arrive even at the same tick. Legacy servers only have a tick counter.
+      const legacy = snap.round == null || prev.round == null;
+      if (prev.roomId !== snap.roomId || (legacy ? snap.tick < prev.tick : snap.round! > prev.round!)) {
+        this.totalScore = 0;
+        this.resetTimeline(true);
+      } else if (snap.tick < prev.tick || (!legacy && snap.round! < prev.round!)) {
+        return;
+      }
+    }
     this.simSnap = snap;
     this.aiDifficulty = snap.aiDifficulty;
     // Ingest every packet immediately so bursty WS delivery never drops intermediate timeline frames
@@ -700,6 +736,10 @@ export class StarlightEngine {
     if (me) {
       // A page reload can reconnect to a pilot whose input counter is already high.
       this.inputSeq = Math.max(this.inputSeq, me.lastProcessedSeq);
+      this.shotSeq = Math.max(this.shotSeq, me.lastShotSeq ?? 0);
+      if (!this.pendingVent && me.lastProcessedSeq >= this.ventAckSeq) {
+        this.ventCooldown = Math.max(0, (me.ventReadyAt ?? 0) - snap.matchTime);
+      }
       // Detect authoritative incoming damage for exact directional hit flash & audio
       if (this.hasSyncedSpawn && me.alive && this.phase === 'playing') {
         const hpDrop = this.lastKnownHp - me.hp;
@@ -749,6 +789,8 @@ export class StarlightEngine {
       }
 
       if (me.team !== this.playerTeam) {
+        this.killFeed = [];
+        this.seenLogId = 0;
         this.playerTeam = me.team;
         this.buildPlayerRig(me.unitId);
       }
@@ -759,6 +801,7 @@ export class StarlightEngine {
         this.spawnBurst(this._vBurstScratch.copy(me.position), 0x62ecff, 10, 0.45);
       }
       // Death / Respawn transitions
+      if (!me.alive) this.pendingVent = false;
       if (this.lastKnownAlive && !me.alive && this.phase === 'playing') {
         this.arsenal.resetPilot();
         this.skillActiveTimer = 0;
@@ -895,7 +938,9 @@ export class StarlightEngine {
       const spec = getUnitSpec(this.chassisId);
       this.skillKills = Math.floor((me.skillCharge / 100) * spec.skill.killsRequired);
       this.respawnTimer = me.alive ? 0 : me.respawnTimer;
-      this.trooperKills = me.stats.kills;
+      this.totalKills = me.stats.kills;
+      this.trooperKills = me.stats.npcKills ?? 0;
+      this.aceKills = me.stats.aiMechKills ?? 0;
       this.captures = me.stats.captures;
       this.deaths = me.stats.deaths;
       this.totalScore = Math.max(
@@ -1085,10 +1130,6 @@ export class StarlightEngine {
       moduleId: this.moduleId,
       aiDifficulty: this.aiDifficulty,
     });
-    this.pushFeed(
-      `${this.playerName} 已加入战区 [${this.roomId}] · ${team === 'blue' ? '蓝方星联' : '红方赤星'}！`,
-      team,
-    );
     this.emitHud();
   }
 
@@ -1213,6 +1254,7 @@ export class StarlightEngine {
     this.elapsed = 0;
     this.credits = 0;
     this.totalScore = 0;
+    this.totalKills = 0;
     this.trooperKills = 0;
     this.aceKills = 0;
     this.structuresDestroyed = 0;
@@ -1245,8 +1287,7 @@ export class StarlightEngine {
     this.respawnTimer = 0;
     this.propulsionSpool = 0;
     this.wasBoosting = false;
-    this.hasSyncedSpawn = false;
-    this.seenShotEventId = 0;
+    this.resetTimeline(true);
     this.reconcileError.set(0, 0, 0);
     this.predictedHistory.length = 0;
     this.lastMotionAck = -1;
@@ -1541,17 +1582,18 @@ export class StarlightEngine {
   };
 
   public triggerEmergencyVent(): void {
+    if (this.phase !== 'playing' || this.respawnTimer > 0 || !this.lastKnownAlive) return;
     this.audio.unlock();
     if (this.ventCooldown <= 0 && (this.weaponHeat > 8 || this.chassisHeat > 10)) {
       this.arsenal.cool();
       this.pendingVent = true;
-      this.ventCooldown = 2.2;
+      this.ventCooldown = VENT_COOLDOWN_SEC;
       this.emitHud();
     }
   }
 
   public triggerReload(): void {
-    if (this.phase !== 'playing' || this.respawnTimer > 0) return;
+    if (this.phase !== 'playing' || this.respawnTimer > 0 || !this.lastKnownAlive) return;
     this.audio.unlock();
     const nowTime = this.simSnap?.matchTime ?? this.elapsed;
     if (this.reloadingUntil > nowTime) return;
@@ -1839,6 +1881,7 @@ export class StarlightEngine {
     const { moveX, moveY, moveZ, yaw, pitch, boost } = input;
     this.predictedHistory.push({ seq, dt, input });
     if (this.predictedHistory.length > 48) this.predictedHistory.shift();
+    if (this.pendingVent) this.ventAckSeq = seq;
     this.net.sendInput({
       seq, dt, moveX, moveY, moveZ, yaw, pitch, boost,
       fire: this.firing || this.touchFire, vent: this.pendingVent,
@@ -1929,14 +1972,7 @@ export class StarlightEngine {
     let wantBoost = false;
 
     const berserkActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk';
-    if (berserkActive) {
-      this.boostExhausted = false;
-    } else if (this.energy <= 1) {
-      // Hysteresis latch: prevents 15-20Hz boost/FOV/camera/network oscillation while holding Shift
-      this.boostExhausted = true;
-    } else if (this.energy >= 24) {
-      this.boostExhausted = false;
-    }
+    this.boostExhausted = boostLocked(this.energy, this.boostExhausted, berserkActive);
 
     if (!this.shopOpen && this.phase === 'playing') {
       if (this.keys.has('KeyW')) moveFwd += 1;
@@ -2158,7 +2194,7 @@ export class StarlightEngine {
 
     // Dual Heat cooling: Weapon Heat + Chassis Heat (EMP storm slows cooling by 45%)
     const coolFactor = this.inEmpStorm ? 0.55 : 1.0;
-    this.ventCooldown = Math.max(0, this.ventCooldown - dt);
+    if (!this.simSnap) this.ventCooldown = Math.max(0, this.ventCooldown - dt);
     this.heatCoolDelay = Math.max(0, this.heatCoolDelay - dt);
     if (this.overheated) {
       this.weaponHeat = Math.max(0, this.weaponHeat - dt * 32 * coolFactor);
@@ -2817,11 +2853,7 @@ export class StarlightEngine {
 
     const distToBase = this.playerPos.distanceTo(this.getFriendlyBasePos());
     const speed = this.playerVel.length();
-    const wantBoost =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost) &&
-      this.energy > 4 &&
-      !this.chassisOverheated &&
-      !this.shopOpen;
+    const wantBoost = this.wasBoosting && !this.shopOpen && this.lastKnownAlive;
 
     let propulsionState: StarlightHudSnapshot['propulsionState'] = 'drift';
     if (wantBoost) propulsionState = 'afterburner';
@@ -2836,11 +2868,12 @@ export class StarlightEngine {
     const hudProjInput = this.getHudProjectionInput();
     for (const ai of snap?.aiUnits ?? []) {
       if (!ai.alive) continue;
+      const isTrooper = ai.unitClass ? ai.unitClass === 'npc_trooper' : ai.archetype === 'patrol';
       if (ai.team === 'blue') {
-        if (ai.archetype === 'patrol') blueAliveTroopers++;
+        if (isTrooper) blueAliveTroopers++;
         else blueAliveAces++;
       } else {
-        if (ai.archetype === 'patrol') redAliveTroopers++;
+        if (isTrooper) redAliveTroopers++;
         else redAliveAces++;
       }
       if (ai.team !== this.playerTeam) {
@@ -2905,7 +2938,7 @@ export class StarlightEngine {
       ammo: this.ammo,
       maxAmmo: this.maxAmmo,
       reloading: reloadRemaining > 0,
-      reloadRemaining: Number(reloadRemaining.toFixed(1)),
+      reloadRemaining: Math.ceil(reloadRemaining * 10) / 10,
       energy: Math.round(this.energy),
       maxEnergy: this.maxEnergy,
       barrelGlow: this.arsenal.barrel,
@@ -2916,7 +2949,7 @@ export class StarlightEngine {
       chassisHeat: Math.round(this.chassisHeat),
       chassisOverheated: this.chassisOverheated,
       inEmpStorm: this.inEmpStorm,
-      ventCooldown: Number(this.ventCooldown.toFixed(1)),
+      ventCooldown: Math.ceil(this.ventCooldown * 10) / 10,
       speed: Math.round(speed),
       altitude: Math.round(this.playerPos.y),
       propulsionSpool: this.propulsionSpool,
@@ -2947,6 +2980,7 @@ export class StarlightEngine {
       localPlayerId: this.net.playerId,
       credits: this.credits,
       totalScore: this.totalScore,
+      totalKills: this.totalKills,
       trooperKills: this.trooperKills,
       aceKills: this.aceKills,
       structuresDestroyed: this.structuresDestroyed,
@@ -2994,7 +3028,7 @@ export class StarlightEngine {
         this.rafId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.rafId = window.setTimeout(cb, 80);
+        this.rafId = requestAnimationFrame(cb);
       }
     };
     this.rafId = window.setTimeout(poll, 5);
@@ -3004,7 +3038,10 @@ export class StarlightEngine {
     if (this.disposed) return;
 
     this.clock.update();
-    const dt = Math.min(0.05, this.clock.getDelta());
+    // Only physics is capped. A slow client must not accumulate a timeline deficit
+    // and periodically skip enemy poses to catch up with the server.
+    const frameDelta = this.clock.getDelta();
+    const dt = Math.min(0.05, frameDelta);
 
     const owners: Record<ControlPointId, TeamId | 'neutral'> = {
       A: this.points[0].owner,
@@ -3099,7 +3136,7 @@ export class StarlightEngine {
       }
       this.arena.updateVisuals(dt, this.elapsed, this.playerPos, owners, contested, locked, stockRatios, stStates);
       this.frontier.update(dt, this.elapsed, this.simSnap, this.camera);
-      this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId, this.camera.position);
+      this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId, this.camera.position, frameDelta);
 
       const spec = getUnitSpec(this.chassisId);
       const cockpit = this.cameraMode === 'first';
@@ -3123,7 +3160,7 @@ export class StarlightEngine {
 
     // Measure actual client FPS smoothly
     this.fpsFrames += 1;
-    this.fpsAccum += dt;
+    this.fpsAccum += frameDelta;
     if (this.fpsAccum >= 0.6) {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsFrames = 0;
