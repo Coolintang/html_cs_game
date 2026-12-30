@@ -60,7 +60,7 @@ import {
   updateShuttlesSystem,
   updateStationsSystem,
 } from './starlight/simEconomy.ts';
-import { resolveArenaCollision, resolveMechSeparation } from './starlight/arenaCollision.ts';
+import { MAX_UNIT_RADIUS, resolveActorContacts, unitRadius } from './starlight/arenaCollision.ts';
 import {
   checkMissionProgressOnEventComplete,
   checkMissionProgressOnShuttleDelivered,
@@ -301,7 +301,7 @@ export class StarlightWarSim {
       p.transformPhase = 'idle';
       p.transformCooldown = 0;
       p.transformTimer = 0;
-      p.position = this.getTeamSpawn(p.team);
+      p.position = this.getTeamSpawn(p.team, p.id);
       p.velocity = { x: 0, y: 0, z: 0 };
       p.yaw = p.team === 'blue' ? 0 : Math.PI;
       p.pitch = 0;
@@ -344,16 +344,24 @@ export class StarlightWarSim {
     );
   }
 
-  private getTeamSpawn(team: StarlightTeam): Vec3Net {
+  private getTeamSpawn(team: StarlightTeam, selfId: string | null = null): Vec3Net {
     const base = team === 'blue' ? BLUE_CARRIER_POS : RED_CARRIER_POS;
-    const jitterX = (this.randFn() - 0.5) * 16;
-    const zOff = team === 'blue' ? -48 : 48;
-    const pos: Vec3Net = { x: base.x + jitterX, y: base.y + 5.5, z: base.z + zOff };
-    resolveArenaCollision(pos, null, 2.5, {
-      shuttles: this.shuttles,
-      relays: this.relays,
-      activeEvent: this.activeEvent,
-    });
+    const world = {
+      shuttles: this.shuttles, relays: this.relays, activeEvent: this.activeEvent,
+      players: Array.from(this.players.values()), aiUnits: this.enableAi ? this.aiDirector.units : undefined,
+    };
+    // Reserve space for the widest chassis, even when an entire team joins in one tick.
+    const pos = { x: 0, y: base.y + 5.5, z: base.z + (team === 'blue' ? -48 : 48) };
+    const offset = (this.randFn() - 0.5) * 4;
+    for (const row of [0, 12, -12, 24, -24]) {
+      for (const column of [0, -11, 11, -22, 22, -33, 33]) {
+        const x = base.x + offset + column, y = base.y + 5.5 + row;
+        const z = base.z + (team === 'blue' ? -48 : 48);
+        pos.x = x; pos.y = y; pos.z = z;
+        resolveActorContacts(pos, null, MAX_UNIT_RADIUS, world, selfId);
+        if (pos.x === x && pos.y === y && pos.z === z) return pos;
+      }
+    }
     return pos;
   }
 
@@ -867,19 +875,17 @@ export class StarlightWarSim {
     updateShuttlesSystem(this.ctx, dt);
     updateCratesSystem(this.ctx, dt);
     updateDynamicEventsSystem(this.ctx, dt);
-    // Keep even stationary/idling players clear of moving shuttles, relays, and active event cores
-    const allPlayers = Array.from(this.players.values());
-    for (const p of allPlayers) {
-      if (!p.connected || !p.alive) continue;
-      resolveArenaCollision(p.position, p.velocity, 2.3, {
-        shuttles: this.shuttles,
-        relays: this.relays,
-        activeEvent: this.activeEvent,
-      });
-      resolveMechSeparation(p.position, p.velocity, allPlayers, p.id, 2.3, 2.3);
-      if (this.enableAi) {
-        resolveMechSeparation(p.position, p.velocity, this.aiDirector.units, p.id, 2.3, 2.3);
-      }
+    // Moving objects can make contact even when no new input arrives.
+    const players = Array.from(this.players.values());
+    const world = {
+      shuttles: this.shuttles, relays: this.relays, activeEvent: this.activeEvent,
+      players, aiUnits: this.enableAi ? this.aiDirector.units : undefined,
+    };
+    for (const p of players) {
+      if (p.connected && p.alive) resolveActorContacts(p.position, p.velocity, unitRadius(p), world, p.id);
+    }
+    for (const ai of world.aiUnits ?? []) {
+      if (ai.alive) resolveActorContacts(ai.position, null, unitRadius(ai), world, ai.id);
     }
     updateSensorsAndVisibilitySystem(this.ctx);
     updateTacticalMissionsSystem(this.ctx, dt);
@@ -898,6 +904,7 @@ export class StarlightWarSim {
       targets.push({
         id: p.id,
         kind: 'player',
+        unitId: p.unitId,
         team: p.team,
         position: p.position,
         hp: p.hp,
@@ -1025,7 +1032,7 @@ export class StarlightWarSim {
         p.respawnTimer = Math.max(0, p.respawnTimer - dt);
         if (p.respawnTimer <= 0 && p.connected) {
           p.alive = true;
-          p.position = this.getTeamSpawn(p.team);
+          p.position = this.getTeamSpawn(p.team, p.id);
           p.velocity = { x: 0, y: 0, z: 0 };
           p.hp = p.maxHp;
           p.shield = p.maxShield;
@@ -1094,8 +1101,9 @@ export class StarlightWarSim {
 
       p.skillCharge = clamp(p.skillCharge + 1.4 * dt, 0, 100);
 
-      if (!p.boosting && this.matchTime - p.lastInputAt > 0.14) {
-        const idleDrag = Math.exp(-0.72 * dt);
+      if (this.matchTime - p.lastInputAt > 0.25) {
+        p.boosting = p.firing = false;
+        const idleDrag = Math.exp(-(p.form === 'ship' ? 6 : 11) * dt);
         p.velocity.x *= idleDrag;
         p.velocity.y *= idleDrag;
         p.velocity.z *= idleDrag;

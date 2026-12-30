@@ -1,3 +1,5 @@
+import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS } from '../../shared/starlight/simConfig';
+import { shieldDrumOffset, COVER_ROCKS } from '../../shared/starlight/arenaCollision';
 import { installationFactory, resourceCore } from './resourceWorks';
 import { buildWorks } from './orbitalWorks';
 import { buildCarrierCitadel, buildStationArchitecture } from './orbitalArchitecture';
@@ -132,8 +134,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   group.add(starPoints);
 
   // 4. Build Blue & Red Orbital Carrier Spawn Bases (sculpted futuristic citadels & shuttle drydocks)
-  const blueBasePos = new THREE.Vector3(0, 18, 480);
-  const redBasePos = new THREE.Vector3(0, 18, -480);
+  const blueBasePos = new THREE.Vector3().copy(BLUE_CARRIER_POS);
+  const redBasePos = new THREE.Vector3().copy(RED_CARRIER_POS);
   const baseSafeRadius = 54;
 
   const buildCarrierBase = (pos: THREE.Vector3, team: TeamId) => {
@@ -156,11 +158,9 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   buildCarrierBase(redBasePos, 'red');
 
   // 5. Build 3 Strategic Orbital Industrial Resource Stations (A, B, C)
-  const pointConfigs: Array<{ id: ControlPointId; name: string; pos: THREE.Vector3; radius: number }> = [
-    { id: 'A', name: 'A · 苍穹精炼中继站', pos: new THREE.Vector3(-380, 62, -45), radius: 42 },
-    { id: 'B', name: 'B · 星核主矿港', pos: new THREE.Vector3(0, 0, 0), radius: 46 },
-    { id: 'C', name: 'C · 陨石开采坞', pos: new THREE.Vector3(380, -54, 45), radius: 42 },
-  ];
+  const pointConfigs = STATION_BLUEPRINTS.map(({ id, name, position, captureRadius }) => ({
+    id, name, pos: new THREE.Vector3().copy(position), radius: captureRadius,
+  }));
 
   const controlPoints: ControlPointSceneNode[] = [];
 
@@ -225,11 +225,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
     // Preserve exact 4 Armored Cover Bulkhead colliders around each station
     for (let i = 0; i < 4; i++) {
-      const ang = (i * Math.PI) / 2 + Math.PI / 4;
-      const dist = cfg.radius * 0.62;
-      const bx = Math.cos(ang) * dist;
-      const bz = Math.sin(ang) * dist;
-      const by = i % 2 === 0 ? 4.5 : -4.5;
+      const { x: bx, y: by, z: bz } = shieldDrumOffset(cfg.radius, i);
 
       colliders.push({
         x: cfg.pos.x + bx,
@@ -284,36 +280,17 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
   const asteroidTransforms: Array<{ pos: THREE.Vector3; rot: THREE.Euler; scale: number; tint: number }> = [];
 
-  // Tactical mid-field cover asteroids (avoiding bases and control point centers)
-  const isClearOfKeyZones = (x: number, y: number, z: number, pad: number): boolean => {
-    if (Math.hypot(x - blueBasePos.x, y - blueBasePos.y, z - blueBasePos.z) < baseSafeRadius + pad) return false;
-    if (Math.hypot(x - redBasePos.x, y - redBasePos.y, z - redBasePos.z) < baseSafeRadius + pad) return false;
-    for (const pt of pointConfigs) {
-      if (Math.hypot(x - pt.pos.x, y - pt.pos.y, z - pt.pos.z) < pt.radius + pad) return false;
-    }
-    return true;
-  };
-
-  for (let i = 0; i < 128; i++) {
-    const x = (rand() * 2 - 1) * 520;
-    const y = (rand() * 2 - 1) * 115;
-    const z = (rand() * 2 - 1) * 420;
-    const scale = 5.4 + rand() * 12.5;
-    if (!isClearOfKeyZones(x, y, z, scale + 14)) continue;
-    asteroidTransforms.push({
-      pos: new THREE.Vector3(x, y, z),
-      rot: new THREE.Euler(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI),
-      scale,
-      tint: 0.72 + rand() * 0.38,
-    });
-    colliders.push({ x, y, z, radius: scale * 0.92 });
+  for (const rock of COVER_ROCKS) {
+    const { x, y, z, rx, ry, rz, scale, tint, r } = rock;
+    asteroidTransforms.push({ pos: new THREE.Vector3(x, y, z), rot: new THREE.Euler(rx, ry, rz), scale, tint });
+    colliders.push({ x, y, z, radius: r });
   }
 
   const coverCount = asteroidTransforms.length;
   // Outer perimeter scenic asteroid ring (grand horizon depth framing)
   for (let i = 0; i < 135; i++) {
     const ang = rand() * Math.PI * 2;
-    const dist = 880 + rand() * 440;
+    const dist = 1260 + rand() * 440; // beyond the corners of the 840 m sector
     const x = Math.cos(ang) * dist;
     const z = Math.sin(ang) * dist;
     const y = (rand() * 2 - 1) * 195;
@@ -335,7 +312,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     rocks.forEach((a, idx) => {
       dummy.position.copy(a.pos);
       dummy.rotation.copy(a.rot);
-      dummy.scale.set(a.scale, a.scale * (0.78 + (idx % 5) * 0.08), a.scale * 0.94);
+      dummy.scale.set(a.scale, a.scale * (scenic ? 0.78 + (idx % 5) * 0.08 : COVER_ROCKS[idx].stretch), a.scale * 0.94);
       dummy.updateMatrix();
       asteroidInstanced.setMatrixAt(idx, dummy.matrix);
       colorTmp.setRGB(a.tint * 0.85, a.tint * 0.9, a.tint);

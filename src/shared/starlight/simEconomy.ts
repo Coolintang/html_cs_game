@@ -135,7 +135,7 @@ function spawnLoadingShuttle(ctx: StarlightSimContext, st: ResourceStationNet): 
     originStationId: st.id,
     status: 'loading',
     position: { ...route[0] },
-    yaw: st.owner === 'blue' ? 0 : Math.PI,
+    yaw: Math.atan2(route[0].x - route[1].x, route[0].z - route[1].z),
     hp: 460,
     maxHp: 460,
     shield: 200,
@@ -355,6 +355,7 @@ export function updateShuttlesSystem(ctx: StarlightSimContext, dt: number): void
       sh.waypointIndex = nextIdx;
       if (sh.waypointIndex >= sh.route.length - 1) {
         sh.status = 'docking';
+        sh.yaw = sh.team === 'blue' ? Math.PI : 0;
         sh.progress = 1;
       }
     } else {

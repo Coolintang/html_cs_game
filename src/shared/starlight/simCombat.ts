@@ -19,7 +19,7 @@ import {
 import { clamp, dist3, intersectRaySphere, normalizeVec3 } from './simMath.ts';
 import { destroyShuttleAndDropCrateAction } from './simEconomy.ts';
 import { checkMissionProgressOnRepair } from './simEvents.ts';
-import { resolveArenaCollision, resolveMechSeparation } from './arenaCollision.ts';
+import { advanceFlight } from './flightMotion.ts';
 
 /**
  * Authoritative movement, dual heat, cooling vent, and boundary integration from player intent.
@@ -70,93 +70,14 @@ export function applyPlayerInputAction(
 
   p.lastInputAt = ctx.matchTime;
 
-  // Compute camera-aligned 3D basis vectors matching client Three.js Euler(pitch, yaw, 0, 'YXZ')
-  const sinY = Math.sin(p.yaw);
-  const cosY = Math.cos(p.yaw);
-  const sinP = Math.sin(p.pitch);
-  const cosP = Math.cos(p.pitch);
-  const fwdX = -sinY * cosP;
-  const fwdY = sinP;
-  const fwdZ = -cosY * cosP;
-  const rightX = cosY;
-  const rightZ = -sinY;
-
-  let wishX = fwdX * moveZ + rightX * moveX;
-  let wishY = fwdY * moveZ + moveY * 0.92;
-  let wishZ = fwdZ * moveZ + rightZ * moveX;
-  let wishSq = wishX * wishX + wishY * wishY + wishZ * wishZ;
-
-  if (canBoost && wishSq < 0.001) {
-    wishX = fwdX;
-    wishY = fwdY;
-    wishZ = fwdZ;
-    wishSq = wishX * wishX + wishY * wishY + wishZ * wishZ;
-  }
-  if (wishSq > 0.001) {
-    const invLen = 1 / Math.sqrt(wishSq);
-    wishX *= invLen;
-    wishY *= invLen;
-    wishZ *= invLen;
-  }
-
-  const isThrusting = wishSq > 0.001 || canBoost;
-  const formSpeedMult = p.form === 'ship' ? 2.05 : 1.08;
-  const overdriveMult = p.overdriveUntil > ctx.matchTime ? 1.38 : 1.0;
-  const maxSpeed =
-    (canBoost ? spec.boostSpeed : spec.baseSpeed) * formSpeedMult * mod.speedMult * overdriveMult;
-  const accel = (canBoost ? 118 : 66) * (p.form === 'ship' ? 1.32 : 1.0) * overdriveMult;
-
-  if (wishSq > 0.001) {
-    p.velocity.x += wishX * accel * dt;
-    p.velocity.y += wishY * accel * dt;
-    p.velocity.z += wishZ * accel * dt;
-  }
-
-  const dragRate = isThrusting ? 1.45 : 0.72;
-  const dragMult = Math.exp(-dragRate * dt);
-  p.velocity.x *= dragMult;
-  p.velocity.y *= dragMult;
-  p.velocity.z *= dragMult;
-
+  advanceFlight(p.position, p.velocity, dt, {
+    moveX, moveY, moveZ, yaw: p.yaw, pitch: p.pitch, boost: canBoost,
+    form: p.form, unitId: p.unitId, moduleId: p.moduleId, overdrive: p.overdriveUntil > ctx.matchTime,
+  }, {
+    shuttles: ctx.shuttles, relays: ctx.relays, activeEvent: ctx.activeEvent,
+    players: Array.from(ctx.players.values()), aiUnits: ctx.enableAi ? ctx.aiDirector.units : undefined,
+  }, p.id);
   const curSpd = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
-  if (curSpd > maxSpeed) {
-    const dampedSpd = maxSpeed + (curSpd - maxSpeed) * Math.exp(-5.5 * dt);
-    const clampedSpd = Math.min(dampedSpd, maxSpeed * 1.15);
-    const s = clampedSpd / curSpd;
-    p.velocity.x *= s;
-    p.velocity.y *= s;
-    p.velocity.z *= s;
-  }
-
-  p.position.x = clamp(
-    p.position.x + p.velocity.x * dt,
-    -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
-    STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
-  );
-  p.position.y = clamp(
-    p.position.y + p.velocity.y * dt,
-    STARLIGHT_MATCH_DEFAULTS.worldBoundYMin,
-    STARLIGHT_MATCH_DEFAULTS.worldBoundYMax,
-  );
-  p.position.z = clamp(
-    p.position.z + p.velocity.z * dt,
-    -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
-    STARLIGHT_MATCH_DEFAULTS.worldBoundXZ,
-  );
-
-  // Authoritative obstacle, station, carrier, shuttle, and mech-to-mech collision resolution
-  resolveArenaCollision(p.position, p.velocity, 2.3, {
-    shuttles: ctx.shuttles,
-    relays: ctx.relays,
-    activeEvent: ctx.activeEvent,
-  });
-  resolveMechSeparation(p.position, p.velocity, Array.from(ctx.players.values()), p.id, 2.3, 2.3);
-  if (ctx.enableAi) {
-    resolveMechSeparation(p.position, p.velocity, ctx.aiDirector.units, p.id, 2.3, 2.3);
-  }
-  p.position.x = clamp(p.position.x, -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ, STARLIGHT_MATCH_DEFAULTS.worldBoundXZ);
-  p.position.y = clamp(p.position.y, STARLIGHT_MATCH_DEFAULTS.worldBoundYMin, STARLIGHT_MATCH_DEFAULTS.worldBoundYMax);
-  p.position.z = clamp(p.position.z, -STARLIGHT_MATCH_DEFAULTS.worldBoundXZ, STARLIGHT_MATCH_DEFAULTS.worldBoundXZ);
 
   if (canBoost) {
     p.chassisHeat = clamp(p.chassisHeat + 23 * mod.heatGenMult * dt, 0, 100);

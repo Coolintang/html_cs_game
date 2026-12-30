@@ -1,3 +1,4 @@
+import { advanceFlight, type FlightInput } from '../../shared/starlight/flightMotion';
 import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
 import { ArsenalFx, crescent, type ShotKind as ProjectileVisualKind } from './arsenalFx';
@@ -61,9 +62,9 @@ import {
   isEnemyDetected as checkEnemyDetected,
 } from './engine/StarlightHudProjector';
 import {
-  resolveArenaCollision,
+  type ContactWorld,
   resolveCameraObstruction,
-  resolveMechSeparation,
+  unitRadius,
   type SphereSolid,
 } from '../../shared/starlight/arenaCollision';
 
@@ -190,7 +191,11 @@ export class StarlightEngine {
   private latestInputMove = { x: 0, y: 0, z: 0 };
   private hasSyncedSpawn = false;
   private reconcileError = new THREE.Vector3();
-  private predictedHistory: Array<{ seq: number; x: number; y: number; z: number }> = [];
+  private predictedHistory: Array<{ seq: number; dt: number; input: FlightInput }> = [];
+  private lastMotionAck = -1;
+  private pendingMotion: FlightInput | null = null;
+  private readonly motionDelta = new THREE.Vector3();
+  private readonly motionCorrection = new THREE.Vector3();
   private sunRight = new THREE.Vector3();
   private sunUp = new THREE.Vector3();
   private seenLogId = 0;
@@ -423,6 +428,7 @@ export class StarlightEngine {
       onHitConfirm: (receipt) => this.handleHitConfirm(receipt),
       onStatusChange: (status, reconnected) => {
         this.connectionStatus = status;
+        if (status === 'online' || status === 'local_fallback') this.hasSyncedSpawn = false;
         if (reconnected) {
           this.pushFeed('已断线重连并恢复权威战局状态！', 'cyan');
         }
@@ -653,6 +659,8 @@ export class StarlightEngine {
     }
 
     if (me) {
+      // A page reload can reconnect to a pilot whose input counter is already high.
+      this.inputSeq = Math.max(this.inputSeq, me.lastProcessedSeq);
       // Detect authoritative incoming damage for exact directional hit flash & audio
       if (this.hasSyncedSpawn && me.alive && this.phase === 'playing') {
         const hpDrop = this.lastKnownHp - me.hp;
@@ -718,6 +726,8 @@ export class StarlightEngine {
         this.playerPitch = me.pitch;
         this.reconcileError.set(0, 0, 0);
         this.predictedHistory.length = 0;
+        this.lastMotionAck = me.lastProcessedSeq;
+        this.netStateAccum = 0;
         this.hasSyncedSpawn = true;
         this.playerRig.root.visible = this.cameraMode === 'third';
         this.playerRig.root.position.copy(this.playerPos);
@@ -730,69 +740,37 @@ export class StarlightEngine {
           this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
           this.reconcileError.set(0, 0, 0);
           this.predictedHistory.length = 0;
+          this.lastMotionAck = me.lastProcessedSeq;
+          this.netStateAccum = 0;
           this.playerRig.root.position.copy(this.playerPos);
           this.resetChaseCamera();
         } else {
-          // Latency-compensated sequence-matched reconciliation:
-          // Compare server position at `lastProcessedSeq` against where client was at that exact `seq`
-          // (never directly against live client pos, which caused 10Hz snap-back flicker during movement).
-          let matched: { seq: number; x: number; y: number; z: number } | undefined;
-          if (me.lastProcessedSeq > 0 && this.predictedHistory.length > 0) {
-            let cutIdx = 0;
-            for (let i = 0; i < this.predictedHistory.length; i++) {
-              const entry = this.predictedHistory[i];
-              if (entry.seq === me.lastProcessedSeq) {
-                matched = entry;
-                cutIdx = i + 1;
-                break;
-              }
-              if (entry.seq < me.lastProcessedSeq) {
-                cutIdx = i + 1;
-              } else {
-                break;
-              }
-            }
-            if (cutIdx > 0) {
-              this.predictedHistory.splice(0, cutIdx);
-            }
-          }
+          if (me.lastProcessedSeq > this.lastMotionAck) {
+            this.lastMotionAck = me.lastProcessedSeq;
+            const queue = this.predictedHistory;
+            while (queue.length && queue[0].seq <= me.lastProcessedSeq) queue.shift();
 
-          let errX = 0;
-          let errY = 0;
-          let errZ = 0;
-          if (matched) {
-            errX = me.position.x - matched.x;
-            errY = me.position.y - matched.y;
-            errZ = me.position.z - matched.z;
-          } else {
-            // Fallback before first ack: extrapolate server pos by half RTT + snapshot cadence
-            const leadSec = Math.min(0.25, (this.net.latencyMs * 0.001) + 0.075);
-            errX = me.position.x + me.velocity.x * leadSec - this.playerPos.x;
-            errY = me.position.y + me.velocity.y * leadSec - this.playerPos.y;
-            errZ = me.position.z + me.velocity.z * leadSec - this.playerPos.z;
-          }
-
-          const errDist = Math.hypot(errX, errY, errZ);
-          if (errDist > 65) {
-            // Hard resync on major teleport / anti-cheat snap — move camera together to avoid visual pop
-            const dx = me.position.x - this.playerPos.x;
-            const dy = me.position.y - this.playerPos.y;
-            const dz = me.position.z - this.playerPos.z;
-            this.playerPos.set(me.position.x, me.position.y, me.position.z);
-            this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
-            this.camCurrentPos.x += dx;
-            this.camCurrentPos.y += dy;
-            this.camCurrentPos.z += dz;
-            this.camCurrentLook.x += dx;
-            this.camCurrentLook.y += dy;
-            this.camCurrentLook.z += dz;
-            this.reconcileError.set(0, 0, 0);
-            this.predictedHistory.length = 0;
-          } else if (errDist > 1.8) {
-            // Queue smooth per-frame correction applied inside updatePlayer(dt)
-            this.reconcileError.set(errX, errY, errZ);
-          } else {
-            this.reconcileError.set(0, 0, 0);
+            // Replay only unacknowledged commands. Include the partial render frame
+            // since the last send, so a snapshot cannot pull us back by one packet.
+            const position = { ...me.position };
+            const velocity = { ...me.velocity };
+            const world = this.contactWorld();
+            for (const cmd of queue) {
+              advanceFlight(position, velocity, cmd.dt, cmd.input, world, me.id);
+            }
+            if (this.netStateAccum > 0 && this.pendingMotion) {
+              advanceFlight(position, velocity, this.netStateAccum, this.pendingMotion, world, me.id);
+            }
+            this.playerVel.copy(velocity);
+            this.reconcileError.copy(position).sub(this.playerPos);
+            if (this.reconcileError.lengthSq() > 65 * 65) {
+              this.playerPos.copy(position);
+              this.resetChaseCamera();
+              this.reconcileError.set(0, 0, 0);
+            } else if (this.reconcileError.lengthSq() < 0.12 ** 2) {
+              // Snapshot coordinates are rounded to decimetres.
+              this.reconcileError.set(0, 0, 0);
+            }
           }
         }
       }
@@ -1193,6 +1171,11 @@ export class StarlightEngine {
     this.seenShotEventId = 0;
     this.reconcileError.set(0, 0, 0);
     this.predictedHistory.length = 0;
+    this.lastMotionAck = -1;
+    this.pendingMotion = null;
+    this.netStateAccum = 0;
+    this.lastKnownAlive = true;
+    this.simSnap = null;
     this.shotCounter = 0;
     this.cameraRecoil = 0;
     this.skillKills = 0;
@@ -1285,7 +1268,7 @@ export class StarlightEngine {
   }
 
   private resetChaseCamera(): void {
-    _e1.set(0, this.playerYaw, 0, 'YXZ');
+    _e1.set(this.playerPitch, this.playerYaw, 0, 'YXZ');
     _q1.setFromEuler(_e1);
     _vForward.set(0, 0, -1).applyQuaternion(_q1).normalize();
     _vRight.set(1, 0, 0).applyQuaternion(_q1).normalize();
@@ -1368,6 +1351,7 @@ export class StarlightEngine {
 
   public toggleCameraMode(): void {
     this.cameraMode = this.cameraMode === 'third' ? 'first' : 'third';
+    if (this.cameraMode === 'third') this.resetChaseCamera();
     if (this.respawnTimer <= 0) {
       this.playerRig.root.visible = this.cameraMode === 'third';
     }
@@ -1726,7 +1710,30 @@ export class StarlightEngine {
     slot.mesh.visible = true;
   }
 
-  private resolveSphereColliders(pos: THREE.Vector3, vel: THREE.Vector3, unitRadius: number): void {
+  private flightInput(): FlightInput {
+    return {
+      moveX: this.latestInputMove.x, moveY: this.latestInputMove.y, moveZ: this.latestInputMove.z,
+      yaw: this.playerYaw, pitch: this.playerPitch, boost: this.wasBoosting,
+      form: this.form, unitId: this.chassisId, moduleId: this.moduleId,
+      overdrive: this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk',
+    };
+  }
+
+  private sendMotion(input: FlightInput): void {
+    const dt = this.netStateAccum;
+    this.netStateAccum = 0;
+    const seq = ++this.inputSeq;
+    const { moveX, moveY, moveZ, yaw, pitch, boost } = input;
+    this.predictedHistory.push({ seq, dt, input });
+    if (this.predictedHistory.length > 48) this.predictedHistory.shift();
+    this.net.sendInput({
+      seq, dt, moveX, moveY, moveZ, yaw, pitch, boost,
+      fire: this.firing || this.touchFire, vent: this.pendingVent,
+    });
+    this.pendingVent = false;
+  }
+
+  private contactWorld(): ContactWorld {
     const structs = this.arena.destructibles;
     let activeCount = 0;
     for (let i = 0; i < structs.length; i++) {
@@ -1746,24 +1753,11 @@ export class StarlightEngine {
     }
     this.destructibleSolidScratch.length = activeCount;
 
-    // Unified static + dynamic collision identical to server (carriers, stations, asteroids, shuttles, relays, events, destructibles)
-    resolveArenaCollision(pos, vel, unitRadius, {
-      shuttles: this.simSnap?.shuttles,
-      relays: this.simSnap?.relays,
-      activeEvent: this.simSnap?.activeEvent,
-      extraSpheres: this.destructibleSolidScratch,
-    });
-    if (this.simSnap) {
-      resolveMechSeparation(pos, vel, this.simSnap.players, this.net.playerId, unitRadius, 2.3);
-      if (this.simSnap.aiUnits) {
-        resolveMechSeparation(pos, vel, this.simSnap.aiUnits, this.net.playerId, unitRadius, 2.3);
-      }
-    }
-
-    // Soft interstellar orbital sector bounds
-    pos.x = THREE.MathUtils.clamp(pos.x, -600, 600);
-    pos.y = THREE.MathUtils.clamp(pos.y, -155, 170);
-    pos.z = THREE.MathUtils.clamp(pos.z, -600, 600);
+    return {
+      shuttles: this.simSnap?.shuttles, relays: this.simSnap?.relays,
+      activeEvent: this.simSnap?.activeEvent, extraSpheres: this.destructibleSolidScratch,
+      players: this.simSnap?.players, aiUnits: this.simSnap?.aiUnits,
+    };
   }
 
   private updatePlayer(dt: number): void {
@@ -1774,6 +1768,13 @@ export class StarlightEngine {
     const targetMorph = this.form === 'ship' ? 1 : 0;
     this.morphT = THREE.MathUtils.damp(this.morphT, targetMorph, 7.5, dt);
 
+    // Only the authoritative snapshot can end an online respawn countdown.
+    if (this.simSnap && !this.lastKnownAlive) {
+      this.playerRig.root.visible = false;
+      this.wasBoosting = false;
+      this.latestInputMove.x = this.latestInputMove.y = this.latestInputMove.z = 0;
+      return;
+    }
     // Handle respawn timer
     if (this.respawnTimer > 0) {
       this.respawnTimer = Math.max(0, this.respawnTimer - dt);
@@ -1819,7 +1820,7 @@ export class StarlightEngine {
         !this.chassisOverheated;
     }
 
-    // Record pure client movement intent for 20Hz server-authoritative input streaming
+    // Record pure client movement intent for 30Hz server-authoritative input streaming
     this.latestInputMove.x = THREE.MathUtils.clamp(moveRight, -1, 1);
     this.latestInputMove.z = THREE.MathUtils.clamp(moveFwd, -1, 1);
     this.latestInputMove.y = THREE.MathUtils.clamp(moveUp, -1, 1);
@@ -1891,69 +1892,34 @@ export class StarlightEngine {
     _vForward.set(0, 0, -1).applyQuaternion(_q1).normalize();
     _vRight.set(1, 0, 0).applyQuaternion(_q1).normalize();
 
-    // Desired thrust vector
-    _v1.set(0, 0, 0);
-    if (Math.abs(moveFwd) > 0.01) _v1.addScaledVector(_vForward, moveFwd);
-    if (Math.abs(moveRight) > 0.01) _v1.addScaledVector(_vRight, moveRight);
-    if (Math.abs(moveUp) > 0.01) _v1.addScaledVector(_vUp, moveUp * 0.92);
-    // In Starfighter boost with no directional keys, push straight forward
-    if (wantBoost && _v1.lengthSq() < 0.01) {
-      _v1.copy(_vForward);
-    }
-    if (_v1.lengthSq() > 0.001) {
-      _v1.normalize();
-    }
-
-    // Effective max speed & acceleration aligned with server authoritative kinematics
     const moduleSpec = STARLIGHT_MECHA_MODULES[this.moduleId];
-    const speedBonus = berserkActive ? 1.38 : 1.0;
-    const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * speedBonus;
-    const boostMax = spec.boostSpeed * mod.speedMult * moduleSpec.speedMult * speedBonus;
-    const targetMaxSpeed = wantBoost ? boostMax : cruiseMax;
-    const accel = (wantBoost ? 118 : 66) * (this.form === 'ship' ? 1.32 : 1.0) * speedBonus;
-
-    if (_v1.lengthSq() > 0.001) {
-      this.playerVel.addScaledVector(_v1, accel * dt);
-    }
-
-    // Authentic zero-G space floating inertia (gentle inertial drift damping rather than instant stop)
-    const dragRate = isThrusting ? 1.45 : 0.72;
-    const dragMult = Math.exp(-dragRate * dt);
-    this.playerVel.multiplyScalar(dragMult);
-
-    const curSpeed = this.playerVel.length();
-    if (curSpeed > targetMaxSpeed) {
-      const dampedSpd = THREE.MathUtils.damp(curSpeed, targetMaxSpeed, 5.5, dt);
-      const clampedSpd = Math.min(dampedSpd, targetMaxSpeed * 1.15);
-      this.playerVel.multiplyScalar(clampedSpd / curSpeed);
-    }
-
-    // Apply displacement + smooth per-frame server reconciliation (camera moves in lockstep -> zero flicker!)
-    this.playerPos.addScaledVector(this.playerVel, dt);
-    if (this.reconcileError.lengthSq() > 0.0004) {
-      const k = 1 - Math.exp(-6.5 * dt);
-      const sx = this.reconcileError.x * k;
-      const sy = this.reconcileError.y * k;
-      const sz = this.reconcileError.z * k;
-      this.playerPos.x += sx;
-      this.playerPos.y += sy;
-      this.playerPos.z += sz;
-      this.camCurrentPos.x += sx;
-      this.camCurrentPos.y += sy;
-      this.camCurrentPos.z += sz;
-      this.camCurrentLook.x += sx;
-      this.camCurrentLook.y += sy;
-      this.camCurrentLook.z += sz;
-      this.reconcileError.x -= sx;
-      this.reconcileError.y -= sy;
-      this.reconcileError.z -= sz;
-      for (let i = 0; i < this.predictedHistory.length; i++) {
-        this.predictedHistory[i].x += sx;
-        this.predictedHistory[i].y += sy;
-        this.predictedHistory[i].z += sz;
+    const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * (berserkActive ? 1.38 : 1);
+    const input = this.flightInput();
+    if (this.phase === 'playing') {
+      // Do not apply a key release retroactively to a partial network packet.
+      const prev = this.pendingMotion;
+      if (prev && this.netStateAccum >= 1 / 60 - 1e-6 &&
+          (prev.boost !== input.boost || prev.form !== input.form ||
+           Math.abs(prev.moveX - input.moveX) + Math.abs(prev.moveY - input.moveY) +
+           Math.abs(prev.moveZ - input.moveZ) >= 0.5)) {
+        this.sendMotion(prev);
       }
+      this.pendingMotion = input;
+      this.netStateAccum += dt;
+      if (this.netStateAccum >= 1 / 30 - 1e-6) this.sendMotion(input);
     }
-    this.resolveSphereColliders(this.playerPos, this.playerVel, 2.3);
+    this.motionDelta.copy(this.playerPos);
+    this.motionCorrection.copy(this.reconcileError).multiplyScalar(1 - Math.exp(-8 * dt)).clampLength(0, 18 * dt);
+    this.reconcileError.sub(this.motionCorrection);
+    const world = this.contactWorld();
+    advanceFlight(this.playerPos, this.playerVel, dt, input, world, this.net.playerId, this.motionCorrection);
+    const curSpeed = this.playerVel.length();
+
+    // Follow actual displacement, including slides and corrections. Only the
+    // camera offset should lag, never the moving pilot's world-space origin.
+    this.motionDelta.subVectors(this.playerPos, this.motionDelta);
+    this.camCurrentPos.add(this.motionDelta);
+    this.camCurrentLook.add(this.motionDelta);
 
     // Banking roll for cinematic flight sensation
     const targetRoll = -moveRight * (this.form === 'ship' ? 0.56 : 0.24);
@@ -2018,7 +1984,6 @@ export class StarlightEngine {
       this.camera.lookAt(_vLookAt);
       this.camera.rotateX(recoilKick);
     } else {
-      this.playerRig.root.visible = true;
       const fit = Math.max(1, 0.84 / this.camera.aspect);
       const camBack =
         (THREE.MathUtils.lerp(11.5, 11.2, this.morphT) +
@@ -2032,12 +1997,14 @@ export class StarlightEngine {
         .addScaledVector(_vUp, camUp)
         .addScaledVector(_vRight, 2.25 * Math.min(1, this.camera.aspect) * (1 - this.morphT * 0.85));
 
-      // Prevent third-person camera from clipping into carrier decks, station bulkheads, or asteroids
-      const camObstructed = resolveCameraObstruction(this.playerPos, _vCamTarget, _vCamResolved, 0.85, 3.6);
-      const camDamp = camObstructed ? 24 : 12;
-      this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _vCamResolved.x, camDamp, dt);
-      this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _vCamResolved.y, camDamp, dt);
-      this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _vCamResolved.z, camDamp, dt);
+      // Clip the final smoothed segment. On obstruction retract immediately,
+      // then ease back out when the corridor clears.
+      this.camCurrentPos.lerp(_vCamTarget, 1 - Math.exp(-16 * dt));
+      resolveCameraObstruction(this.playerPos, this.camCurrentPos, _vCamResolved, 0.85, 3.6, world);
+      this.camCurrentPos.copy(_vCamResolved);
+      // Hysteresis avoids flickering between hull and unobstructed view when backed against a wall.
+      const clearance = unitRadius(input) + (this.playerRig.root.visible ? 0.25 : 0.7);
+      this.playerRig.root.visible = this.camCurrentPos.distanceToSquared(this.playerPos) > clearance ** 2;
       this.camera.position.copy(this.camCurrentPos);
 
       _vLookAt.copy(this.playerPos).addScaledVector(_vForward, 58);
@@ -2982,37 +2949,6 @@ export class StarlightEngine {
       }
       this.arena.updateVisuals(dt, this.elapsed, this.playerPos, owners, contested, locked, stockRatios, stStates);
       this.convoy.syncAndAnimate(dt, this.elapsed, this.simSnap, this.net.playerId, this.camera.position);
-
-      // Stream authoritative player input intent at 30Hz & record predicted pos for latency-compensated reconciliation
-      this.netStateAccum += dt;
-      if (this.phase === 'playing' && this.netStateAccum >= 0.033) {
-        const inputDt = Math.min(0.12, this.netStateAccum);
-        this.netStateAccum = 0;
-        const ventNow = this.pendingVent;
-        this.pendingVent = false;
-        const seq = ++this.inputSeq;
-        this.net.sendInput({
-          seq,
-          dt: inputDt,
-          moveX: this.latestInputMove.x,
-          moveY: this.latestInputMove.y,
-          moveZ: this.latestInputMove.z,
-          yaw: this.playerYaw,
-          pitch: this.playerPitch,
-          boost: this.wasBoosting,
-          fire: this.firing || this.touchFire,
-          vent: ventNow,
-        });
-        this.predictedHistory.push({
-          seq,
-          x: this.playerPos.x,
-          y: this.playerPos.y,
-          z: this.playerPos.z,
-        });
-        if (this.predictedHistory.length > 48) {
-          this.predictedHistory.shift();
-        }
-      }
 
       const spec = getUnitSpec(this.chassisId);
       const cockpit = this.cameraMode === 'first';

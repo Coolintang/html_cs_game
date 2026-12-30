@@ -1,3 +1,5 @@
+import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS } from '../src/shared/starlight/simConfig.ts';
+import { getArenaCollisionWorld } from '../src/shared/starlight/arenaCollision.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +15,7 @@ import {
 } from '../src/games/starlight-guard/engine/StarlightHudProjector.ts';
 import { STARLIGHT_MOBILE_DEFAULT_PLACEMENTS } from '../src/games/starlight-guard/mobileLayoutPreset.ts';
 import {
-  buildCarrierCitadel,
+  buildCarrierCitadel, buildStationArchitecture,
 } from '../src/games/starlight-guard/orbitalArchitecture.ts';
 import {
   SENTRY_MUZZLE_OFFSETS,
@@ -484,7 +486,7 @@ test('P0-2b Joint UnifiedMobileControls + FlightHud touch layout has zero overla
   assert.ok(runtimeSrc.includes('saltline_mobile_layout_v2:'), 'Must preserve mobile layout persistence key');
 });
 
-test('P1-1 Full 6-route mid-route corridor audit against instanced asteroids, destructible facilities, and rotating station rings (honest Asteroid #57 diagnostic)', () => {
+test('P1-1 Full 6-route mid-route corridor audit against instanced asteroids, destructible facilities, and rotating station rings', () => {
   const tex = stubTextures();
   const arena = buildStarlightArena(tex);
 
@@ -549,11 +551,14 @@ test('P1-1 Full 6-route mid-route corridor audit against instanced asteroids, de
   );
   assert.ok(rockInstanced && rockInstanced.count > 50, 'Expected tactical castShadow instanced asteroid mesh');
   const asteroids: Array<{ idx: number; center: THREE.Vector3; radius: number; mesh: THREE.Mesh; tris?: WorldTri[] }> = [];
+  const solids = getArenaCollisionWorld().asteroidSpheres;
+  assert.equal(solids.length, rockInstanced.count);
   for (let i = 0; i < rockInstanced.count; i++) {
     const mat = new THREE.Matrix4();
     rockInstanced.getMatrixAt(i, mat);
     const m = new THREE.Mesh(rockInstanced.geometry, rockInstanced.material);
     mat.decompose(m.position, m.quaternion, m.scale);
+    assert.ok(m.position.distanceTo(solids[i]) < 0.001, "rendered asteroid differs from authoritative collider");
     const col = arena.colliders.find((c) => m.position.distanceTo(new THREE.Vector3(c.x, c.y, c.z)) < 0.01);
     asteroids.push({ idx: i, center: m.position.clone(), radius: col?.radius ?? m.scale.x, mesh: m });
   }
@@ -673,14 +678,7 @@ test('P1-1 Full 6-route mid-route corridor audit against instanced asteroids, de
   for (const r of report) {
     assert.equal(r.facilityHit, null, `${r.route} must not collide with any destructible facility`);
     assert.equal(r.rotatingHit, null, `${r.route} must not collide with any rotating station core`);
-    if (r.route === 'C->red') {
-      // Honest regression guard: Asteroid #57 remains untouched under V3 no-collider/no-waypoint-edit rule
-      assert.ok(r.asteroidHit, 'Expected C->red to reproduce unauthorized-to-edit Asteroid #57 obstruction');
-      assert.equal(r.asteroidHit.idx, 57, `Expected Asteroid #57 on C->red, got #${r.asteroidHit.idx}`);
-      assert.ok(Math.abs(r.asteroidHit.t - 12.9) <= 0.3, `Expected hit around t=12.9s, got ${r.asteroidHit.t}s`);
-    } else {
-      assert.equal(r.asteroidHit, null, `${r.route} should have zero mid-route asteroid hits`);
-    }
+    assert.equal(r.asteroidHit, null, `${r.route} must clear all tactical asteroids`);
   }
 });
 
@@ -769,5 +767,44 @@ test('P1-2 Carriers multi-angle unlit 96px divergence, Sentry Turret real 4-barr
     assert.equal(b.team, 'neutral');
     assert.equal(b.respawnDuration, 40);
     assert.equal(b.baseEmissiveHex, 0x34d399);
+  }
+});
+
+test('opaque carrier and station geometry stays within the shared hull clearance', () => {
+  const { boxes, spheres } = getArenaCollisionWorld();
+  const vertex = new THREE.Vector3();
+  function check(group: THREE.Group, name: string) {
+    group.updateMatrixWorld(true);
+    let count = 0;
+    group.traverseVisible(node => {
+      if (!(node instanceof THREE.Mesh) || node.material.transparent) return;
+      const attr = node.geometry.attributes.position;
+      for (let i = 0; i < attr.count; i++) {
+        const { x, y, z } = vertex.fromBufferAttribute(attr, i).applyMatrix4(node.matrixWorld);
+        count++;
+        // Independent distance check, including the actual red carrier rotation.
+        if (boxes.some(b => {
+          const dx = Math.max(b.minX - x, 0, x - b.maxX);
+          const dy = Math.max(b.minY - y, 0, y - b.maxY);
+          const dz = Math.max(b.minZ - z, 0, z - b.maxZ);
+          return dx * dx + dy * dy + dz * dz <= 0.5 ** 2;
+        })) continue;
+        assert.ok(spheres.some(s => vertex.distanceToSquared(s) <= (s.r + 0.5) ** 2),
+          `${name} unprotected vertex at ${x}, ${y}, ${z}`);
+      }
+    });
+    assert.ok(count > 1000);
+  }
+  for (const team of ['blue', 'red'] as const) {
+    const carrier = buildCarrierCitadel(team, stubTextures());
+    carrier.position.copy(team === 'blue' ? BLUE_CARRIER_POS : RED_CARRIER_POS);
+    carrier.rotation.y = team === 'blue' ? 0 : Math.PI;
+    check(carrier, team);
+  }
+  for (const station of STATION_BLUEPRINTS) {
+    const group = new THREE.Group();
+    group.position.copy(station.position);
+    buildStationArchitecture(group, station.id, station.captureRadius, new THREE.MeshStandardMaterial());
+    check(group, station.id);
   }
 });

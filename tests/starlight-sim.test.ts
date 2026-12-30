@@ -455,7 +455,8 @@ test('P0-4: Authoritative repair, skill charge/cooldown, transform lifecycle, re
   assert.equal(getPlayer(sim, eng.player.id).transformPhase, 'idle');
 
   // Capture B with Eng, damage B with Raider, verify out-of-range repair rejection and in-range authoritative repair
-  flyPlayerTo(sim, eng.player.id, { x: 0, y: 0, z: 0 }, 15);
+  // Approach B through its open berth. The reactor centre is solid.
+  flyPlayerTo(sim, eng.player.id, { x: 0, y: 18, z: 0 }, 15);
   advanceSim(sim, 14);
   assert.equal(sim.getSnapshot().stations.find((s) => s.id === 'B')!.owner, 'blue');
 
@@ -481,7 +482,8 @@ test('P0-4: Authoritative repair, skill charge/cooldown, transform lifecycle, re
   assert.equal(farRepair.reason, 'out_of_range');
 
   // Move Eng back to B -> authoritative repair succeeds with Engineer + Field Nanites bonus
-  flyPlayerTo(sim, eng.player.id, { x: 0, y: 12, z: 0 }, 18);
+  flyPlayerTo(sim, eng.player.id, { x: 0, y: 18, z: 55 }, 12);
+  flyPlayerTo(sim, eng.player.id, { x: 0, y: 18, z: 0 }, 18);
   const okRepair = sim.applyRepair(eng.player.id, 'station', 'B');
   assert.equal(okRepair.ok, true);
   assert.ok(okRepair.repaired > 140, `Engineer + field_nanites repair should exceed 140 (got ${okRepair.repaired})`);

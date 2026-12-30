@@ -1,3 +1,4 @@
+import { resolveArenaCollision, unitRadius } from '../../shared/starlight/arenaCollision';
 import * as THREE from 'three';
 import type {
   AiUnitNet,
@@ -301,7 +302,7 @@ export class StarlightConvoyVisuals {
 
     shipConfigs.forEach((cfg, idx) => {
       const g = new THREE.Group();
-      g.position.set(cfg.x, cfg.y, cfg.z);
+      g.position.set(cfg.x, cfg.y, cfg.z + Math.sign(cfg.z) * 340); // keep scenery outside flight bounds
       g.rotation.y = cfg.rotY;
       g.scale.setScalar(cfg.scale);
 
@@ -850,7 +851,8 @@ export class StarlightConvoyVisuals {
         vis.currentYaw = p.yaw;
         vis.currentPitch = p.pitch;
       } else {
-        vis.rig.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        vis.rig.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
+        resolveArenaCollision(vis.rig.root.position, null, unitRadius(p), snap);
         vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(p.yaw - vis.currentYaw) * orientBlend);
         vis.currentPitch += (p.pitch - vis.currentPitch) * orientBlend;
       }
@@ -902,7 +904,8 @@ export class StarlightConvoyVisuals {
         vis.root.position.copy(vis.targetPos);
         vis.currentYaw = ai.yaw;
       } else {
-        vis.root.position.lerp(vis.targetPos, Math.min(1, dt * 10));
+        vis.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
+        resolveArenaCollision(vis.root.position, null, unitRadius(ai), snap);
         vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(ai.yaw - vis.currentYaw) * orientBlend);
       }
       vis.root.rotation.set(0, vis.currentYaw, 0, 'YXZ');

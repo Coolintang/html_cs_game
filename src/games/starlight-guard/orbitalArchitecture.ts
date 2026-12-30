@@ -1,3 +1,4 @@
+import { shieldDrumOffset } from '../../shared/starlight/arenaCollision';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ControlPointId, TeamId } from './starlightTypes';
@@ -918,11 +919,7 @@ function addCoverShieldDrums(
   emissiveHex: number,
 ): void {
   for (let i = 0; i < 4; i++) {
-    const ang = (i * Math.PI) / 2 + Math.PI / 4;
-    const dist = captureRadius * 0.62;
-    const bx = Math.cos(ang) * dist;
-    const bz = Math.sin(ang) * dist;
-    const by = i % 2 === 0 ? 4.5 : -4.5;
+    const { x: bx, y: by, z: bz } = shieldDrumOffset(captureRadius, i);
     const yaw = Math.atan2(-bx, -bz);
 
     // Dark octagonal core shield drum (fits cleanly inside r = 5.8 cover footprint)

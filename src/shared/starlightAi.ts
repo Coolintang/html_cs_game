@@ -12,9 +12,10 @@ import type {
   TransportShuttleNet,
   Vec3Net,
 } from './starlightProtocol.ts';
-import { resolveArenaCollision, resolveMechSeparation } from './starlight/arenaCollision.ts';
+import { resolveArenaCollision, resolveActorContacts, unitRadius } from './starlight/arenaCollision.ts';
 
 export interface AiCombatTarget {
+  unitId?: StarlightUnitId;
   id: string;
   kind: 'player' | 'ai' | 'shuttle' | 'station';
   team: StarlightTeam;
@@ -204,7 +205,7 @@ export class StarlightAiDirector {
           y: base.y + 10,
           z: base.z + (team === 'blue' ? -48 : 48),
         };
-        resolveArenaCollision(spawn, null, 2.5);
+        resolveArenaCollision(spawn, null, unitRadius(spec));
         this.units.push({
           id: `ai-${team}-${entry.archetype}-${idx + 1}`,
           name: `${prefix}${entry.code}`,
@@ -282,6 +283,10 @@ export class StarlightAiDirector {
     }
 
     // Continuous lightweight waypoint steering + weapon fire cadence
+    const world = {
+      shuttles: ctx.shuttles, relays: ctx.relays, activeEvent: ctx.activeEvent, aiUnits: this.units,
+      players: ctx.targets.filter(t => t.kind === 'player' && t.hp > 0),
+    };
     for (const u of this.units) {
       if (!u.alive) {
         u.respawnTimer -= dt;
@@ -296,11 +301,7 @@ export class StarlightAiDirector {
             y: base.y + 10,
             z: base.z + (u.team === 'blue' ? -48 : 48),
           };
-          resolveArenaCollision(u.position, null, 2.5, {
-            shuttles: ctx.shuttles,
-            relays: ctx.relays,
-            activeEvent: ctx.activeEvent,
-          });
+          resolveActorContacts(u.position, null, unitRadius(u), world, u.id);
           u.waypoint = { ...u.position };
         }
         continue;
@@ -324,44 +325,18 @@ export class StarlightAiDirector {
         u.targetId && u.targetKind && u.state !== 'retreat'
           ? ctx.targets.find((t) => t.id === u.targetId && t.kind === u.targetKind && t.hp > 0 && t.team !== u.team)
           : undefined;
-      if (d > 4) {
-        const moveStep = Math.min(d, spec.speed * dt);
-        u.position.x = clamp(u.position.x + (dx / d) * moveStep, -820, 820);
-        u.position.y = clamp(u.position.y + (dy / d) * moveStep, -210, 240);
-        u.position.z = clamp(u.position.z + (dz / d) * moveStep, -820, 820);
-        if (!lockedTarget) {
-          u.yaw = Math.atan2(-dx, -dz);
-        }
-      }
-
-      // Evasive lateral weave for Elite/Ace when attacking or retreating
-      if ((u.state === 'attack' || u.state === 'retreat') && tuning.evadeFactor > 0.25) {
-        const lateral = Math.sin(ctx.matchTime * 2.1 + u.patrolAngle) * spec.speed * 0.26 * tuning.evadeFactor * dt;
-        u.position.x = clamp(u.position.x + Math.cos(u.yaw) * lateral * u.strafeSign, -820, 820);
-      }
-
-      // Keep AI mechs outside carriers, stations, cover asteroids, shuttles, relays, event cores, and peer mechs
-      resolveArenaCollision(u.position, null, 2.3, {
-        shuttles: ctx.shuttles,
-        relays: ctx.relays,
-        activeEvent: ctx.activeEvent,
-      });
-      resolveMechSeparation(u.position, null, this.units, u.id, 2.3, 2.3);
-      for (let ti = 0; ti < ctx.targets.length; ti++) {
-        const tgt = ctx.targets[ti];
-        if (tgt.kind !== 'player' || tgt.hp <= 0) continue;
-        const px = u.position.x - tgt.position.x;
-        const py = u.position.y - tgt.position.y;
-        const pz = u.position.z - tgt.position.z;
-        const distSq = px * px + py * py + pz * pz;
-        const minD = 4.6;
-        if (distSq < minD * minD && distSq > 1e-6) {
-          const dist = Math.sqrt(distSq);
-          const push = minD - dist;
-          u.position.x += (px / dist) * push;
-          u.position.y += (py / dist) * push;
-          u.position.z += (pz / dist) * push;
-        }
+      const move = d > 4 ? Math.min(d, spec.speed * dt) / d : 0;
+      if (move && !lockedTarget) u.yaw = Math.atan2(-dx, -dz);
+      const evade = (u.state === 'attack' || u.state === 'retreat') && tuning.evadeFactor > 0.25
+        ? Math.sin(ctx.matchTime * 2.1 + u.patrolAngle) * spec.speed * 0.26 * tuning.evadeFactor * dt
+          * Math.cos(u.yaw) * u.strafeSign : 0;
+      const radius = unitRadius(u);
+      const steps = Math.max(1, Math.ceil((d * move + Math.abs(evade)) / (radius * 0.6)));
+      for (let i = 0; i < steps; i++) {
+        u.position.x = clamp(u.position.x + (dx * move + evade) / steps, -820, 820);
+        u.position.y = clamp(u.position.y + dy * move / steps, -210, 240);
+        u.position.z = clamp(u.position.z + dz * move / steps, -820, 820);
+        resolveActorContacts(u.position, null, radius, world, u.id);
       }
 
       // Keep stable heading toward locked combat target & fire when cooldown permits
