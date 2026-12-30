@@ -35,6 +35,8 @@ export interface HudProjectionInput {
   arena: StarlightArenaResult;
   friendlyBasePos: THREE.Vector3;
   simSnap: StarlightSimSnapshot | null;
+  getAiVisualPos?: (id: string) => { x: number; y: number; z: number } | null;
+  getRemoteVisualPos?: (id: string) => { x: number; y: number; z: number } | null;
   viewportWidth?: number;
   viewportHeight?: number;
 }
@@ -284,7 +286,8 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
       ) {
         continue;
       }
-      _v1.set(rp.position.x, rp.position.y + 4.5, rp.position.z);
+      const rPos = input.getRemoteVisualPos?.(rp.id) ?? rp.position;
+      _v1.set(rPos.x, rPos.y + 4.5, rPos.z);
       const pp = projectWorld(_v1);
       if (!pp.visible || pp.x < 0.04 || pp.x > 0.96 || pp.y < 0.08 || pp.y > 0.92) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
@@ -302,22 +305,29 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
     }
 
     const archTag: Record<string, string> = {
-      patrol: '巡逻',
-      escort: '护航',
-      assault: '突击',
-      recon: '侦察',
+      patrol: '驻防兵',
+      escort: '护航机甲',
+      assault: '突击机甲',
+      recon: '侦察机甲',
     };
     for (const ai of input.simSnap.aiUnits ?? []) {
       if (!ai.alive) continue;
+      const isNpcTrooper = ai.unitClass === 'npc_trooper' || (!ai.unitClass && ai.archetype === 'patrol');
       const isEnemy = ai.team !== input.playerTeam;
-      const spottedUntil = input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil;
-      if (isEnemy && !isEnemyDetected(input, ai.position, spottedUntil, ai.markedUntil)) {
+      const spottedUntil = (input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil) ?? 0;
+      if (isEnemy && !isEnemyDetected(input, ai.position, spottedUntil, ai.markedUntil ?? 0)) {
         continue;
       }
-      _v1.set(ai.position.x, ai.position.y + (ai.archetype === 'patrol' ? 2.5 : 4.2), ai.position.z);
+      const aPos = input.getAiVisualPos?.(ai.id) ?? ai.position;
+      _v1.set(aPos.x, aPos.y + (isNpcTrooper ? 2.5 : 4.2), aPos.z);
       const dist = Math.round(input.playerPos.distanceTo(_v1));
-      if (!isEnemy && dist > 360) continue;
-      if (isEnemy && ai.archetype === 'patrol' && dist > 380) continue;
+      if (isNpcTrooper) {
+        if (!isEnemy && dist > 140) continue;
+        if (isEnemy && dist > 220) continue;
+      } else {
+        if (!isEnemy && dist > 360) continue;
+        if (isEnemy && dist > 520) continue;
+      }
       const ap = projectWorld(_v1);
       if (!ap.visible || ap.x < 0.04 || ap.x > 0.96 || ap.y < 0.08 || ap.y > 0.92) continue;
       markers.push({
@@ -814,19 +824,19 @@ export function buildRadarBlips(input: HudProjectionInput): RadarBlip[] {
     for (const ai of input.simSnap.aiUnits ?? []) {
       if (!ai.alive) continue;
       const isEnemy = ai.team !== input.playerTeam;
-      const spottedUntil = input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil;
-      if (isEnemy && !isEnemyDetected(input, ai.position, spottedUntil, ai.markedUntil)) {
+      const spottedUntil = (input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil) ?? 0;
+      if (isEnemy && !isEnemyDetected(input, ai.position, spottedUntil, ai.markedUntil ?? 0)) {
         continue;
       }
       const rel = toLocal(ai.position.x, ai.position.y, ai.position.z);
-      const isHeavy = ai.archetype !== 'patrol';
+      const isAiMech = ai.unitClass ? ai.unitClass === 'ai_mech' : ai.archetype !== 'patrol';
       blips.push({
         ...rel,
         kind: isEnemy
-          ? isHeavy
+          ? isAiMech
             ? 'enemy_ace'
             : 'enemy_trooper'
-          : isHeavy
+          : isAiMech
             ? 'ally_ace'
             : 'ally_trooper',
         owner: ai.team,

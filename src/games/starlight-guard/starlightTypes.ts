@@ -460,6 +460,7 @@ export interface KillFeedItem {
   id: number;
   text: string;
   accent: 'blue' | 'red' | 'gold' | 'cyan';
+  scope: 'all' | 'team';
 }
 
 export interface StarlightHudSnapshot {

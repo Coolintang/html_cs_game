@@ -72,7 +72,7 @@ const VALID_PINGS = new Set<TacticalPingKind>([
 
 // Security & 2C2G stability limits
 const MAX_WS_PAYLOAD_BYTES = 4096;
-const MAX_WS_BUFFERED = 65536;
+const MAX_WS_BUFFERED = 262144;
 const MAX_ROOM_PLAYERS = FRONTIER.squad * 2;
 const MAX_ROOMS = 48;
 const EMPTY_ROOM_TTL_MS = 180_000;
@@ -82,6 +82,7 @@ const TYPE_RATE_LIMITS: Record<string, number> = {
   fire_shot: 32,
   ping: 3,
   transform: 4,
+  reload: 4,
   select_unit: 4,
   select_module: 4,
   repair_entity: 4,
@@ -437,7 +438,7 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
           roomId,
           reconnected,
           isHost: rec.hostPlayerId === player.id,
-          snapshot: rec.sim.getSnapshot(),
+          snapshot: rec.sim.getSnapshotForTeam(player.team),
         });
         return;
       }
@@ -504,6 +505,13 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
           }
           break;
         }
+        case 'reload': {
+          const res = rec.sim.requestReload(meta.playerId);
+          if (!res.ok && res.reason !== 'ammo_full' && res.reason !== 'reloading') {
+            sendJson(ws, { type: 'action_result', ok: false, action: 'reload', reason: res.reason });
+          }
+          break;
+        }
         case 'repair_entity': {
           if ((msg.targetKind !== 'station' && msg.targetKind !== 'shuttle') || typeof msg.targetId !== 'string') {
             rejectedMsgs += 1;
@@ -558,14 +566,25 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
             return;
           }
           rec.sim.resetMatch();
-          const payload = JSON.stringify({
-            type: 'snapshot',
-            snapshot: rec.sim.getSnapshot(),
-          } satisfies StarlightServerMessage);
-          rec.sockets.forEach((s) => {
-            if (s.ws.readyState === WebSocket.OPEN && s.ws.bufferedAmount < MAX_WS_BUFFERED) {
-              s.ws.send(payload);
+          const resetBase = rec.sim.getSnapshot();
+          const resetTeamPayloads: Partial<Record<StarlightTeam, string>> = {};
+          rec.sockets.forEach((s, pid) => {
+            if (s.ws.readyState !== WebSocket.OPEN || s.ws.bufferedAmount >= MAX_WS_BUFFERED) return;
+            const team: StarlightTeam = resetBase.players.find((pl) => pl.id === pid)?.team ?? 'blue';
+            let teamPayload = resetTeamPayloads[team];
+            if (!teamPayload) {
+              teamPayload = JSON.stringify({
+                type: 'snapshot',
+                snapshot: {
+                  ...resetBase,
+                  recentLogs: resetBase.recentLogs
+                    .filter((entry) => entry.scope === 'all' || entry.scope === team)
+                    .slice(0, 12),
+                },
+              } satisfies StarlightServerMessage);
+              resetTeamPayloads[team] = teamPayload;
             }
+            s.ws.send(teamPayload);
           });
           break;
         }
@@ -629,23 +648,39 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
       aiSum += rec.sim.lastAiDecisionMs;
 
       rec.broadcastCounter += 1;
-      const payload = JSON.stringify({
-        type: 'snapshot',
-        snapshot: rec.sim.getSnapshot(),
-      } satisfies StarlightServerMessage);
-      const bytes = Buffer.byteLength(payload, 'utf8');
-      rec.lastSnapshotBytes = bytes;
-      snapBytesSum += bytes;
-      snapCount += 1;
+      const playerTeams = new Map<string, StarlightTeam>();
+      rec.sim.players.forEach((pl, pid) => {
+        playerTeams.set(pid, pl.team);
+      });
+      const teamPayloads: Partial<Record<StarlightTeam, string>> = {};
+      let roomBytes = 0;
+      let roomPayloadCount = 0;
 
-      rec.sockets.forEach((meta) => {
+      rec.sockets.forEach((meta, pid) => {
         if (meta.ws.readyState !== WebSocket.OPEN) return;
         if (meta.ws.bufferedAmount >= MAX_WS_BUFFERED) {
           meta.droppedSnapshots += 1;
           return;
         }
-        meta.ws.send(payload);
+        const team: StarlightTeam = playerTeams.get(pid) ?? 'blue';
+        let teamPayload = teamPayloads[team];
+        if (!teamPayload) {
+          teamPayload = JSON.stringify({
+            type: 'snapshot',
+            snapshot: rec.sim.getSnapshotForTeam(team),
+          } satisfies StarlightServerMessage);
+          teamPayloads[team] = teamPayload;
+          roomBytes += Buffer.byteLength(teamPayload, 'utf8');
+          roomPayloadCount += 1;
+        }
+        meta.ws.send(teamPayload);
       });
+      if (roomPayloadCount > 0) {
+        const avgRoomBytes = roomBytes / roomPayloadCount;
+        rec.lastSnapshotBytes = Math.round(avgRoomBytes);
+        snapBytesSum += avgRoomBytes;
+        snapCount += 1;
+      }
     });
 
     if (activeRooms > 0) {

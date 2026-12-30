@@ -191,9 +191,11 @@ export function processFireShotAction(
     consider('player', other.id, other.position, 7.5);
   });
 
-  for (const ai of ctx.aiDirector.units) {
-    if (!ai.alive || ai.team === attacker.team) continue;
-    consider('ai', ai.id, ai.position, 8.5);
+  if (ctx.enableAi) {
+    for (const ai of ctx.aiDirector.units) {
+      if (!ai.alive || ai.team === attacker.team) continue;
+      consider('ai', ai.id, ai.position, 8.5);
+    }
   }
 
   for (const sh of ctx.shuttles) {
@@ -226,7 +228,7 @@ export function processFireShotAction(
       if (other && other.id !== attacker.id && other.team !== attacker.team && other.alive && other.connected) {
         hintCenter = other.position;
       }
-    } else if (intent.targetHintKind === 'ai') {
+    } else if (intent.targetHintKind === 'ai' && ctx.enableAi) {
       const ai = ctx.aiDirector.getUnitById(intent.targetHintId);
       if (ai && ai.alive && ai.team !== attacker.team) hintCenter = ai.position;
     } else if (intent.targetHintKind === 'shuttle') {
@@ -420,7 +422,7 @@ export function applyAuthoritativeDamageAction(
         attacker.stats.kills += 1;
         attacker.credits += creditsAwarded;
         attacker.skillCharge = clamp(attacker.skillCharge + 35, 0, 100);
-        ctx.pushLog(`${attacker.name} 击毁了敌方机甲 ${target.name}（+180 积分）`, attacker.team);
+        ctx.pushLog(`${attacker.name} 击毁了敌方机甲 ${target.name}（+180 积分）`, attacker.team, 'all');
       }
     }
     return { applied: total, shieldAbsorbed, destroyed, creditsAwarded, guarded };
@@ -437,11 +439,20 @@ export function applyAuthoritativeDamageAction(
     if (attacker) {
       attacker.stats.damageDealt += res.applied;
       if (res.destroyed) {
-        creditsAwarded = target.archetype === 'assault' || target.archetype === 'escort' ? 110 : 70;
+        const isAiMech = target.unitClass === 'ai_mech';
+        creditsAwarded = isAiMech
+          ? target.archetype === 'assault' || target.archetype === 'escort'
+            ? 110
+            : 85
+          : 40;
         attacker.stats.kills += 1;
         attacker.credits += creditsAwarded;
-        attacker.skillCharge = clamp(attacker.skillCharge + 24, 0, 100);
-        ctx.pushLog(`${attacker.name} 摧毁敌方 ${target.name}（+${creditsAwarded} 积分）`, attacker.team);
+        attacker.skillCharge = clamp(attacker.skillCharge + (isAiMech ? 24 : 10), 0, 100);
+        ctx.pushLog(
+          `${attacker.name} 摧毁敌方${isAiMech ? ' AI 机甲 ' : '驻防小兵 '}${target.name}（+${creditsAwarded} 积分）`,
+          attacker.team,
+          isAiMech ? 'all' : attacker.team,
+        );
       }
     }
     return {
@@ -522,7 +533,7 @@ export function applyAuthoritativeDamageAction(
     }
     if (st.hp < st.maxHp * 0.45 && st.state !== 'damaged') {
       st.state = 'damaged';
-      ctx.pushLog(`${st.name} 工业模块严重受损，产出大幅下降！`, 'warn');
+      ctx.pushLog(`${st.name} 工业模块严重受损，产出大幅下降！`, 'warn', 'all');
     }
     return { applied: finalDmg, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
   }
@@ -553,7 +564,8 @@ export function applyAuthoritativeDamageAction(
         attacker.credits += creditsAwarded;
         attacker.skillCharge = clamp(attacker.skillCharge + 18, 0, 100);
       }
-      ctx.pushLog(`敌方部署中继塔被摧毁！`, attackerTeam);
+      ctx.pushLog(`敌方部署中继塔被摧毁！`, attackerTeam, attackerTeam);
+      ctx.pushLog(`警报：己方部署中继塔已被敌军摧毁！`, 'warn', rl.team);
       return { applied: rawDamage, shieldAbsorbed: 0, destroyed: true, creditsAwarded };
     }
     return { applied: rawDamage, shieldAbsorbed: 0, destroyed: false, creditsAwarded: 0 };
@@ -570,6 +582,7 @@ export function applyAuthoritativeDamageAction(
         ctx.pushLog(
           `${attacker ? attacker.name : '舰队'} 击碎富矿陨星核心，为阵营入库 +${ctx.activeEvent.rewardEnergy} 能源！`,
           'gold',
+          'all',
         );
         ctx.activeEvent.phase = 'cleanup';
         ctx.activeEvent.timeRemaining = 4;
@@ -703,7 +716,7 @@ export function activatePlayerSkillAction(
         if (st.hp >= st.maxHp * 0.45 && st.state === 'damaged') st.state = 'repairing';
       }
     }
-    ctx.pushLog(`${p.name} 部署战术中继塔，抢修周边设施，恢复 ${Math.round(restored)} 点护盾`, p.team);
+    ctx.pushLog(`${p.name} 部署战术中继塔，抢修周边设施，恢复 ${Math.round(restored)} 点护盾`, p.team, p.team);
     return { ok: true };
   }
 
@@ -717,7 +730,7 @@ export function activatePlayerSkillAction(
         sh.shieldedByUnit = true;
       }
     }
-    ctx.pushLog(`${p.name} 展开重装壁垒护盾穹顶，保护运输艇与据点！`, p.team);
+    ctx.pushLog(`${p.name} 展开重装壁垒护盾穹顶，保护运输艇与据点！`, p.team, p.team);
     return { ok: true };
   }
 
@@ -729,11 +742,13 @@ export function activatePlayerSkillAction(
         other.spottedByEnemyUntil = Math.max(other.spottedByEnemyUntil, ctx.matchTime + 11);
       }
     });
-    for (const ai of ctx.aiDirector.units) {
-      if (ai.team !== p.team && ai.alive && dist3(origin, ai.position) <= 340) {
-        ai.markedUntil = Math.max(ai.markedUntil, ctx.matchTime + 9);
-        if (p.team === 'blue') ai.spottedByBlueUntil = Math.max(ai.spottedByBlueUntil, ctx.matchTime + 11);
-        else ai.spottedByRedUntil = Math.max(ai.spottedByRedUntil, ctx.matchTime + 11);
+    if (ctx.enableAi) {
+      for (const ai of ctx.aiDirector.units) {
+        if (ai.team !== p.team && ai.alive && dist3(origin, ai.position) <= 340) {
+          ai.markedUntil = Math.max(ai.markedUntil, ctx.matchTime + 9);
+          if (p.team === 'blue') ai.spottedByBlueUntil = Math.max(ai.spottedByBlueUntil, ctx.matchTime + 11);
+          else ai.spottedByRedUntil = Math.max(ai.spottedByRedUntil, ctx.matchTime + 11);
+        }
       }
     }
     for (const sh of ctx.shuttles) {
@@ -741,7 +756,7 @@ export function activatePlayerSkillAction(
         sh.slowedUntil = Math.max(sh.slowedUntil, ctx.matchTime + 7.5);
       }
     }
-    ctx.pushLog(`${p.name} 释放 EMP 侦察脉冲：标记敌机并干扰敌方运输艇引擎！`, p.team);
+    ctx.pushLog(`${p.name} 释放 EMP 侦察脉冲：标记敌机并干扰敌方运输艇引擎！`, p.team, p.team);
     return { ok: true };
   }
 
@@ -752,7 +767,7 @@ export function activatePlayerSkillAction(
     p.weaponHeat = Math.max(0, p.weaponHeat - 38);
     p.chassisOverheated = false;
     p.weaponOverheated = false;
-    ctx.pushLog(`${p.name} 启动游击超频突袭，大幅提升截击机动与射速！`, p.team);
+    ctx.pushLog(`${p.name} 启动游击超频突袭，大幅提升截击机动与射速！`, p.team, p.team);
     return { ok: true };
   }
 
@@ -769,9 +784,11 @@ export function activatePlayerSkillAction(
       applyAuthoritativeDamageAction(ctx, p, 'shuttle', sh.id, 130, 1.2);
     }
   }
-  for (const ai of ctx.aiDirector.units) {
-    if (ai.team !== p.team && ai.alive && intersectRaySphere(origin, norm, ai.position, 18, 240)) {
-      applyAuthoritativeDamageAction(ctx, p, 'ai', ai.id, 120, 1.2);
+  if (ctx.enableAi) {
+    for (const ai of ctx.aiDirector.units) {
+      if (ai.team !== p.team && ai.alive && intersectRaySphere(origin, norm, ai.position, 18, 240)) {
+        applyAuthoritativeDamageAction(ctx, p, 'ai', ai.id, 120, 1.2);
+      }
     }
   }
   ctx.players.forEach((other) => {
@@ -779,6 +796,6 @@ export function activatePlayerSkillAction(
       applyAuthoritativeDamageAction(ctx, p, 'player', other.id, 110, 1.2);
     }
   });
-  ctx.pushLog(`${p.name} 释放天穹轨道聚能光束！`, p.team);
+  ctx.pushLog(`${p.name} 释放天穹轨道聚能光束！`, p.team, p.team);
   return { ok: true };
 }

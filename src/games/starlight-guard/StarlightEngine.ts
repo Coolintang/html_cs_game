@@ -55,6 +55,7 @@ import {
   type TransformPhase,
 } from '../../shared/starlightProtocol';
 import { UNIT_ROLE_MAP } from '../../shared/starlightSim';
+import { UNIT_STATS_BASE } from '../../shared/starlight/simConfig';
 import { StarlightNetClient, type NetConnectionStatus } from './starlightNet';
 import { StarlightConvoyVisuals } from './starlightConvoy';
 import { StarlightVfxPool } from './engine/StarlightVfxPool';
@@ -160,10 +161,16 @@ export class StarlightEngine {
   private pendingUnitUntil = 0;
   private ownedUnits: UnitChassisId[] = ['aegis-mk1', 'exoskeleton-ex09'];
   private form: UnitForm = 'mecha';
+  private flightForm: UnitForm = 'mecha';
   private pendingTransformTarget: UnitForm | null = null;
   private pendingTransformUntil = 0;
   private morphT = 0;
+  private boostExhausted = false;
+  private pointerLockGraceUntil = 0;
   private destructibleSolidScratch: SphereSolid[] = [];
+  private readonly _vAttackerScratch = new THREE.Vector3();
+  private readonly _vBurstScratch = new THREE.Vector3();
+  private readonly _vVelScratch = new THREE.Vector3();
   private cameraMode: CameraMode = 'third';
   private playerRig!: TransformableUnitRig;
   private playerPos = new THREE.Vector3(0, 12, 268);
@@ -216,6 +223,7 @@ export class StarlightEngine {
   private ammo = STARLIGHT_WEAPONS['aegis-mk1'].ammoCapacity;
   private maxAmmo = STARLIGHT_WEAPONS['aegis-mk1'].ammoCapacity;
   private reloadingUntil = 0;
+  private pendingReloadUntilPerf = 0;
   private skillCharge = 0;
   private skillCooldown = 0;
   private fpsFrames = 0;
@@ -654,6 +662,8 @@ export class StarlightEngine {
   private handleServerSnapshot(snap: StarlightSimSnapshot): void {
     this.simSnap = snap;
     this.aiDifficulty = snap.aiDifficulty;
+    // Ingest every packet immediately so bursty WS delivery never drops intermediate timeline frames
+    this.convoy.ingestSnapshot(snap);
 
     // 1. Reconcile local player with server-authoritative combat & kinematic state
     const me = snap.players.find((p) => p.id === this.net.playerId);
@@ -682,7 +692,7 @@ export class StarlightEngine {
           this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
         }
         if (shot.hit && shot.targetKind === 'player' && shot.targetId === this.net.playerId) {
-          lastAttackerOrigin = new THREE.Vector3(shot.from.x, shot.from.y, shot.from.z);
+          lastAttackerOrigin = this._vAttackerScratch.set(shot.from.x, shot.from.y, shot.from.z);
         }
       }
     }
@@ -745,7 +755,8 @@ export class StarlightEngine {
       if ((me.warpSeq ?? 0) !== this.warpSeq) {
         this.warpSeq = me.warpSeq ?? 0;
         this.hasSyncedSpawn = false;
-        this.spawnBurst(new THREE.Vector3().copy(me.position), 0x62ecff, 10, 0.45);
+        this.pendingMotion = null;
+        this.spawnBurst(this._vBurstScratch.copy(me.position), 0x62ecff, 10, 0.45);
       }
       // Death / Respawn transitions
       if (this.lastKnownAlive && !me.alive && this.phase === 'playing') {
@@ -756,30 +767,37 @@ export class StarlightEngine {
         this.playerRig.root.visible = false;
         this.spawnBurst(this.playerPos, this.playerTeam === 'blue' ? 0x38bdf8 : 0xf43f5e, 8.5, 0.7);
         this.audio.playExplosion(1);
-        this.pushFeed(`机体已被击毁，${me.respawnTimer.toFixed(1)} 秒后于${this.getFriendlyBaseName()}重生`, 'red');
+        this.pushFeed(`机体已被击毁，${me.respawnTimer.toFixed(1)} 秒后于${this.getFriendlyBaseName()}重生`, 'red', 'team');
       } else if (!this.lastKnownAlive && me.alive && this.phase === 'playing') {
         this.playerPos.set(me.position.x, me.position.y, me.position.z);
         this.playerVel.set(0, 0, 0);
         this.playerYaw = me.yaw;
         this.playerPitch = me.pitch;
+        this.flightForm = me.form;
+        this.form = me.form;
+        this.boostExhausted = false;
         this.reconcileError.set(0, 0, 0);
         this.predictedHistory.length = 0;
+        this.pendingMotion = null;
         this.lastMotionAck = me.lastProcessedSeq;
         this.netStateAccum = 0;
         this.hasSyncedSpawn = true;
         this.playerRig.root.visible = this.cameraMode === 'third';
         this.playerRig.root.position.copy(this.playerPos);
         this.resetChaseCamera();
-        this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan');
+        this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan', 'team');
       } else if (me.alive && this.phase === 'playing') {
         if (!this.hasSyncedSpawn) {
           this.playerYaw = me.yaw;
           this.playerPitch = me.pitch;
+          this.flightForm = me.form;
+          this.form = me.form;
           this.hasSyncedSpawn = true;
           this.playerPos.set(me.position.x, me.position.y, me.position.z);
           this.playerVel.set(me.velocity.x, me.velocity.y, me.velocity.z);
           this.reconcileError.set(0, 0, 0);
           this.predictedHistory.length = 0;
+          this.pendingMotion = null;
           this.lastMotionAck = me.lastProcessedSeq;
           this.netStateAccum = 0;
           this.playerRig.root.position.copy(this.playerPos);
@@ -790,26 +808,31 @@ export class StarlightEngine {
             const queue = this.predictedHistory;
             while (queue.length && queue[0].seq <= me.lastProcessedSeq) queue.shift();
 
-            // Replay only unacknowledged commands. Include the partial render frame
-            // since the last send, so a snapshot cannot pull us back by one packet.
+            // Replay only unacknowledged commands against the exact server-equivalent contact world.
             const position = { ...me.position };
             const velocity = { ...me.velocity };
-            const world = this.contactWorld();
+            const world = this.physicsContactWorld();
             for (const cmd of queue) {
               advanceFlight(position, velocity, cmd.dt, cmd.input, world, me.id);
             }
             if (this.netStateAccum > 0 && this.pendingMotion) {
               advanceFlight(position, velocity, this.netStateAccum, this.pendingMotion, world, me.id);
             }
-            this.playerVel.copy(velocity);
+            this._vVelScratch.set(velocity.x, velocity.y, velocity.z);
             this.reconcileError.copy(position).sub(this.playerPos);
-            if (this.reconcileError.lengthSq() > 65 * 65) {
+            const errSq = this.reconcileError.lengthSq();
+            if (errSq > 65 * 65) {
               this.playerPos.copy(position);
+              this.playerVel.copy(this._vVelScratch);
               this.resetChaseCamera();
               this.reconcileError.set(0, 0, 0);
-            } else if (this.reconcileError.lengthSq() < 0.12 ** 2) {
-              // Snapshot coordinates are rounded to decimetres.
+            } else if (errSq < 0.16 * 0.16) {
+              // Within 16cm precision deadzone: never snap position or hard-overwrite velocity
               this.reconcileError.set(0, 0, 0);
+              this.playerVel.lerp(this._vVelScratch, 0.22);
+            } else {
+              // Smooth velocity alignment paired with exponential motionCorrection (zero frame pop)
+              this.playerVel.lerp(this._vVelScratch, 0.45);
             }
           }
         }
@@ -834,7 +857,10 @@ export class StarlightEngine {
       this.maxShield = me.maxShield;
       this.ammo = me.ammo;
       this.maxAmmo = me.maxAmmo;
-      this.reloadingUntil = me.reloadingUntil;
+      if (me.reloadingUntil > 0 || nowPerf >= this.pendingReloadUntilPerf) {
+        this.reloadingUntil = me.reloadingUntil;
+        if (me.reloadingUntil > 0) this.pendingReloadUntilPerf = 0;
+      }
       if (Math.abs(me.weaponHeat - this.weaponHeat) > 14 || me.weaponOverheated !== this.overheated) {
         this.weaponHeat = me.weaponHeat;
       } else {
@@ -847,6 +873,7 @@ export class StarlightEngine {
         this.chassisHeat += (me.chassisHeat - this.chassisHeat) * 0.35;
       }
       this.chassisOverheated = me.chassisOverheated;
+      this.flightForm = me.form;
       if (
         this.pendingTransformTarget &&
         (me.form === this.pendingTransformTarget ||
@@ -940,9 +967,11 @@ export class StarlightEngine {
       }
     }
 
-    // 6. Sync recent server war logs into killFeed without duplicates
+    // 6. Sync recent server war logs into killFeed without duplicates (strictly respecting global vs faction scope)
     if (snap.recentLogs.length > 0) {
-      const fresh = snap.recentLogs.filter((l) => l.id > this.seenLogId).reverse();
+      const fresh = snap.recentLogs
+        .filter((l) => l.id > this.seenLogId && (l.scope === 'all' || l.scope === this.playerTeam))
+        .reverse();
       for (const entry of fresh) {
         this.seenLogId = Math.max(this.seenLogId, entry.id);
         const accent: KillFeedItem['accent'] =
@@ -953,7 +982,8 @@ export class StarlightEngine {
               : entry.tone === 'gold'
                 ? 'gold'
                 : 'cyan';
-        this.pushFeed(entry.text, accent);
+        const scope: KillFeedItem['scope'] = entry.scope === 'all' ? 'all' : 'team';
+        this.pushFeed(entry.text, accent, scope);
       }
     }
 
@@ -1193,7 +1223,11 @@ export class StarlightEngine {
     if (!this.ownedUnits.includes(initialUnit)) this.ownedUnits.push(initialUnit);
     this.warpSeq = 0;
     this.form = 'mecha';
+    this.flightForm = 'mecha';
+    this.pendingTransformTarget = null;
+    this.pendingTransformUntil = 0;
     this.morphT = 0;
+    this.boostExhausted = false;
     this.weaponHeat = 0;
     this.overheated = false;
     this.chassisHeat = 0;
@@ -1294,6 +1328,7 @@ export class StarlightEngine {
     this.hp = this.maxHp;
     this.shield = this.maxShield;
     this.energy = this.maxEnergy;
+    this.boostExhausted = false;
     this.weaponHeat = 0;
     this.overheated = false;
     this.heatCoolDelay = 0;
@@ -1337,25 +1372,28 @@ export class StarlightEngine {
   public toggleForm(): void {
     if (this.phase !== 'playing' || this.respawnTimer > 0) return;
     if (this.chassisOverheated) {
-      this.pushFeed('机体过热中，暂时无法执行形态变形（可按 R 紧急散热）', 'red');
+      this.pushFeed('机体过热中，暂时无法执行形态变形（可按 Q 紧急散热）', 'red', 'team');
       this.emitHud();
       return;
     }
-    if (this.transformCooldown > 0) return;
+    if (this.transformCooldown > 0 || this.transformPhase !== 'idle') return;
     this.audio.unlock();
     const nextForm: UnitForm = this.form === 'mecha' ? 'ship' : 'mecha';
     const role = UNIT_ROLE_MAP[this.chassisId];
+    const stats = UNIT_STATS_BASE[this.chassisId];
+    // Begin visual morph immediately, while flightForm stays aligned with server's entering-phase duration
     this.form = nextForm;
     this.pendingTransformTarget = nextForm;
     this.pendingTransformUntil = performance.now() + 1200;
     this.transformPhase = 'entering';
-    this.transformTimer = role === 'skirmisher' ? 0.24 : 0.45;
-    this.transformCooldown = role === 'skirmisher' ? 1.05 : 2.1;
-    this.chassisHeat = Math.min(100, this.chassisHeat + (role === 'skirmisher' ? 8 : 14));
+    this.transformTimer = stats.transformDuration;
+    this.transformCooldown = stats.transformCooldown;
+    const heatAdd = role === 'skirmisher' ? 8 : 14;
+    this.chassisHeat = Math.min(100, this.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[this.moduleId].heatGenMult);
     if (this.chassisHeat >= 100) this.chassisOverheated = true;
     this.net.sendTransform(nextForm);
-    this.arsenal.transform(this.form === 'ship');
-    this.audio.playTransform(this.form === 'ship');
+    this.arsenal.transform(nextForm === 'ship');
+    this.audio.playTransform(nextForm === 'ship');
     this.emitHud();
   }
 
@@ -1512,6 +1550,19 @@ export class StarlightEngine {
     }
   }
 
+  public triggerReload(): void {
+    if (this.phase !== 'playing' || this.respawnTimer > 0) return;
+    this.audio.unlock();
+    const nowTime = this.simSnap?.matchTime ?? this.elapsed;
+    if (this.reloadingUntil > nowTime) return;
+    if (this.ammo >= this.maxAmmo) return;
+    const wpn = STARLIGHT_WEAPONS[this.chassisId];
+    this.reloadingUntil = nowTime + wpn.reloadSec;
+    this.pendingReloadUntilPerf = performance.now() + 380;
+    this.net.sendReload();
+    this.emitHud();
+  }
+
   // Event listeners
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1529,6 +1580,10 @@ export class StarlightEngine {
 
     if (e.repeat) return;
     if (code === 'KeyQ') {
+      this.triggerEmergencyVent();
+    } else if (code === 'KeyR') {
+      this.triggerReload();
+    } else if (code === 'KeyX') {
       this.toggleForm();
     } else if (code === 'KeyF') {
       this.activateSkill();
@@ -1554,12 +1609,6 @@ export class StarlightEngine {
       this.sendTacticalPing('repair');
     } else if (code === 'Digit5') {
       this.sendTacticalPing('rally');
-    } else if (code === 'KeyR') {
-      if (this.ventCooldown <= 0 && (this.weaponHeat > 8 || this.chassisHeat > 10)) {
-        this.arsenal.cool();
-        this.pendingVent = true;
-        this.ventCooldown = 2.2;
-      }
     }
   };
 
@@ -1595,15 +1644,24 @@ export class StarlightEngine {
     if (this.shopOpen || this.phase !== 'playing') return;
     const sens = 0.0022;
     if (this.pointerLocked) {
-      this.playerYaw -= e.movementX * sens;
+      // Guard against browser/iframe pointer-lock transition mouse spikes
+      if (
+        performance.now() < this.pointerLockGraceUntil &&
+        (Math.abs(e.movementX) > 220 || Math.abs(e.movementY) > 220)
+      ) {
+        return;
+      }
+      const clampedX = THREE.MathUtils.clamp(e.movementX, -110, 110);
+      const clampedY = THREE.MathUtils.clamp(e.movementY, -110, 110);
+      this.playerYaw -= clampedX * sens;
       this.playerPitch = THREE.MathUtils.clamp(
-        this.playerPitch - e.movementY * sens,
+        this.playerPitch - clampedY * sens,
         -1.15,
         1.15,
       );
     } else if (this.dragging) {
-      const dx = e.clientX - this.lastPointerX;
-      const dy = e.clientY - this.lastPointerY;
+      const dx = THREE.MathUtils.clamp(e.clientX - this.lastPointerX, -110, 110);
+      const dy = THREE.MathUtils.clamp(e.clientY - this.lastPointerY, -110, 110);
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.playerYaw -= dx * 0.004;
@@ -1616,7 +1674,11 @@ export class StarlightEngine {
   };
 
   private handlePointerLockChange = () => {
-    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (locked && !this.pointerLocked) {
+      this.pointerLockGraceUntil = performance.now() + 90;
+    }
+    this.pointerLocked = locked;
     if (!this.pointerLocked) {
       this.firing = false;
       this.dragging = false;
@@ -1641,8 +1703,12 @@ export class StarlightEngine {
     dom.addEventListener('webglcontextlost', this.handleContextLost);
   }
 
-  private pushFeed(text: string, accent: KillFeedItem['accent']): void {
-    this.killFeed = [{ id: this.feedSeq++, text, accent }, ...this.killFeed].slice(0, 5);
+  private pushFeed(
+    text: string,
+    accent: KillFeedItem['accent'],
+    scope: KillFeedItem['scope'] = 'team',
+  ): void {
+    this.killFeed = [{ id: this.feedSeq++, text, accent, scope }, ...this.killFeed].slice(0, 12);
   }
 
   private addScoreAndCredits(points: number): void {
@@ -1761,13 +1827,13 @@ export class StarlightEngine {
     return {
       moveX: this.latestInputMove.x, moveY: this.latestInputMove.y, moveZ: this.latestInputMove.z,
       yaw: this.playerYaw, pitch: this.playerPitch, boost: this.wasBoosting,
-      form: this.form, unitId: this.chassisId, moduleId: this.moduleId,
+      form: this.flightForm, unitId: this.chassisId, moduleId: this.moduleId,
       overdrive: this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk',
     };
   }
 
   private sendMotion(input: FlightInput): void {
-    const dt = this.netStateAccum;
+    const dt = THREE.MathUtils.clamp(this.netStateAccum, 0.008, 0.12);
     this.netStateAccum = 0;
     const seq = ++this.inputSeq;
     const { moveX, moveY, moveZ, yaw, pitch, boost } = input;
@@ -1780,7 +1846,19 @@ export class StarlightEngine {
     this.pendingVent = false;
   }
 
-  private contactWorld(): ContactWorld {
+  /** Authoritative physics solid world matching server simCombat.ts 1:1 (no client-only extraSpheres). */
+  private physicsContactWorld(): ContactWorld {
+    return {
+      shuttles: this.simSnap?.shuttles,
+      relays: this.simSnap?.relays,
+      activeEvent: this.simSnap?.activeEvent,
+      players: this.simSnap?.players,
+      aiUnits: this.simSnap?.aiUnits,
+    };
+  }
+
+  /** Camera obstruction solid world including client-only visual destructible buoys/cover. */
+  private cameraContactWorld(): ContactWorld {
     const structs = this.arena.destructibles;
     let activeCount = 0;
     for (let i = 0; i < structs.length; i++) {
@@ -1809,7 +1887,7 @@ export class StarlightEngine {
 
   private updatePlayer(dt: number): void {
     const spec = getUnitSpec(this.chassisId);
-    const mod = FORM_MODIFIERS[this.form];
+    const mod = FORM_MODIFIERS[this.flightForm];
 
     // Smooth dual-form morph progress
     const targetMorph = this.form === 'ship' ? 1 : 0;
@@ -1827,7 +1905,7 @@ export class StarlightEngine {
       this.respawnTimer = Math.max(0, this.respawnTimer - dt);
       if (this.respawnTimer === 0) {
         this.respawnPlayerImmediate();
-        this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan');
+        this.pushFeed(`已从${this.getFriendlyBaseName()}重新整备出击`, 'cyan', 'team');
       }
       return;
     }
@@ -1850,6 +1928,16 @@ export class StarlightEngine {
     let moveUp = 0;
     let wantBoost = false;
 
+    const berserkActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk';
+    if (berserkActive) {
+      this.boostExhausted = false;
+    } else if (this.energy <= 1) {
+      // Hysteresis latch: prevents 15-20Hz boost/FOV/camera/network oscillation while holding Shift
+      this.boostExhausted = true;
+    } else if (this.energy >= 24) {
+      this.boostExhausted = false;
+    }
+
     if (!this.shopOpen && this.phase === 'playing') {
       if (this.keys.has('KeyW')) moveFwd += 1;
       if (this.keys.has('KeyS')) moveFwd -= 1;
@@ -1861,10 +1949,9 @@ export class StarlightEngine {
       if (this.keys.has('Space') || this.touchAscend) moveUp += 1;
       if (this.keys.has('KeyC') || this.touchDescend) moveUp -= 1;
 
-      wantBoost =
-        (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost) &&
-        this.energy > 4 &&
-        !this.chassisOverheated;
+      const boostPressed =
+        this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost;
+      wantBoost = boostPressed && !this.boostExhausted && !this.chassisOverheated;
     }
 
     // Record pure client movement intent for 30Hz server-authoritative input streaming
@@ -1872,20 +1959,21 @@ export class StarlightEngine {
     this.latestInputMove.z = THREE.MathUtils.clamp(moveFwd, -1, 1);
     this.latestInputMove.y = THREE.MathUtils.clamp(moveUp, -1, 1);
 
-    // Update transform lifecycle & repair cooldown
+    // Update transform lifecycle & repair cooldown (matches server entering->active->exiting timing)
     this.transformCooldown = Math.max(0, this.transformCooldown - dt);
     this.repairCooldown = Math.max(0, this.repairCooldown - dt);
     if (this.transformPhase === 'entering') {
       this.transformTimer -= dt;
       if (this.transformTimer <= 0) {
+        this.flightForm = this.pendingTransformTarget ?? this.form;
         this.transformPhase = 'active';
-        this.transformTimer = 0.22;
+        this.transformTimer = 0.25;
       }
     } else if (this.transformPhase === 'active') {
       this.transformTimer -= dt;
       if (this.transformTimer <= 0) {
         this.transformPhase = 'exiting';
-        this.transformTimer = 0.18;
+        this.transformTimer = 0.2;
       }
     } else if (this.transformPhase === 'exiting') {
       this.transformTimer -= dt;
@@ -1922,13 +2010,11 @@ export class StarlightEngine {
       this.propulsionSpool = Math.max(0, this.propulsionSpool - dt * 1.65);
     }
 
-    const berserkActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk';
-
     // Energy management for Shift starlight warp afterburner
     if (berserkActive) {
       this.energy = this.maxEnergy;
     } else if (wantBoost) {
-      this.energy = Math.max(0, this.energy - dt * (this.form === 'ship' ? 18 : 28));
+      this.energy = Math.max(0, this.energy - dt * (this.flightForm === 'ship' ? 18 : 28));
     } else {
       this.energy = Math.min(this.maxEnergy, this.energy + dt * (isThrusting ? 16 : 26));
     }
@@ -1943,12 +2029,19 @@ export class StarlightEngine {
     const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * (berserkActive ? 1.38 : 1);
     const input = this.flightInput();
     if (this.phase === 'playing') {
-      // Do not apply a key release retroactively to a partial network packet.
+      // Flush partial packet on discrete control changes or sharp heading turns to keep server integration locked
       const prev = this.pendingMotion;
-      if (prev && this.netStateAccum >= 1 / 60 - 1e-6 &&
-          (prev.boost !== input.boost || prev.form !== input.form ||
-           Math.abs(prev.moveX - input.moveX) + Math.abs(prev.moveY - input.moveY) +
-           Math.abs(prev.moveZ - input.moveZ) >= 0.5)) {
+      if (
+        prev &&
+        this.netStateAccum >= 0.008 &&
+        (prev.boost !== input.boost ||
+          prev.form !== input.form ||
+          Math.abs(prev.moveX - input.moveX) +
+            Math.abs(prev.moveY - input.moveY) +
+            Math.abs(prev.moveZ - input.moveZ) >=
+            0.5 ||
+          Math.abs(prev.yaw - input.yaw) + Math.abs(prev.pitch - input.pitch) >= 0.09)
+      ) {
         this.sendMotion(prev);
       }
       this.pendingMotion = input;
@@ -1958,8 +2051,8 @@ export class StarlightEngine {
     this.motionDelta.copy(this.playerPos);
     this.motionCorrection.copy(this.reconcileError).multiplyScalar(1 - Math.exp(-8 * dt)).clampLength(0, 18 * dt);
     this.reconcileError.sub(this.motionCorrection);
-    const world = this.contactWorld();
-    advanceFlight(this.playerPos, this.playerVel, dt, input, world, this.net.playerId, this.motionCorrection);
+    const physWorld = this.physicsContactWorld();
+    advanceFlight(this.playerPos, this.playerVel, dt, input, physWorld, this.net.playerId, this.motionCorrection);
     const curSpeed = this.playerVel.length();
 
     // Follow actual displacement, including slides and corrections. Only the
@@ -2044,10 +2137,10 @@ export class StarlightEngine {
         .addScaledVector(_vUp, camUp)
         .addScaledVector(_vRight, 2.25 * Math.min(1, this.camera.aspect) * (1 - this.morphT * 0.85));
 
-      // Clip the final smoothed segment. On obstruction retract immediately,
-      // then ease back out when the corridor clears.
+      // Clip the final smoothed segment against visual+authoritative obstacles.
+      const camWorld = this.cameraContactWorld();
       this.camCurrentPos.lerp(_vCamTarget, 1 - Math.exp(-16 * dt));
-      resolveCameraObstruction(this.playerPos, this.camCurrentPos, _vCamResolved, 0.85, 3.6, world);
+      resolveCameraObstruction(this.playerPos, this.camCurrentPos, _vCamResolved, 0.85, 3.6, camWorld);
       this.camCurrentPos.copy(_vCamResolved);
       // Hysteresis avoids flickering between hull and unobstructed view when backed against a wall.
       const clearance = unitRadius(input) + (this.playerRig.root.visible ? 0.25 : 0.7);
@@ -2076,14 +2169,17 @@ export class StarlightEngine {
       this.weaponHeat = Math.max(0, this.weaponHeat - dt * 46 * coolFactor);
     }
 
-    // Chassis heat rises during Shift boost or high-speed ship cruise; cools cleanly matching server rates
+    // Chassis heat rises during Shift boost or high-speed ship cruise; matches simCombat.ts rates 1:1
     if (wantBoost) {
       this.chassisHeat = Math.min(100, this.chassisHeat + dt * 23 * moduleSpec.heatGenMult);
       if (this.chassisHeat >= 100 && !this.chassisOverheated) {
         this.chassisOverheated = true;
-        this.pushFeed('机体核心过热！推进器与变形暂锁，按 R 散热', 'red');
+        this.pushFeed('机体核心过热！推进器与变形暂锁，按 Q 散热', 'red', 'team');
       }
     } else {
+      if (this.flightForm === 'ship' && curSpeed > spec.baseSpeed * 1.35) {
+        this.chassisHeat = Math.min(100, this.chassisHeat + dt * 4.5 * moduleSpec.heatGenMult);
+      }
       const chassisCoolRate = (this.chassisOverheated ? 19 : 13) * coolFactor * moduleSpec.coolingMult;
       this.chassisHeat = Math.max(0, this.chassisHeat - dt * chassisCoolRate);
       if (this.chassisOverheated && this.chassisHeat <= 36) {
@@ -2328,7 +2424,7 @@ export class StarlightEngine {
       this.heatCoolDelay = 0.28;
       if (this.weaponHeat >= 100) {
         this.overheated = true;
-        this.pushFeed('武器过热强制冷却中，可按 R 紧急散热或停火控温', 'red');
+        this.pushFeed('武器过热强制冷却中，可按 Q 紧急散热或停火控温', 'red');
       }
       this.audio.playWeaponFire(this.form, style, isBladeWaveShot);
     }
@@ -2679,6 +2775,8 @@ export class StarlightEngine {
       arena: this.arena,
       friendlyBasePos: this.getFriendlyBasePos(),
       simSnap: this.simSnap,
+      getAiVisualPos: (id: string) => this.convoy.getRenderedAiPosition(id),
+      getRemoteVisualPos: (id: string) => this.convoy.getRenderedRemotePosition(id),
       viewportWidth: this.viewportSync.width || this.container.clientWidth || window.innerWidth || 1366,
       viewportHeight: this.viewportSync.height || this.container.clientHeight || window.innerHeight || 768,
     };
@@ -2746,8 +2844,8 @@ export class StarlightEngine {
         else redAliveAces++;
       }
       if (ai.team !== this.playerTeam) {
-        const spUntil = this.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil;
-        if (checkEnemyDetected(hudProjInput, ai.position, spUntil, ai.markedUntil)) spottedEnemyCount++;
+        const spUntil = (this.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil) ?? 0;
+        if (checkEnemyDetected(hudProjInput, ai.position, spUntil, ai.markedUntil ?? 0)) spottedEnemyCount++;
       }
     }
     for (const rp of snap?.players ?? []) {

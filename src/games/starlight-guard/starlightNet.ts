@@ -276,6 +276,10 @@ export class StarlightNetClient {
         if (!res.ok) this.callbacks.onActionResult?.(false, 'transform', res.reason);
         break;
       }
+      case 'reload': {
+        sim.requestReload(this.playerId);
+        break;
+      }
       case 'repair_entity': {
         const res = sim.applyRepair(this.playerId, msg.targetKind, msg.targetId);
         this.callbacks.onActionResult?.(res.ok, 'repair_entity', res.reason);
@@ -322,6 +326,10 @@ export class StarlightNetClient {
 
   sendTransform(targetForm: StarlightForm): void {
     this.send({ type: 'transform', targetForm });
+  }
+
+  sendReload(): void {
+    this.send({ type: 'reload' });
   }
 
   sendUnitSelect(unitId: StarlightUnitId, moduleId?: MechaModuleId): void {

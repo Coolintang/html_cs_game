@@ -1,4 +1,3 @@
-import { resolveArenaCollision, unitRadius } from '../../shared/starlight/arenaCollision';
 import * as THREE from 'three';
 import type {
   AiUnitNet,
@@ -14,12 +13,14 @@ import { buildConvoyRoute } from '../../shared/starlightSim';
 import {
   buildSpaceTrooperModel,
   buildTransformableUnit,
+  getSpaceTrooperInstancedAssets,
   type SpaceTrooperRig,
   type StarlightTexturePack,
   type TransformableUnitRig,
 } from './starlightModels';
 import { getUnitSpec } from './starlightTypes';
 import { buildShuttleFreighter } from './orbitalArchitecture';
+import { EntityInterpolator, type InterpolatedPose } from './engine/EntityInterpolator';
 
 interface ShuttleVisual {
   id: string;
@@ -130,8 +131,29 @@ interface AiUnitVisual {
   targetPitch: number;
   morphT: number;
   isHighDetail: boolean;
+  inRange: boolean;
   markRing: THREE.Mesh;
 }
+
+interface InstancedTrooperState {
+  id: string;
+  team: 'blue' | 'red';
+  pos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  currentYaw: number;
+  plumePhase: number;
+  alive: boolean;
+  visible: boolean;
+  marked: boolean;
+}
+
+interface TrooperInstancedBatch {
+  bodyMeshes: THREE.InstancedMesh[];
+  plumeMesh: THREE.InstancedMesh;
+}
+
+const MAX_INSTANCED_TROOPERS_PER_TEAM = 32;
+const TROOPER_SCALE = 1.32;
 
 const BLUE_HEX = 0x38bdf8;
 const RED_HEX = 0xf43f5e;
@@ -149,6 +171,7 @@ export class StarlightConvoyVisuals {
   private relayGroup = new THREE.Group();
   private remoteGroup = new THREE.Group();
   private aiGroup = new THREE.Group();
+  private trooperBatchGroup = new THREE.Group();
   private eventGroup = new THREE.Group();
 
   private shuttles = new Map<string, ShuttleVisual>();
@@ -156,6 +179,36 @@ export class StarlightConvoyVisuals {
   private relays = new Map<string, RelayVisual>();
   private remotes = new Map<string, RemotePilotVisual>();
   private aiVisuals = new Map<string, AiUnitVisual>();
+  private trooperStates = new Map<string, InstancedTrooperState>();
+  private trooperBatches: Record<'blue' | 'red', TrooperInstancedBatch>;
+  private trooperMarkRingMesh: THREE.InstancedMesh;
+
+  // Reusable zero-GC scratch containers for 60Hz updates
+  private readonly scratchShuttleIds = new Set<string>();
+  private readonly scratchCrateIds = new Set<string>();
+  private readonly scratchRelayIds = new Set<string>();
+  private readonly scratchRemoteIds = new Set<string>();
+  private readonly scratchAiIds = new Set<string>();
+  private readonly scratchTrooperIds = new Set<string>();
+  private readonly scratchMatrix = new THREE.Matrix4();
+  private readonly scratchPlumeMatrix = new THREE.Matrix4();
+  private readonly scratchLocalMatrix = new THREE.Matrix4();
+  private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly scratchScale = new THREE.Vector3();
+  private readonly scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly scratchPlumeQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI, 0, 0));
+  private readonly scratchMarkQuat = new THREE.Quaternion();
+  private readonly interpolator = new EntityInterpolator();
+  private readonly scratchPose: InterpolatedPose = {
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    alive: false,
+    valid: false,
+  };
 
   // Shared materials & geometries
   private hullMat: THREE.MeshStandardMaterial;
@@ -184,7 +237,40 @@ export class StarlightConvoyVisuals {
     this.root.add(this.relayGroup);
     this.root.add(this.remoteGroup);
     this.root.add(this.aiGroup);
+    this.root.add(this.trooperBatchGroup);
     this.root.add(this.eventGroup);
+
+    const buildTrooperBatch = (team: 'blue' | 'red'): TrooperInstancedBatch => {
+      const assets = getSpaceTrooperInstancedAssets(team, textures);
+      const bodyMeshes = assets.geometries.map((geo, i) => {
+        const im = new THREE.InstancedMesh(geo, assets.materials[i], MAX_INSTANCED_TROOPERS_PER_TEAM);
+        im.count = 0;
+        im.frustumCulled = false;
+        this.trooperBatchGroup.add(im);
+        return im;
+      });
+      const plumeMesh = new THREE.InstancedMesh(
+        assets.plumeGeometry,
+        assets.plumeMaterial,
+        MAX_INSTANCED_TROOPERS_PER_TEAM * 2,
+      );
+      plumeMesh.count = 0;
+      plumeMesh.frustumCulled = false;
+      this.trooperBatchGroup.add(plumeMesh);
+      return { bodyMeshes, plumeMesh };
+    };
+    this.trooperBatches = {
+      blue: buildTrooperBatch('blue'),
+      red: buildTrooperBatch('red'),
+    };
+    this.trooperMarkRingMesh = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(2.6, 0.16, 6, 24),
+      new THREE.MeshBasicMaterial({ color: VIOLET_HEX }),
+      MAX_INSTANCED_TROOPERS_PER_TEAM * 2,
+    );
+    this.trooperMarkRingMesh.count = 0;
+    this.trooperMarkRingMesh.frustumCulled = false;
+    this.trooperBatchGroup.add(this.trooperMarkRingMesh);
 
     this.hullMat = new THREE.MeshStandardMaterial({
       color: 0xb7c6d9,
@@ -689,8 +775,27 @@ export class StarlightConvoyVisuals {
       targetPitch: 0,
       morphT: ai.state === 'retreat' || ai.state === 'regroup' ? 1 : 0,
       isHighDetail: true,
+      inRange: true,
       markRing,
     };
+  }
+
+  ingestSnapshot(snap: StarlightSimSnapshot): void {
+    this.interpolator.ingestSnapshot(snap);
+  }
+
+  getRenderedAiPosition(id: string): THREE.Vector3 | null {
+    const vis = this.aiVisuals.get(id);
+    if (vis && vis.root.visible) return vis.root.position;
+    const st = this.trooperStates.get(id);
+    if (st && st.alive) return st.pos;
+    return null;
+  }
+
+  getRenderedRemotePosition(id: string): THREE.Vector3 | null {
+    const vis = this.remotes.get(id);
+    if (vis && vis.rig.root.visible) return vis.rig.root.position;
+    return null;
   }
 
   syncAndAnimate(
@@ -711,9 +816,13 @@ export class StarlightConvoyVisuals {
     }
 
     if (!snap) return;
+    // Defensive idempotent ingest (real online frames are already ingested immediately on WS receipt)
+    this.interpolator.ingestSnapshot(snap);
+    this.interpolator.advanceClock(dt);
 
     // 1. Shuttles — unified orientation, smooth turn banking, slope pitch & docked plume retraction
-    const activeShuttleIds = new Set<string>();
+    const activeShuttleIds = this.scratchShuttleIds;
+    activeShuttleIds.clear();
     for (const sh of snap.shuttles) {
       activeShuttleIds.add(sh.id);
       let vis = this.shuttles.get(sh.id);
@@ -787,7 +896,8 @@ export class StarlightConvoyVisuals {
     });
 
     // 2. Salvageable Cargo Crates
-    const activeCrateIds = new Set<string>();
+    const activeCrateIds = this.scratchCrateIds;
+    activeCrateIds.clear();
     for (const c of snap.crates) {
       activeCrateIds.add(c.id);
       let vis = this.crates.get(c.id);
@@ -815,7 +925,8 @@ export class StarlightConvoyVisuals {
     });
 
     // 3. Engineer Deployable Relays
-    const activeRelayIds = new Set<string>();
+    const activeRelayIds = this.scratchRelayIds;
+    activeRelayIds.clear();
     for (const r of snap.relays) {
       activeRelayIds.add(r.id);
       let vis = this.relays.get(r.id);
@@ -833,7 +944,8 @@ export class StarlightConvoyVisuals {
     });
 
     // 4. Remote Multiplayer Pilots
-    const activeRemoteIds = new Set<string>();
+    const activeRemoteIds = this.scratchRemoteIds;
+    activeRemoteIds.clear();
     for (const p of snap.players) {
       if (p.id === localPlayerId || !p.connected) continue;
       activeRemoteIds.add(p.id);
@@ -845,16 +957,25 @@ export class StarlightConvoyVisuals {
       }
       vis.rig.root.visible = p.alive;
       if (!p.alive) continue;
-      vis.targetPos.set(p.position.x, p.position.y, p.position.z);
-      if (vis.rig.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
-        vis.rig.root.position.copy(vis.targetPos);
-        vis.currentYaw = p.yaw;
-        vis.currentPitch = p.pitch;
+      if (this.interpolator.sample(`pl:${p.id}`, dt, this.scratchPose)) {
+        if (!this.scratchPose.alive) {
+          vis.rig.root.visible = false;
+          continue;
+        }
+        vis.rig.root.position.set(this.scratchPose.x, this.scratchPose.y, this.scratchPose.z);
+        vis.currentYaw = this.scratchPose.yaw;
+        vis.currentPitch = this.scratchPose.pitch;
       } else {
-        vis.rig.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
-        resolveArenaCollision(vis.rig.root.position, null, unitRadius(p), snap);
-        vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(p.yaw - vis.currentYaw) * orientBlend);
-        vis.currentPitch += (p.pitch - vis.currentPitch) * orientBlend;
+        vis.targetPos.set(p.position.x, p.position.y, p.position.z);
+        if (vis.rig.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
+          vis.rig.root.position.copy(vis.targetPos);
+          vis.currentYaw = p.yaw;
+          vis.currentPitch = p.pitch;
+        } else {
+          vis.rig.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
+          vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(p.yaw - vis.currentYaw) * orientBlend);
+          vis.currentPitch += (p.pitch - vis.currentPitch) * orientBlend;
+        }
       }
       vis.rig.root.rotation.set(vis.currentPitch * 0.45, vis.currentYaw, 0, 'YXZ');
       const targetMorph = p.form === 'ship' ? 1 : 0;
@@ -887,17 +1008,109 @@ export class StarlightConvoyVisuals {
       }
     });
 
-    // 5. Server-Authoritative Tactical AI Squads
-    const activeAiIds = new Set<string>();
+    // 5. Server-Authoritative Tactical AI Mechs (full transformable rigs) + Fixed NPC Troopers (GPU InstancedMesh)
+    const activeAiIds = this.scratchAiIds;
+    activeAiIds.clear();
+    const activeTrooperIds = this.scratchTrooperIds;
+    activeTrooperIds.clear();
+
+    let blueTrooperCount = 0;
+    let redTrooperCount = 0;
+    let markedTrooperCount = 0;
+    // Generous hysteresis prevents pop-in/pop-out blinking at range edges
+    const trooperCullOnSq = (this.quality === 'low' ? 480 : 680) ** 2;
+    const trooperCullOffSq = (this.quality === 'low' ? 560 : 780) ** 2;
+    const mechCullOnSq = 760 ** 2;
+    const mechCullOffSq = 860 ** 2;
+
     for (const ai of snap.aiUnits ?? []) {
-      if (cameraPosition.distanceToSquared(ai.position) > 540 ** 2) {
-        const cached = this.aiVisuals.get(ai.id);
-        if (cached) {
-          activeAiIds.add(ai.id);
-          cached.root.visible = false;
+      const isNpcTrooper = ai.unitClass === 'npc_trooper' || (!ai.unitClass && ai.archetype === 'patrol');
+      if (isNpcTrooper) {
+        activeTrooperIds.add(ai.id);
+        let st = this.trooperStates.get(ai.id);
+        if (!st) {
+          let phaseHash = 0;
+          for (let c = 0; c < ai.id.length; c++) phaseHash = phaseHash * 31 + ai.id.charCodeAt(c);
+          st = {
+            id: ai.id,
+            team: ai.team,
+            pos: new THREE.Vector3(ai.position.x, ai.position.y, ai.position.z),
+            targetPos: new THREE.Vector3(ai.position.x, ai.position.y, ai.position.z),
+            currentYaw: ai.yaw,
+            plumePhase: (phaseHash % 628) * 0.01,
+            alive: ai.alive,
+            visible: true,
+            marked: false,
+          };
+          this.trooperStates.set(ai.id, st);
+        }
+        st.alive = ai.alive;
+        st.team = ai.team;
+        st.marked = (ai.markedUntil ?? 0) > snap.matchTime;
+        if (!ai.alive) {
+          st.visible = false;
+          continue;
+        }
+        if (this.interpolator.sample(`ai:${ai.id}`, dt, this.scratchPose)) {
+          if (!this.scratchPose.alive) {
+            st.visible = false;
+            continue;
+          }
+          st.pos.set(this.scratchPose.x, this.scratchPose.y, this.scratchPose.z);
+          st.currentYaw = this.scratchPose.yaw;
+        } else {
+          st.targetPos.set(ai.position.x, ai.position.y, ai.position.z);
+          if (st.pos.distanceToSquared(st.targetPos) > 120 * 120) {
+            st.pos.copy(st.targetPos);
+            st.currentYaw = ai.yaw;
+          } else {
+            st.pos.lerp(st.targetPos, 1 - Math.exp(-14 * dt));
+            st.currentYaw = wrapAngle(st.currentYaw + wrapAngle(ai.yaw - st.currentYaw) * orientBlend);
+          }
+        }
+        const camDistSq = cameraPosition.distanceToSquared(st.pos);
+        const inRange = st.visible ? camDistSq <= trooperCullOffSq : camDistSq <= trooperCullOnSq;
+        st.visible = inRange;
+        if (!inRange) continue;
+
+        const batch = this.trooperBatches[ai.team];
+        const slot = ai.team === 'blue' ? blueTrooperCount : redTrooperCount;
+        if (slot >= MAX_INSTANCED_TROOPERS_PER_TEAM) continue;
+        if (ai.team === 'blue') blueTrooperCount++;
+        else redTrooperCount++;
+
+        this.scratchEuler.set(0, st.currentYaw, 0, 'YXZ');
+        this.scratchQuat.setFromEuler(this.scratchEuler);
+        this.scratchScale.setScalar(TROOPER_SCALE);
+        this.scratchMatrix.compose(st.pos, this.scratchQuat, this.scratchScale);
+        for (let mIdx = 0; mIdx < batch.bodyMeshes.length; mIdx++) {
+          batch.bodyMeshes[mIdx].setMatrixAt(slot, this.scratchMatrix);
+        }
+
+        const fl = 0.8 + Math.sin(elapsed * 22 + st.plumePhase) * 0.2;
+        this.scratchScale.set(1, fl, 1);
+        this.scratchPos.set(-0.12, -0.55, 0.4);
+        this.scratchLocalMatrix.compose(this.scratchPos, this.scratchPlumeQuat, this.scratchScale);
+        this.scratchPlumeMatrix.multiplyMatrices(this.scratchMatrix, this.scratchLocalMatrix);
+        batch.plumeMesh.setMatrixAt(slot * 2, this.scratchPlumeMatrix);
+
+        this.scratchPos.set(0.12, -0.55, 0.4);
+        this.scratchLocalMatrix.compose(this.scratchPos, this.scratchPlumeQuat, this.scratchScale);
+        this.scratchPlumeMatrix.multiplyMatrices(this.scratchMatrix, this.scratchLocalMatrix);
+        batch.plumeMesh.setMatrixAt(slot * 2 + 1, this.scratchPlumeMatrix);
+
+        if (st.marked && markedTrooperCount < MAX_INSTANCED_TROOPERS_PER_TEAM * 2) {
+          this.scratchEuler.set(Math.PI / 2, 0, elapsed * 3, 'YXZ');
+          this.scratchMarkQuat.setFromEuler(this.scratchEuler);
+          this.scratchPos.set(st.pos.x, st.pos.y + 3.4, st.pos.z);
+          this.scratchScale.set(1, 1, 1);
+          this.scratchLocalMatrix.compose(this.scratchPos, this.scratchMarkQuat, this.scratchScale);
+          this.trooperMarkRingMesh.setMatrixAt(markedTrooperCount++, this.scratchLocalMatrix);
         }
         continue;
       }
+
+      // Tier 1: Tactical AI Mechs (full transformable 3D unit rig, always pose-tracked via EntityInterpolator)
       activeAiIds.add(ai.id);
       let vis = this.aiVisuals.get(ai.id);
       if (!vis || vis.unitId !== ai.unitId || vis.team !== ai.team || vis.archetype !== ai.archetype) {
@@ -905,23 +1118,37 @@ export class StarlightConvoyVisuals {
         vis = this.createAiUnitVisual(ai);
         this.aiVisuals.set(ai.id, vis);
       }
-      vis.root.visible = ai.alive;
-      if (!ai.alive) continue;
-      vis.targetPos.set(ai.position.x, ai.position.y, ai.position.z);
-      if (vis.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
-        vis.root.position.copy(vis.targetPos);
-        vis.currentYaw = ai.yaw;
-      } else {
-        vis.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
-        resolveArenaCollision(vis.root.position, null, unitRadius(ai), snap);
-        vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(ai.yaw - vis.currentYaw) * orientBlend);
+      if (!ai.alive) {
+        vis.root.visible = false;
+        continue;
       }
+      if (this.interpolator.sample(`ai:${ai.id}`, dt, this.scratchPose)) {
+        if (!this.scratchPose.alive) {
+          vis.root.visible = false;
+          continue;
+        }
+        vis.root.position.set(this.scratchPose.x, this.scratchPose.y, this.scratchPose.z);
+        vis.currentYaw = this.scratchPose.yaw;
+      } else {
+        vis.targetPos.set(ai.position.x, ai.position.y, ai.position.z);
+        if (vis.root.position.distanceToSquared(vis.targetPos) > 120 * 120) {
+          vis.root.position.copy(vis.targetPos);
+          vis.currentYaw = ai.yaw;
+        } else {
+          vis.root.position.lerp(vis.targetPos, 1 - Math.exp(-14 * dt));
+          vis.currentYaw = wrapAngle(vis.currentYaw + wrapAngle(ai.yaw - vis.currentYaw) * orientBlend);
+        }
+      }
+      const distSq = vis.root.position.distanceToSquared(cameraPosition);
+      vis.inRange = vis.inRange ? distSq <= mechCullOffSq : distSq <= mechCullOnSq;
+      vis.root.visible = vis.inRange;
+      if (!vis.inRange) continue;
+
       vis.root.rotation.set(0, vis.currentYaw, 0, 'YXZ');
       if (vis.rigAce) {
         const isCruising = ai.state === 'retreat' || ai.state === 'regroup' || ai.state === 'escort';
         const targetMorph = isCruising ? 1 : 0;
         vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
-        const distSq = vis.root.position.distanceToSquared(cameraPosition);
         vis.isHighDetail = vis.isHighDetail ? distSq < detailOffSq : distSq < detailRangeSq;
         vis.rigAce.applyMorph(
           vis.morphT,
@@ -933,18 +1160,34 @@ export class StarlightConvoyVisuals {
           false,
           false,
           ai.shield / Math.max(1, ai.maxShield),
-          ai.markedUntil > snap.matchTime ? VIOLET_HEX : null,
+          (ai.markedUntil ?? 0) > snap.matchTime ? VIOLET_HEX : null,
           ai.state === 'attack' || ai.state === 'defend',
         );
         vis.rigAce.setDetail(vis.isHighDetail, vis.morphT);
-      } else if (vis.rigTrooper) {
-        const fl = 0.78 + Math.sin(elapsed * 26 + ai.position.x) * 0.22;
-        vis.rigTrooper.plumeL.scale.set(1, fl, 1);
-        vis.rigTrooper.plumeR.scale.set(1, fl, 1);
       }
-      vis.markRing.visible = ai.markedUntil > snap.matchTime;
+      vis.markRing.visible = (ai.markedUntil ?? 0) > snap.matchTime;
       if (vis.markRing.visible) vis.markRing.rotation.z += dt * 3;
     }
+
+    // Finalize instanced GPU counts & upload dirty buffers
+    for (const [team, count] of [
+      ['blue', blueTrooperCount],
+      ['red', redTrooperCount],
+    ] as const) {
+      const batch = this.trooperBatches[team];
+      for (let i = 0; i < batch.bodyMeshes.length; i++) {
+        batch.bodyMeshes[i].count = count;
+        if (count > 0) batch.bodyMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+      batch.plumeMesh.count = count * 2;
+      if (count > 0) batch.plumeMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.trooperMarkRingMesh.count = markedTrooperCount;
+    if (markedTrooperCount > 0) this.trooperMarkRingMesh.instanceMatrix.needsUpdate = true;
+
+    this.trooperStates.forEach((_st, id) => {
+      if (!activeTrooperIds.has(id)) this.trooperStates.delete(id);
+    });
     this.aiVisuals.forEach((vis, id) => {
       if (!activeAiIds.has(id)) {
         this.aiGroup.remove(vis.root);
@@ -1033,7 +1276,16 @@ export class StarlightConvoyVisuals {
         id: v.id,
         team: v.team,
         pos: v.root.position,
-        radius: v.archetype === 'patrol' ? 4.2 : 5.5,
+        radius: 5.5,
+      });
+    });
+    this.trooperStates.forEach((st) => {
+      if (!st.alive || !st.visible) return;
+      out.push({
+        id: st.id,
+        team: st.team,
+        pos: st.pos,
+        radius: 4.2,
       });
     });
     return out;

@@ -296,7 +296,7 @@ export interface StarlightSimContext {
   recentShots: CombatShotRecord[];
   nextSeq(): number;
   rand(): number;
-  pushLog(text: string, tone: StarlightEventLogEntry['tone']): void;
+  pushLog(text: string, tone: StarlightEventLogEntry['tone'], scope?: StarlightTeam | 'all'): void;
   pushBroadcast(
     code: string,
     text: string,

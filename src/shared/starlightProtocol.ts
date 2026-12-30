@@ -16,6 +16,7 @@ export type StarlightRoleId =
   | 'energy_assault';
 
 export type AiArchetypeId = 'patrol' | 'escort' | 'assault' | 'recon';
+export type AiUnitClass = 'ai_mech' | 'npc_trooper';
 export type AiDifficulty = 'normal' | 'elite' | 'ace';
 export type AiFsmState =
   | 'idle'
@@ -281,9 +282,10 @@ export interface AiUnitNet {
   id: string;
   name: string;
   team: StarlightTeam;
+  unitClass: AiUnitClass;
   archetype: AiArchetypeId;
   unitId: StarlightUnitId;
-  difficulty: AiDifficulty;
+  difficulty?: AiDifficulty;
   state: AiFsmState;
   position: Vec3Net;
   yaw: number;
@@ -292,9 +294,9 @@ export interface AiUnitNet {
   shield: number;
   maxShield: number;
   alive: boolean;
-  markedUntil: number;
-  spottedByBlueUntil: number;
-  spottedByRedUntil: number;
+  markedUntil?: number;
+  spottedByBlueUntil?: number;
+  spottedByRedUntil?: number;
 }
 
 export interface BatteryNet {
@@ -360,6 +362,7 @@ export interface StarlightEventLogEntry {
   id: number;
   text: string;
   tone: 'blue' | 'red' | 'neutral' | 'gold' | 'warn';
+  scope: StarlightTeam | 'all';
   time: number;
 }
 
@@ -463,6 +466,7 @@ export type StarlightClientMessage =
       type: 'transform';
       targetForm: StarlightForm;
     }
+  | { type: 'reload' }
   | {
       type: 'repair_entity';
       targetKind: 'station' | 'shuttle';

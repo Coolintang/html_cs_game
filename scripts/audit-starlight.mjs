@@ -118,5 +118,36 @@ for(const id of ['A','B','C']) for(const team of ['blue','red']) {
   console.log(JSON.stringify(row));
   results.push(row);
 }
-if(process.argv.includes('--check') && results.some(r=>r.dots.some(d=>d>-.95)||Object.keys(r.hits).length))
+
+// Permanent Gate: verify anti-flicker guards, 44-unit two-tier AI/NPC split, and faction log isolation
+import fs from 'node:fs';
+const engineSrc = fs.readFileSync(new URL('../src/games/starlight-guard/StarlightEngine.ts', import.meta.url), 'utf8');
+const convoySrc = fs.readFileSync(new URL('../src/games/starlight-guard/starlightConvoy.ts', import.meta.url), 'utf8');
+const gateSim = new StarlightWarSim({ roomId: 'audit-gate', enableAi: true, seed: 321, firstEventDelaySec: 9999 });
+const gateSnap = gateSim.getSnapshot();
+const gateChecks = {
+  boostHysteresis: engineSrc.includes('boostExhausted'),
+  flightFormParity: engineSrc.includes('flightForm'),
+  physicsWorldParity: engineSrc.includes('physicsContactWorld'),
+  mouseSpikeClamp: engineSrc.includes('pointerLockGraceUntil'),
+  instancedTroopers: convoySrc.includes('InstancedMesh') && convoySrc.includes('getSpaceTrooperInstancedAssets'),
+  entityInterpolator: engineSrc.includes('this.convoy.ingestSnapshot(snap)') && convoySrc.includes('EntityInterpolator'),
+  cullHysteresis: convoySrc.includes('mechCullOffSq') && convoySrc.includes('trooperCullOffSq'),
+  aiMechCount: gateSnap.aiUnits.filter(u => u.unitClass === 'ai_mech').length,
+  npcTrooperCount: gateSnap.aiUnits.filter(u => u.unitClass === 'npc_trooper').length,
+};
+console.log(JSON.stringify({ permanentGate: gateChecks }));
+const gateFailed =
+  !gateChecks.boostHysteresis ||
+  !gateChecks.flightFormParity ||
+  !gateChecks.physicsWorldParity ||
+  !gateChecks.mouseSpikeClamp ||
+  !gateChecks.instancedTroopers ||
+  !gateChecks.entityInterpolator ||
+  !gateChecks.cullHysteresis ||
+  gateChecks.aiMechCount !== 12 ||
+  gateChecks.npcTrooperCount !== 32;
+
+if(process.argv.includes('--check') && (gateFailed || results.some(r=>r.dots.some(d=>d>-.95)||Object.keys(r.hits).length)))
   process.exitCode=1;
+

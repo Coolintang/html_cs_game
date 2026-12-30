@@ -206,7 +206,7 @@ export class StarlightWarSim {
       get recentShots() { return self.recentShots; },
       nextSeq: () => self.seq++,
       rand: () => self.randFn(),
-      pushLog: (text, tone) => self.pushLog(text, tone),
+      pushLog: (text, tone, scope) => self.pushLog(text, tone, scope),
       pushBroadcast: (code, text, priority, tone, teamScope, directionPos) =>
         self.pushBroadcast(code, text, priority, tone, teamScope, directionPos),
       pushCombatShot: (shot) => self.pushCombatShot(shot),
@@ -372,14 +372,19 @@ export class StarlightWarSim {
     return pos;
   }
 
-  private pushLog(text: string, tone: StarlightEventLogEntry['tone']): void {
+  private pushLog(
+    text: string,
+    tone: StarlightEventLogEntry['tone'],
+    scope: StarlightTeam | 'all' = 'all',
+  ): void {
     this.logs.unshift({
       id: this.logSeq++,
       text,
       tone,
+      scope,
       time: Number(this.matchTime.toFixed(1)),
     });
-    if (this.logs.length > 8) this.logs.pop();
+    if (this.logs.length > 24) this.logs.pop();
   }
 
   private pushBroadcast(
@@ -420,7 +425,7 @@ export class StarlightWarSim {
       },
       expiresAt: this.matchTime + 0.16,
     });
-    if (this.recentShots.length > 18) {
+    if (this.recentShots.length > 26) {
       this.recentShots.shift();
     }
   }
@@ -510,6 +515,7 @@ export class StarlightWarSim {
     this.pushLog(
       `${p.name} 加入${p.team === 'blue' ? '蓝方星联' : '红方赤星'}（${getRoleLabel(p.role)}）`,
       p.team,
+      'all',
     );
     return { player: toPublicPlayer(p), reconnected: false };
   }
@@ -622,6 +628,17 @@ export class StarlightWarSim {
     return { ok: true };
   }
 
+  requestReload(playerId: string): { ok: boolean; reason?: string } {
+    if (this.winner) return { ok: false, reason: 'match_ended' };
+    const p = this.players.get(playerId);
+    if (!p || !p.alive || !p.connected) return { ok: false, reason: 'unavailable' };
+    if (p.reloadingUntil > this.matchTime) return { ok: false, reason: 'reloading' };
+    if (p.ammo >= p.maxAmmo) return { ok: false, reason: 'ammo_full' };
+    const wpn = STARLIGHT_WEAPONS[p.unitId];
+    p.reloadingUntil = this.matchTime + wpn.reloadSec;
+    return { ok: true };
+  }
+
   activateFactionUpgrade(
     playerId: string,
     upgradeId: FactionUpgradeId,
@@ -645,7 +662,7 @@ export class StarlightWarSim {
     if (upgradeId === 'orbital_scan') {
       faction.orbitalScanUntil = this.matchTime + cfg.duration;
       this.pushBroadcast('ORBITAL_SCAN', `${p.name} 启动轨道侦察扫描，敌方全图动向暴露！`, 'info', p.team, p.team);
-      this.pushLog(`${p.name} 启动【${cfg.name}】，敌方全图动向暴露！`, p.team);
+      this.pushLog(`${p.name} 启动【${cfg.name}】，敌方全图动向暴露！`, p.team, p.team);
     } else if (upgradeId === 'shield_overcharge') {
       faction.shieldOverchargeUntil = this.matchTime + cfg.duration;
       for (const sh of this.shuttles) {
@@ -659,7 +676,7 @@ export class StarlightWarSim {
         }
       });
       this.pushBroadcast('SHIELD_OVERCHARGE', `${p.name} 启动舰队护盾过载，全军护盾强化！`, 'info', p.team, p.team);
-      this.pushLog(`${p.name} 启动【${cfg.name}】，己方护航舰队护盾满载！`, p.team);
+      this.pushLog(`${p.name} 启动【${cfg.name}】，己方护航舰队护盾满载！`, p.team, p.team);
     } else if (upgradeId === 'forward_repair') {
       faction.forwardRepairUntil = this.matchTime + cfg.duration;
       for (const st of this.stations) {
@@ -669,7 +686,7 @@ export class StarlightWarSim {
         }
       }
       this.pushBroadcast('FORWARD_REPAIR', `${p.name} 启动前线维护支援，工业站点加速抢修！`, 'info', p.team, p.team);
-      this.pushLog(`${p.name} 启动【${cfg.name}】，己方前线站点加速修复与精炼！`, p.team);
+      this.pushLog(`${p.name} 启动【${cfg.name}】，己方前线站点加速修复与精炼！`, p.team, p.team);
     }
     return { ok: true };
   }
@@ -778,6 +795,7 @@ export class StarlightWarSim {
       this.pushLog(
         `${team === 'blue' ? '蓝方星联' : '红方赤星'}率先达成 ${this.targetEnergy} 能源目标，夺取胜利！`,
         'gold',
+        'all',
       );
     }
   }
@@ -808,6 +826,7 @@ export class StarlightWarSim {
     this.pushLog(
       `${sh.team === 'blue' ? '蓝方' : '红方'}运输艇成功入库 +${sh.cargoEnergy} 阵营能源！（累计 ${Math.round(f.bankedEnergy)}/${this.targetEnergy}）`,
       sh.team,
+      'all',
     );
   }
 
@@ -907,6 +926,7 @@ export class StarlightWarSim {
           p.team,
           p.position,
         );
+        this.pushLog(`${p.name} 已部署前线虫洞信标，母港或己方站按 J 增援！`, p.team, p.team);
         return { ok: true };
       }
     }
@@ -1040,7 +1060,7 @@ export class StarlightWarSim {
       }
       this.winReason = 'time_limit';
       this.pushBroadcast('TIME_UP', '战局时间结束，依据双方入库能源结算最终胜负！', 'critical', 'gold', 'all');
-      this.pushLog('战局时间结束，依据双方入库阵营能源结算胜负！', 'gold');
+      this.pushLog('战局时间结束，依据双方入库阵营能源结算胜负！', 'gold', 'all');
       this.lastStepDurationMs = performance.now() - startMs;
       return;
     }
@@ -1305,5 +1325,9 @@ export class StarlightWarSim {
 
   getSnapshot(): StarlightSimSnapshot {
     return buildSimSnapshot(this.ctx);
+  }
+
+  getSnapshotForTeam(team: StarlightTeam): StarlightSimSnapshot {
+    return buildSimSnapshot(this.ctx, team);
   }
 }

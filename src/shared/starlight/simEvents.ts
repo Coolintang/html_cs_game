@@ -81,7 +81,7 @@ export function triggerDynamicEventAction(
     'all',
     ev.position,
   );
-  ctx.pushLog(`星域预警：${cfg.title} 即将降临中立航道！`, 'gold');
+  ctx.pushLog(`星域预警：${cfg.title} 即将降临中立航道！`, 'gold', 'all');
   return ev;
 }
 
@@ -137,11 +137,13 @@ function completeCaptureEvent(
     ctx.pushLog(
       `${team === 'blue' ? '蓝方星联' : '红方赤星'}激活远古遗迹！获得全图侦察、护盾过载与 +${ev.rewardEnergy} 能源！`,
       'gold',
+      'all',
     );
   } else {
     ctx.pushLog(
       `${team === 'blue' ? '蓝方星联' : '红方赤星'}成功控制富矿陨星，入库 +${ev.rewardEnergy} 阵营能源！`,
       'gold',
+      'all',
     );
   }
   ev.phase = 'cleanup';
@@ -349,7 +351,7 @@ export function awardMissionCreditsAction(
     p.credits += mission.rewardCredits;
     p.stats.missionsCompleted += 1;
   }
-  ctx.pushLog(`战术任务【${mission.title}】完成！参战成员获得 +${mission.rewardCredits} 贡献积分`, team);
+  ctx.pushLog(`战术任务【${mission.title}】完成！参战成员获得 +${mission.rewardCredits} 贡献积分`, team, team);
 }
 
 export function checkMissionProgressOnRepair(

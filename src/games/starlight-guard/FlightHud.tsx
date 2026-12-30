@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { StarlightHudSnapshot } from './starlightTypes';
 import { getUnitSpec, FORM_MODIFIERS } from './starlightTypes';
 import type { StarlightEngine } from './StarlightEngine';
@@ -179,6 +180,7 @@ export function FlightHud({
   hangar,
   exit,
 }: Controls) {
+  const [logChannel, setLogChannel] = useState<'all' | 'global' | 'team'>('all');
   const unit = getUnitSpec(h.chassisId);
   const remainClock = formatClock(h.timeRemainingSec);
   const mod = FORM_MODIFIERS[h.form];
@@ -418,11 +420,66 @@ export function FlightHud({
           ))}
         </div>
 
-        {h.killFeed.slice(0, 3).map((m) => (
-          <p key={m.id} style={{ color: colors[m.accent] }}>
-            {m.text}
-          </p>
-        ))}
+        {/* Categorized Combat Log: Global Broadcasts vs Faction-Private Comms */}
+        <div className="sg-log-box">
+          <div className="sg-log-tabs" role="tablist" aria-label="战斗日志频道">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logChannel === 'all'}
+              className={logChannel === 'all' ? 'sg-log-tab-active' : ''}
+              onClick={() => setLogChannel('all')}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logChannel === 'global'}
+              className={logChannel === 'global' ? 'sg-log-tab-active' : ''}
+              onClick={() => setLogChannel('global')}
+            >
+              全局播报
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logChannel === 'team'}
+              className={
+                'sg-log-tab-team-' +
+                h.playerTeam +
+                (logChannel === 'team' ? ' sg-log-tab-active' : '')
+              }
+              onClick={() => setLogChannel('team')}
+            >
+              {h.playerTeam === 'blue' ? '蓝方频道' : '红方频道'}
+            </button>
+          </div>
+          <div className="sg-log-list">
+            {h.killFeed
+              .filter((m) =>
+                logChannel === 'all'
+                  ? true
+                  : logChannel === 'global'
+                    ? m.scope === 'all'
+                    : m.scope === 'team',
+              )
+              .slice(0, 4)
+              .map((m) => (
+                <p key={m.id} className="sg-log-item" style={{ color: colors[m.accent] }}>
+                  <span
+                    className={
+                      'sg-log-tag ' +
+                      (m.scope === 'all' ? 'sg-log-tag-global' : `sg-log-tag-${h.playerTeam}`)
+                    }
+                  >
+                    {m.scope === 'all' ? '全局' : h.playerTeam === 'blue' ? '蓝方' : '红方'}
+                  </span>
+                  <span>{m.text}</span>
+                </p>
+              ))}
+          </div>
+        </div>
       </div>
 
       {/* Bottom-Left Chassis Vitality, Module & Authoritative Skill */}
@@ -500,7 +557,7 @@ export function FlightHud({
                     ? '炮管即将过热'
                     : '热负荷偏高'}
             {h.ventGlow <= 0.15 && !h.reloading && (
-              <kbd>{h.ventCooldown > 0 ? `R ${h.ventCooldown.toFixed(1)}s` : 'R 散热'}</kbd>
+              <kbd>{h.ventCooldown > 0 ? `Q ${h.ventCooldown.toFixed(1)}s` : 'Q 散热'}</kbd>
             )}
           </span>
         )}
@@ -544,8 +601,16 @@ export function FlightHud({
               </button>
             )}
             <div className="sg-actions">
-              <button onClick={() => engine?.toggleForm()}>
+              <button onClick={() => engine?.triggerEmergencyVent()} title="按 Q 紧急散热，快速降低武器与机体热量">
                 <kbd>Q</kbd>
+                {h.ventCooldown > 0 ? `散热 ${h.ventCooldown.toFixed(0)}s` : '散热'}
+              </button>
+              <button onClick={() => engine?.triggerReload()} title="按 R 手动装填弹药">
+                <kbd>R</kbd>
+                {h.reloading ? `装填 ${h.reloadRemaining.toFixed(1)}s` : '换弹'}
+              </button>
+              <button onClick={() => engine?.toggleForm()} title="按 X 或鼠标右键切换战甲/战舰形态">
+                <kbd>X</kbd>
                 {h.form === 'mecha' ? '变战舰' : '变战甲'}
               </button>
               <button
@@ -587,7 +652,7 @@ export function FlightHud({
               </button>
             </div>
             <small className="sg-keys">
-              WASD 移动 · 空格/C 升降 · Shift 加力 · Q 变形 · F 技能 · E 抢修 · R 散热 · N 标点开关 · 1-5/T 战术标记
+              WASD 移动 · 空格/C 升降 · Shift 加力 · Q 散热 · R 换弹 · X/右键 变形 · F 技能 · E 抢修 · N 标点开关 · 1-5/T 战术标记
             </small>
           </>
         )}

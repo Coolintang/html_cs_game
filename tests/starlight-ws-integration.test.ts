@@ -404,15 +404,18 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
     clients.push(redReconn);
     assert.equal(redReconn.playerId, oldRedId, 'Reconnecting with same sessionToken restores exact playerId');
 
-    // Verify AI non-double-settlement: both clients observe the exact same authoritative AI unit IDs & HP
+    // Verify AI non-double-settlement: both clients observe the exact same authoritative 44 AI/NPC units
     const snapBlueNow = await blue.waitForSnapshot();
     const snapRedNow = await redReconn.waitForSnapshot();
-    assert.equal(snapBlueNow.aiUnits.length, 24);
-    assert.equal(snapRedNow.aiUnits.length, 24);
+    assert.equal(snapBlueNow.aiUnits.length, 44);
+    assert.equal(snapRedNow.aiUnits.length, 44);
     assert.deepEqual(
       snapBlueNow.aiUnits.map((u) => u.id),
       snapRedNow.aiUnits.map((u) => u.id),
     );
+    // Verify per-faction combat log isolation over WebSocket
+    assert.equal(snapBlueNow.recentLogs.some((l) => l.scope === 'red'), false);
+    assert.equal(snapRedNow.recentLogs.some((l) => l.scope === 'blue'), false);
   } finally {
     await Promise.all(clients.map((c) => c.close()));
     await srv.close();

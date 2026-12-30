@@ -3,6 +3,7 @@ import {
   type FactionStateNet,
   type RemotePlayerNet,
   type StarlightSimSnapshot,
+  type StarlightTeam,
   type TacticalMissionNet,
 } from '../starlightProtocol.ts';
 import type { InternalFaction, InternalPlayer, StarlightSimContext } from './simConfig.ts';
@@ -24,14 +25,14 @@ export function toPublicPlayer(p: InternalPlayer): RemotePlayerNet {
     transformPhase: p.transformPhase,
     transformCooldown: Number(p.transformCooldown.toFixed(2)),
     position: {
-      x: Number(p.position.x.toFixed(1)),
-      y: Number(p.position.y.toFixed(1)),
-      z: Number(p.position.z.toFixed(1)),
+      x: Math.round(p.position.x * 100) / 100,
+      y: Math.round(p.position.y * 100) / 100,
+      z: Math.round(p.position.z * 100) / 100,
     },
     velocity: {
-      x: Number(p.velocity.x.toFixed(1)),
-      y: Number(p.velocity.y.toFixed(1)),
-      z: Number(p.velocity.z.toFixed(1)),
+      x: Math.round(p.velocity.x * 100) / 100,
+      y: Math.round(p.velocity.y * 100) / 100,
+      z: Math.round(p.velocity.z * 100) / 100,
     },
     yaw: Number(p.yaw.toFixed(3)),
     pitch: Number(p.pitch.toFixed(3)),
@@ -103,7 +104,10 @@ export function toPublicFaction(
   };
 }
 
-export function buildSimSnapshot(ctx: StarlightSimContext): StarlightSimSnapshot {
+export function buildSimSnapshot(
+  ctx: StarlightSimContext,
+  viewerTeam?: StarlightTeam,
+): StarlightSimSnapshot {
   const missionsList: TacticalMissionNet[] = [];
   if (ctx.missions.blue) {
     missionsList.push({ ...ctx.missions.blue, targetPos: { ...ctx.missions.blue.targetPos } });
@@ -176,7 +180,7 @@ export function buildSimSnapshot(ctx: StarlightSimContext): StarlightSimSnapshot
       hp: Math.round(r.hp),
       ttl: Math.ceil(r.ttl),
     })),
-    aiUnits: ctx.enableAi ? ctx.aiDirector.toPublicUnits() : [],
+    aiUnits: ctx.enableAi ? ctx.aiDirector.toPublicUnits(ctx.matchTime, viewerTeam) : [],
     activeEvent: ctx.activeEvent
       ? {
           ...ctx.activeEvent,
@@ -198,7 +202,10 @@ export function buildSimSnapshot(ctx: StarlightSimContext): StarlightSimSnapshot
     })),
     missions: missionsList,
     players: Array.from(ctx.players.values()).map((p) => toPublicPlayer(p)),
-    recentLogs: [...ctx.logs],
+    recentLogs: (viewerTeam
+      ? ctx.logs.filter((entry) => entry.scope === 'all' || entry.scope === viewerTeam)
+      : ctx.logs
+    ).slice(0, 12),
     recentShots: ctx.recentShots.map(({ expiresAt: _exp, ...shot }) => shot),
   };
 }

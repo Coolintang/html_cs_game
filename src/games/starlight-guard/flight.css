@@ -102,8 +102,68 @@
   color: white;
 }
 .sg-comms p {
-  margin-top: 5px;
-  animation: sg-fade 7s forwards;
+  margin-top: 4px;
+}
+.sg-log-box {
+  margin-top: 7px;
+  padding: 5px 7px;
+  background: #04101fd9;
+  border-left: 2px solid #59b4e899;
+}
+.sg-log-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.sg-log-tabs button {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 2px 7px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: #a9cbe6;
+  background: #07192ecc;
+  border: 1px solid #48779e66;
+}
+.sg-log-tabs button.sg-log-tab-active {
+  color: #ffffff;
+  background: #12375ae6;
+  border-color: #7ee4ff;
+}
+.sg-log-tabs button.sg-log-tab-team-red.sg-log-tab-active {
+  border-color: #ff776c;
+  background: #441620e6;
+}
+.sg-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sg-log-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.sg-log-tag {
+  flex: none;
+  padding: 0 4px;
+  font: 700 9px/1.5 ui-monospace, monospace;
+  border: 1px solid currentColor;
+}
+.sg-log-tag-global {
+  color: #ffca78;
+  background: #33240ad9;
+}
+.sg-log-tag-blue {
+  color: #68e0ff;
+  background: #092942d9;
+}
+.sg-log-tag-red {
+  color: #ff776c;
+  background: #3d121bd9;
 }
 .sg-support-strip {
   display: flex;

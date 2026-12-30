@@ -404,7 +404,24 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         portraitTopPx: 90,
       },
     }),
-    [hud, markersVisible],
+    [
+      hud?.reloading,
+      hud?.ammo,
+      hud?.overheated,
+      hud?.skillTag,
+      hud ? Math.ceil(hud.skillActiveTimer * 2) : 0,
+      hud ? Math.ceil(hud.skillCooldown) : 0,
+      hud?.skillReady,
+      hud ? Math.round(hud.skillCharge) : 0,
+      hud?.form,
+      hud ? Math.ceil(hud.transformCooldown * 5) : 0,
+      hud?.chassisOverheated,
+      hud ? Math.ceil(hud.ventCooldown) : 0,
+      Boolean(hud && (hud.overheated || hud.chassisOverheated || hud.weaponHeat > 35 || hud.chassisHeat > 35)),
+      hud?.credits,
+      hud?.cameraMode,
+      markersVisible,
+    ],
   );
 
   return (
@@ -847,10 +864,10 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           {(hud.overheated || hud.chassisOverheated) && (
             <div className="absolute mt-28 text-xs font-semibold tracking-wider text-rose-300 bg-[#1a0912]/90 px-3 py-1 border border-rose-500/70 tabular-nums">
               {hud.chassisOverheated
-                ? '机体热过载 · 暂时锁定冲刺与变形 · 按 R 紧急散热'
+                ? '机体热过载 · 暂时锁定冲刺与变形 · 按 Q 紧急散热'
                 : hud.ventCooldown > 0
-                  ? `武器过热冷却中 · R 散热冷却 ${hud.ventCooldown.toFixed(1)}s`
-                  : '武器过热 · 按 R 紧急散热'}
+                  ? `武器过热冷却中 · Q 散热冷却 ${hud.ventCooldown.toFixed(1)}s`
+                  : '武器过热 · 按 Q 紧急散热'}
             </div>
           )}
         </div>

@@ -300,6 +300,25 @@ test('P0-2: Authoritative 3D fire_shot validates weapon, rate, ammo/reload, dedu
   const redRespawned = getPlayer(sim, red.player.id);
   assert.equal(redRespawned.alive, true);
   assert.equal(redRespawned.hp, redRespawned.maxHp);
+
+  // Authoritative manual reload (R key): rejects full mag, triggers reload on partial mag, refills after reloadSec
+  assert.equal(sim.requestReload(red.player.id).reason, 'ammo_full');
+  const blueCur = getPlayer(sim, blue.player.id);
+  if (blueCur.ammo < blueCur.maxAmmo && blueCur.reloadingUntil <= sim.matchTime) {
+    assert.equal(sim.requestReload(blue.player.id).ok, true, 'Manual reload should start on partial magazine');
+    assert.equal(sim.requestReload(blue.player.id).reason, 'reloading');
+    const whileReload = sim.processFireShot(blue.player.id, {
+      shotSeq: nextShotSeq(sim, blue.player.id),
+      weaponId: wpn.weaponId,
+      inputSeq: 99,
+      aimDir: dir,
+    });
+    assert.equal(whileReload.reason, 'reloading');
+    advanceSim(sim, wpn.reloadSec + 0.2);
+    const blueReloaded = getPlayer(sim, blue.player.id);
+    assert.equal(blueReloaded.ammo, blueReloaded.maxAmmo, 'Manual reload must refill full magazine');
+    assert.equal(blueReloaded.reloadingUntil, 0);
+  }
 });
 
 test('P0-3: Station contestation pauses capture, full pipeline docks idempotently, interception drops crate & post-match locks', () => {
@@ -527,7 +546,9 @@ test('P1: Server-authoritative Tactical AI spawns 4 archetypes per faction, obey
   const simAce = new StarlightWarSim({ roomId: 'ai-ace', seed: 801, aiDifficulty: 'ace', enableAi: true });
 
   const snapN = simNormal.getSnapshot();
-  assert.equal(snapN.aiUnits.length, 24, '12 authoritative AI units per faction');
+  assert.equal(snapN.aiUnits.length, 44, '22 authoritative battlefield units per faction (6 AI mechs + 16 NPC troopers)');
+  assert.equal(snapN.aiUnits.filter((u) => u.unitClass === 'ai_mech').length, 12, '6 AI mechs per faction');
+  assert.equal(snapN.aiUnits.filter((u) => u.unitClass === 'npc_trooper').length, 32, '16 fixed NPC troopers per faction');
   const blueTypes = new Set(snapN.aiUnits.filter((u) => u.team === 'blue').map((u) => u.archetype));
   assert.deepEqual(blueTypes, new Set(['patrol', 'escort', 'assault', 'recon']));
 

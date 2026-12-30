@@ -55,6 +55,7 @@ export function destroyShuttleAndDropCrateAction(
   ctx.pushLog(
     `${sh.team === 'blue' ? '蓝方' : '红方'}运输艇遭拦截击毁！掉落 ${crateVal} 能源货箱待回收！`,
     'gold',
+    'all',
   );
 }
 
@@ -117,6 +118,7 @@ function completeStationCapture(
   ctx.pushLog(
     `${newOwner === 'blue' ? '蓝方星联' : '红方赤星'}占领 ${st.name}！锁定 ${ctx.stationLockSec}s 并开始开采！`,
     newOwner,
+    'all',
   );
 }
 
@@ -160,6 +162,7 @@ function spawnLoadingShuttle(ctx: StarlightSimContext, st: ResourceStationNet): 
   ctx.pushLog(
     `${st.name} 正在装船（${cargo} 能源），${st.owner === 'blue' ? '蓝方' : '红方'}运输艇即将启航！`,
     st.owner,
+    'all',
   );
 }
 
@@ -310,6 +313,7 @@ export function updateShuttlesSystem(ctx: StarlightSimContext, dt: number): void
         ctx.pushLog(
           `${sh.team === 'blue' ? '蓝方' : '红方'}运输艇自 ${sh.originStationId} 号站启航，运载 ${sh.cargoEnergy} 能源！`,
           sh.team,
+          'all',
         );
       }
       continue;
