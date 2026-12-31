@@ -1,3 +1,4 @@
+import { isRaging } from './starlight/combatStyles.ts';
 import { routePicker } from './starlight/convoyRoutes.ts';
 import { FRONTIER, SITES, deliveryZone, homeOf, dropCargo } from './starlight/frontier.ts';
 import {
@@ -353,6 +354,7 @@ export class StarlightWarSim {
       p.lastDamageAt = p.lastPingAt = p.lastInputAt = -10;
       p.firing = p.boosting = false;
       p.lastHitGuarded = false;
+      p.lastCut = undefined;
       p.nextFireAt = 0;
       p.lastFireAt = -10;
       p.lastRepairAt = -10;
@@ -613,6 +615,7 @@ export class StarlightWarSim {
       p.spentCredits += price;
       p.ownedUnits.push(unitId);
     }
+    p.lastCut = undefined;
     // An active chassis effect cannot be carried over to another role.
     p.gate = undefined;
     p.overdriveUntil = p.shieldDomeUntil = p.skillActiveUntil = 0;
@@ -668,7 +671,9 @@ export class StarlightWarSim {
     p.transformTimer = spec.transformDuration;
     p.transformCooldown = spec.transformCooldown;
     const heatAdd = p.role === 'skirmisher' || p.role === 'melee' ? 8 : 14;
-    p.chassisHeat = clamp(p.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[p.moduleId].heatGenMult, 0, 100);
+    p.lastCut = undefined;
+    if (!isRaging(p.unitId, p.overdriveUntil, this.matchTime))
+      p.chassisHeat = clamp(p.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[p.moduleId].heatGenMult, 0, 100);
     if (p.chassisHeat >= 100) p.chassisOverheated = true;
     return { ok: true };
   }
@@ -677,6 +682,7 @@ export class StarlightWarSim {
     if (this.winner) return { ok: false, reason: 'match_ended' };
     const p = this.players.get(playerId);
     if (!p || !p.alive || !p.connected) return { ok: false, reason: 'unavailable' };
+    if (p.form === 'mecha' && isRaging(p.unitId, p.overdriveUntil, this.matchTime)) return { ok: false, reason: 'ammo_full' };
     if (p.reloadingUntil > this.matchTime) return { ok: false, reason: 'reloading' };
     if (p.ammo >= p.maxAmmo) return { ok: false, reason: 'ammo_full' };
     const wpn = STARLIGHT_WEAPONS[p.unitId];
@@ -1220,6 +1226,7 @@ export class StarlightWarSim {
           team: attacker.team,
           shooterKind: 'ai',
           blade: attacker.unitId === 'zephyr-rx07' || undefined,
+          cut: attacker.lastCut,
           shooterId: attacker.id,
           from: attacker.position,
           to: targetPos,
@@ -1279,6 +1286,8 @@ export class StarlightWarSim {
         p.respawnTimer = Math.max(0, p.respawnTimer - dt);
         if (p.respawnTimer <= 0 && p.connected) {
           p.alive = true;
+          p.lastCut = undefined;
+          p.overdriveUntil = p.skillActiveUntil = p.shieldDomeUntil = 0;
           p.position = this.getTeamSpawn(p.team, p.id);
           p.velocity = { x: 0, y: 0, z: 0 };
           p.energy = UNIT_STATS_BASE[p.unitId].energyCapacity;
@@ -1305,6 +1314,7 @@ export class StarlightWarSim {
       if (p.transformPhase === 'entering') {
         p.transformTimer -= dt;
         if (p.transformTimer <= 0) {
+          p.lastCut = undefined;
           p.form = p.transformTarget;
           p.transformPhase = 'active';
           p.transformTimer = 0.25;

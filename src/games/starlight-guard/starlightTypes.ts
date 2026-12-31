@@ -1,3 +1,4 @@
+import { RAGE } from '../../shared/starlight/combatStyles';
 import { FRAME_COST, STARLIGHT_WEAPONS } from '../../shared/starlightProtocol';
 import { UNIT_STATS_BASE } from '../../shared/starlight/simConfig';
 import { traits } from '../../shared/starlight/roleTraits';
@@ -148,7 +149,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       durationSec: 6,
       colorHex: 0x34d399,
       accentCss: '#34d399',
-      description: `部署 45 秒中继塔，立即为 ${traits.relayReach} 米内己方玩家恢复最多 ${traits.relayShield} 点护盾，并为 130 米内友方据点修复最多 260 点耐久。`,
+      description: `优先抢修 95 米内耐久比例最低的己方运输艇，最多恢复 180 耐久。部署 45 秒中继塔，为 ${traits.relayReach} 米内己方玩家恢复最多 ${traits.relayShield} 点护盾，并为 130 米内友方据点修复最多 260 点耐久。`,
     },
     scale: 1.0,
     blueprint: {
@@ -175,13 +176,13 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     weaponStyle: 'rail_carbine',
     skill: {
       kind: 'berserk',
-      name: '苍骸液压超频',
+      name: '磁轨追击',
       tag: '机动追击',
       killsRequired: 3,
       durationSec: 6.5,
       colorHex: 0x22d3ee,
       accentCss: '#22d3ee',
-      description: `立即解除过热，武器与机体热量各减 38。接下来 6.5 秒内速度上限提高 38%，主武器伤害提高 25%，射击间隔缩短。`,
+      description: `立即换满弹匣并解热。6.5 秒内提速 38%，战甲三连发组间隔降至 0.12 秒，前两发伤害 +25%，末发 +60%。`,
     },
     scale: 1.04,
     blueprint: {
@@ -197,8 +198,8 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     name: '疾风游隼',
     role: '近战突击 · 夺站抢运',
     ...frameStats('zephyr-rx07'),
-    loadoutLabel: '战甲仅双刃近斩 · 战舰切换截击炮',
-    description: `战甲无远射，双刃扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。占领权重 1.65，货箱拾取速率增加 50%。`,
+    loadoutLabel: '长按四连斩 · 掠风 / 回月 / 挑星 / 断岳',
+    description: `战舰切换截击炮。战甲末段双刃下劈额外增伤 45%，停手超过 0.85 秒重置。双刃扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。占领权重 1.65，货箱拾取速率增加 50%。`,
     spreadRad: 0.02,
     projectileSpeed: 310,
     hullColor: 0xcbe4ef,
@@ -209,12 +210,12 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     skill: {
       kind: 'berserk',
       name: '超频光刃暴走',
-      tag: '突袭',
+      tag: '暴走',
       killsRequired: 4,
-      durationSec: 6.5,
+      durationSec: RAGE.duration,
       colorHex: 0xf59e0b,
       accentCss: '#fbbf24',
-      description: `立即解除过热，武器与机体热量各减 38。接下来 6.5 秒内速度上限提高 38%，主武器伤害提高 25%，射击间隔缩短。`,
+      description: `${RAGE.duration} 秒内提速 55%、伤害 +45%、武器和机体免热。近斩延至 ${RAGE.reach} 米，间隔缩短 38%，刃能无限。按敌方作战单位实际损失耐久的 22% 回血。`,
     },
     scale: 0.94,
     blueprint: {
@@ -247,7 +248,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       durationSec: 7.5,
       colorHex: 0xa855f7,
       accentCss: '#c084fc',
-      description: `标记 340 米内敌机 9 秒，使其受到的伤害提高 20%，并让 320 米内敌方运输艇减速 7.5 秒。`,
+      description: `标记 340 米内敌机 9 秒，使其受到的伤害提高 20%，并让 320 米内敌方运输艇减速 7.5 秒。期间远距聚焦可追加 5 秒敌机标记或 3 秒运输艇减速。`,
     },
     scale: 1.02,
     blueprint: {
@@ -280,7 +281,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       durationSec: 8,
       colorHex: 0x38bdf8,
       accentCss: '#38bdf8',
-      description: `穹盾持续 8 秒，自身减伤 55%，72 米内友军驾驶员减伤 30%。启动时为自己和 90 米内友方运输艇各补充最多 140 点护盾，自身可超载。`,
+      description: `穹盾持续 8 秒，自身减伤 55%，72 米内友军驾驶员减伤 30%。启动时为自己和 90 米内友方运输艇各补充最多 140 点护盾，自身可超载。40 米内贴身护航时运输艇减伤从 52% 提至 68%。`,
     },
     scale: 1.16,
     blueprint: {
@@ -313,7 +314,7 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
       durationSec: 3,
       colorHex: 0xf43f5e,
       accentCss: '#fb7185',
-      description: `向前方 240 米发射一次贯穿光束，打击沿线的敌方玩家、AI 和运输艇。瞄准多目标重叠的航线再开火。`,
+      description: `向前方 240 米发射一次贯穿光束，打击沿线的敌方玩家、AI 和运输艇。沿线敌方炮台和资源站也会受到 260 点基础攻坚伤害。`,
     },
     scale: 1.1,
     blueprint: {

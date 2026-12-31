@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { SwordMotion } from './swordMotion';
 import type { StarlightTexturePack, TransformableUnitRig } from '../starlightModels';
 import type { TeamId, UnitSpecDef } from '../starlightTypes';
 import { panelGroup, silhouette, trim, type Finishes, type Armor } from './exoGeometry';
@@ -34,6 +35,8 @@ export function buildFleetUnit(
   const kit = fleet.kit(spec.id);
   const k = kit?.kind;
   const wide = kit?.width ?? 1;
+  const sword = k === 'blade' ? new SwordMotion() : null;
+  let raging = false;
   const palette = kit
     ? new Map([
         [parts.white, kit.hull],
@@ -117,7 +120,7 @@ export function buildFleetUnit(
     if (handGun) mount.position.set(0, -0.831, -0.034);
     else if (k) mount.position.set(0.184, -0.49, -0.221);
     const port = handGun
-      ? group(mount, 0, 0, -reach)
+      ? k === 'blade' ? group(mount, 0, 0.235, -1.931) : group(mount, 0, 0, -reach)
       : k
         ? group(mount, 0, 0, -0.231)
         : group(mount, 0.204, -0.814, -0.049);
@@ -166,6 +169,7 @@ export function buildFleetUnit(
       .copy(cold)
       .lerp(hot, smoothstep(barrel, 0.2, 1))
       .lerp(coolant, vent);
+    if (raging) weapon.color.setHex(0xffb329);
     heat.color
       .copy(cold)
       .lerp(hot, smoothstep(hull, 0.32, 0.95))
@@ -202,7 +206,8 @@ export function buildFleetUnit(
     const t = clamp(morph, 0, 1),
       tuck = smoothstep(t, 0.08, 0.81),
       open = smoothstep(t, 0.25, 0.96);
-    const aim = firing ? 1 : clamp(0.63 * thrust + 0.28 * recoil + 0.24 * boost, 0, 1);
+    raging = !!sword && aura === spec.skill.colorHex;
+    const aim = firing && !sword ? 1 : clamp(0.63 * thrust + 0.28 * recoil + 0.24 * boost, 0, 1);
     pivot.position.y = Math.sin(elapsed * 2.15) * lerp(0.073, 0.023, t);
     pivot.rotation.set((-t * Math.PI) / 2 - 0.14 * thrust * (1 - t), 0, roll);
     body.visible = tuck < 1;
@@ -213,6 +218,8 @@ export function buildFleetUnit(
     ship.scale.multiplyScalar(smoothstep(t, 0.25, 0.41));
     head.rotation.x = 0.1 * thrust - 0.31 * tuck;
     head.position.y = 1.015 - 0.37 * tuck;
+    sword?.pose(elapsed, t, body, head, pivot);
+    const casting = aura === spec.skill.colorHex ? (1 - tuck) : 0;
     cockpitNode.position.set(0, lerp(1.04, 1.72, t), lerp(-0.29, 0.38, t));
     const power = (0.23 + 0.84 * thrust + 1.14 * boost) * (0.95 + 0.05 * Math.sin(42 * elapsed));
     for (const {
@@ -237,11 +244,6 @@ export function buildFleetUnit(
         elbow.rotation.x = 0.265 + 0.84 * aim + 0.12 * recoil + 0.45 * tuck;
         const rest = k === 'scope' ? -0.872 : k === 'blade' ? -0.921 : -1.34;
         mount.rotation.x = lerp(rest, -1.451, aim) - 0.077 * recoil + 0.14 * thrust;
-        if (k === 'blade') {
-          const sweep = firing ? Math.sin(elapsed * 18 + side * 1.57) : 0;
-          mount.rotation.y = -0.27 + 0.82 * sweep;
-          elbow.rotation.z += 0.215 * sweep;
-        }
         if (k === 'bastion') mount.rotation.z = barrelAngle;
       } else if (k) {
         elbow.rotation.x = 0.13 + 0.18 * aim;
@@ -265,6 +267,29 @@ export function buildFleetUnit(
         wing.rotation.z =
           side * (1 - open) * (k === 'prism' ? 0.091 : k === 'blade' ? 0.214 : k === 'scope' ? -0.297 : -0.097);
         if (k === 'prism') wing.rotation.z += side * 0.055 * Math.sin(elapsed * 2) * (1 - open);
+      }
+      sword?.limb(side, arm, elbow, mount, leg, knee, wing);
+      // Deploy the appropriate hardware instead of sharing one casting pose.
+      if (casting) {
+        if (k === 'bastion' && side === -1) {
+          arm.rotation.x += 0.72 * casting;
+          elbow.rotation.x += 0.22 * casting;
+          mount.rotation.y += 0.36 * casting;
+        } else if (k === 'rescue' && side === -1) {
+          arm.rotation.z += 0.93 * casting;
+          arm.rotation.x += 0.46 * casting;
+          mount.rotation.z = 0.32 * Math.sin(elapsed * 4) * casting;
+        } else if (k === 'scope') {
+          wing.rotation.z += side * casting * (0.36 + 0.1 * Math.sin(elapsed * 5));
+        } else if (k === 'prism') {
+          arm.rotation.set(0.46, 0, 0.09);
+          elbow.rotation.x = 0.91;
+          mount.rotation.x = -1.37;
+          wing.rotation.z += side * casting * 0.39;
+        } else if (!k) {
+          wing.rotation.y -= side * casting * 0.5;
+          knee.rotation.x -= 0.32 * casting;
+        }
       }
       ankleJet.scale.set(0.071, 0.98 * power, 0.071);
       backJet.scale.set(0.092, power * 0.73, 0.092);
@@ -307,6 +332,7 @@ export function buildFleetUnit(
   applyMorph(0, 0, 0, 0, 0, 0, false, false, 1);
   return {
     root,
+    strike: sword ? (cut, time, rage) => sword.strike(cut, time, rage) : undefined,
     muzzleLeft: limbs[0].muzzle,
     muzzleRight: limbs[1].muzzle,
     cockpitNode,

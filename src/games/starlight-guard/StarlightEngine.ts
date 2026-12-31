@@ -1,6 +1,8 @@
+import { BladeTrails } from './engine/BladeTrails';
 import { FrontierArt } from './frontierArt';
 import { FRONTIER } from '../../shared/starlight/frontier';
 import { flightGuide } from './navigation';
+import { CUTS, RAGE, nextCut, cutDuration, driveSpeed } from '../../shared/starlight/combatStyles';
 import { advanceFlight, boostLocked, flightEnergy, type FlightInput } from '../../shared/starlight/flightMotion';
 import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
@@ -251,6 +253,11 @@ export class StarlightEngine {
   private cameraRecoil = 0;
   private altMuzzle = false;
   private shotCounter = 0;
+  private lastCut?: number;
+  private readonly bladeTrails = new BladeTrails();
+  private readonly contacts: import('./skillSpectacle').SkillContact[] = [];
+  private cutStarted = -10;
+  private awaitingSkillUntil = 0;
   // Keep the burst phase correct even when several shots are in flight.
   private readonly pendingShots = new Set<number>();
   private propulsionSpool = 0;
@@ -487,6 +494,10 @@ export class StarlightEngine {
             out_of_range: '目标超出有效距离',
             repair_cooldown: '纳米维修冷却中',
           };
+          if (action === 'use_skill') {
+            this.skillActiveTimer = this.awaitingSkillUntil = 0;
+            this.skillActiveKind = null;
+          }
           if (action === 'select_unit') this.pendingUnitId = null;
           if (action === 'join') {
             this.joinError = msgMap[reason] ?? reason;
@@ -601,10 +612,12 @@ export class StarlightEngine {
 
   private handleHitConfirm(receipt: HitConfirmNet): void {
     if (receipt.reason) this.pendingShots.delete(receipt.shotSeq);
+    if (receipt.cut !== undefined && receipt.shotSeq === this.shotSeq) this.lastCut = receipt.cut;
     if (!receipt.hit) return;
     if (receipt.trait || receipt.guarded) {
       this.traitMessage = [
-        receipt.trait && traitLabels[receipt.trait],
+        receipt.cut !== undefined ? CUTS[receipt.cut].name : receipt.trait && traitLabels[receipt.trait],
+        receipt.restoredHp && `吸血 +${receipt.restoredHp}`,
         receipt.guarded && '敌方格挡',
         String(receipt.damageApplied),
       ].filter(Boolean).join(' · ');
@@ -664,6 +677,8 @@ export class StarlightEngine {
   }
 
   private resetTimeline(clearFeed: boolean): void {
+    this.lastCut = undefined;
+    this.cutStarted = -10;
     this.convoy.resetTimeline();
     this.hasSyncedSpawn = false;
     this.pendingVent = false;
@@ -721,7 +736,12 @@ export class StarlightEngine {
         const segLen = _v3.length();
         if (segLen > 1) {
           _v3.divideScalar(segLen);
-          if (shot.blade) this.vfx.slash(_v1,_v3,shot.id % 2 === 0,beamCol,traits.bladeReach);
+          if (shot.blade) {
+            const cut = shot.cut ?? 0;
+            this.convoy.playCut(shot.shooterId, cut, this.elapsed, !!shot.rage);
+            this.vfx.slash(_v1, _v3, cut, shot.rage ? 0xffaf39 : beamCol,
+              shot.rage ? RAGE.reach : traits.bladeReach, !!shot.rage);
+          }
           else this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
         }
         if (shot.hit && shot.targetKind === 'player' && shot.targetId === this.net.playerId) {
@@ -950,6 +970,15 @@ export class StarlightEngine {
       this.skillCharge = me.skillCharge;
       this.skillCooldown = me.skillCooldown;
       const spec = getUnitSpec(this.chassisId);
+      // Ignore snapshots sent before the F request, then use server time even after a reconnect.
+      if (!me.alive || me.skillActiveUntil > snap.matchTime || nowPerf >= this.awaitingSkillUntil) {
+        this.awaitingSkillUntil = 0;
+        const until = spec.skill.kind === 'berserk' ? me.overdriveUntil : me.skillActiveUntil;
+        this.skillActiveTimer = me.alive ? Math.max(0, until - snap.matchTime) : 0;
+        this.skillActiveKind = this.skillActiveTimer > 0 ? spec.skill.kind : null;
+      }
+      if (!me.alive || me.form === 'ship' || me.unitId !== 'zephyr-rx07') this.lastCut = undefined;
+      else if (!this.pendingShots.size) this.lastCut = me.lastCut;
       this.skillKills = Math.floor((me.skillCharge / 100) * spec.skill.killsRequired);
       this.respawnTimer = me.alive ? 0 : me.respawnTimer;
       this.totalKills = me.stats.kills;
@@ -1303,6 +1332,8 @@ export class StarlightEngine {
     this.lastKnownAlive = true;
     this.simSnap = null;
     this.shotCounter = 0;
+    this.lastCut = undefined;
+    this.awaitingSkillUntil = 0;
     this.pendingShots.clear();
     this.cameraRecoil = 0;
     this.skillKills = 0;
@@ -1438,7 +1469,9 @@ export class StarlightEngine {
     this.transformTimer = stats.transformDuration;
     this.transformCooldown = stats.transformCooldown;
     const heatAdd = role === 'skirmisher' || role === 'melee' ? 8 : 14;
-    this.chassisHeat = Math.min(100, this.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[this.moduleId].heatGenMult);
+    this.lastCut = undefined;
+    if (!(role === 'melee' && this.skillActiveTimer > 0))
+      this.chassisHeat = Math.min(100, this.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[this.moduleId].heatGenMult);
     if (this.chassisHeat >= 100) this.chassisOverheated = true;
     this.net.sendTransform(nextForm);
     this.arsenal.transform(nextForm === 'ship');
@@ -1463,6 +1496,7 @@ export class StarlightEngine {
     }
 
     this.audio.unlock();
+    this.awaitingSkillUntil = performance.now() + 800;
     this.skillActiveTimer = skill.durationSec;
     this.skillActiveKind = skill.kind;
     this.skillEffectTick = 0;
@@ -1591,7 +1625,8 @@ export class StarlightEngine {
     this.audio.unlock();
     const nowTime = this.simSnap?.matchTime ?? this.elapsed;
     if (this.reloadingUntil > nowTime) return;
-    if (this.ammo >= this.maxAmmo) return;
+    if (this.ammo >= this.maxAmmo ||
+        (this.chassisId === 'zephyr-rx07' && this.flightForm === 'mecha' && this.skillActiveTimer > 0)) return;
     const wpn = STARLIGHT_WEAPONS[this.chassisId];
     this.reloadingUntil = nowTime + wpn.reloadSec;
     this.pendingReloadUntilPerf = performance.now() + 380;
@@ -1939,6 +1974,11 @@ export class StarlightEngine {
     let wantBoost = false;
 
     const berserkActive = this.skillActiveTimer > 0 && this.skillActiveKind === 'berserk';
+    const rage = berserkActive && this.chassisId === 'zephyr-rx07';
+    if (rage) {
+      this.weaponHeat = this.chassisHeat = 0;
+      this.overheated = this.chassisOverheated = false;
+    }
     this.boostExhausted = boostLocked(this.energy, this.boostExhausted, berserkActive);
 
     if (!this.shopOpen && this.phase === 'playing') {
@@ -2023,7 +2063,7 @@ export class StarlightEngine {
     _vRight.set(1, 0, 0).applyQuaternion(_q1).normalize();
 
     const moduleSpec = STARLIGHT_MECHA_MODULES[this.moduleId];
-    const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * (berserkActive ? 1.38 : 1);
+    const cruiseMax = spec.baseSpeed * mod.speedMult * moduleSpec.speedMult * driveSpeed(this.chassisId, berserkActive);
     const input = this.flightInput();
     if (this.phase === 'playing') {
       // Flush partial packet on discrete control changes or sharp heading turns to keep server integration locked
@@ -2167,7 +2207,9 @@ export class StarlightEngine {
     }
 
     // Chassis heat rises during Shift boost or high-speed ship cruise; matches simCombat.ts rates 1:1
-    if (wantBoost) {
+    if (rage) {
+      this.chassisHeat = 0;
+    } else if (wantBoost) {
       this.chassisHeat = Math.min(100, this.chassisHeat + dt * 23 * moduleSpec.heatGenMult);
       if (this.chassisHeat >= 100 && !this.chassisOverheated) {
         this.chassisOverheated = true;
@@ -2189,12 +2231,20 @@ export class StarlightEngine {
     const isReloading = this.reloadingUntil > simTime;
     const wantsFire =
       (this.firing || this.touchFire) && !this.shopOpen && this.phase === 'playing';
-    const ammoBefore = this.ammo - this.pendingShots.size;
+    const ammoBefore = rage && this.flightForm === 'mecha' ? this.maxAmmo : this.ammo - this.pendingShots.size;
     if (wantsFire && ammoBefore > 0 && !this.overheated && !isReloading && this.fireCooldown <= 0) {
       const wpnSpec = activeWeapon(this.chassisId,this.flightForm);
       const blade = this.chassisId === 'zephyr-rx07' && this.flightForm === 'mecha';
-      this.fireCooldown = shotInterval(wpnSpec, this.flightForm, berserkActive, ammoBefore);
-      const dmg = wpnSpec.damage * mod.damageMult * (berserkActive ? 1.25 : 1.0);
+      const cut = blade ? nextCut(this.lastCut, this.elapsed - this.cutStarted) : 0;
+      const reach = rage && blade ? RAGE.reach : wpnSpec.maxRange;
+      if (blade) {
+        this.cutStarted = this.elapsed;
+        this.lastCut = cut;
+        this.playerRig.strike?.(cut, this.elapsed, rage);
+      }
+      this.fireCooldown = blade ? cutDuration(cut, rage) : shotInterval(wpnSpec, this.flightForm, berserkActive, ammoBefore);
+      const dmg = wpnSpec.damage * mod.damageMult * (rage ? RAGE.damage : berserkActive ? 1.25 : 1)
+        * (blade ? CUTS[cut].damage : 1);
       const spread = spec.spreadRad * mod.spreadMult;
       this.shotCounter += 1;
 
@@ -2328,14 +2378,14 @@ export class StarlightEngine {
         this.altMuzzle = !this.altMuzzle;
         if (blade) {
           isBladeWaveShot = true;
-          flashColor = berserkActive ? 0xfbbf24 : 0x5efce8;
-          node.getWorldPosition(_v2);
-          this.vfx.slash(this.playerPos,_vForward,this.altMuzzle,flashColor,traits.bladeReach);
+          flashColor = rage ? 0xffaf39 : cut === 3 ? 0xc6fbff : 0x5efce8;
+          (cut === 1 ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight).getWorldPosition(_v2);
+          this.vfx.slash(this.playerPos, _vForward, cut, flashColor, reach, rage);
           // Local scenery uses the same cone instead of spawning an unbounded bolt.
           for (const item of this.arena.destructibles) {
             if (!item.alive || item.team === this.playerTeam) continue;
             _v3.copy(item.position).sub(this.playerPos);
-            if (_v3.length() <= traits.bladeReach && _v3.normalize().dot(_vForward) >= traits.bladeCos) {
+            if (_v3.length() <= reach && _v3.normalize().dot(_vForward) >= traits.bladeCos) {
               this.damageStructure(item,dmg,true);
               break;
             }
@@ -2383,7 +2433,7 @@ export class StarlightEngine {
         );
       } else if (style === 'rail_carbine') {
         flashColor = berserkActive ? 0x67e8f9 : 0x22d3ee;
-        const arcPulse = berserkActive || (wpnSpec.ammoCapacity - ammoBefore + 1) % 3 === 0;
+        const arcPulse = (wpnSpec.ammoCapacity - ammoBefore + 1) % 3 === 0;
         if (this.form === 'ship' || arcPulse) {
           fireFromNode(
             this.playerRig.muzzleRight,
@@ -2431,7 +2481,7 @@ export class StarlightEngine {
       this.recoil = 1;
       this.cameraRecoil = Math.min(1, this.cameraRecoil + (blade ? 0.12 : style === 'gatling_shield' ? 0.35 : 0.36));
 
-      const heatGain = wpnSpec.heatPerShot * moduleSpec.heatGenMult;
+      const heatGain = rage ? 0 : wpnSpec.heatPerShot * moduleSpec.heatGenMult;
       this.weaponHeat = Math.min(100, this.weaponHeat + heatGain);
       this.heatCoolDelay = 0.28;
       if (this.weaponHeat >= 100) {
@@ -2447,7 +2497,7 @@ export class StarlightEngine {
       wantBoost,
       this.weaponHeat,
       this.overheated,
-      berserkActive,
+      rage,
       this.chassisHeat,
       this.chassisOverheated,
     );
@@ -2972,7 +3022,9 @@ export class StarlightEngine {
       blueAliveAces,
       redAliveAces,
       pointerLocked: this.pointerLocked,
-      traitMessage: this.elapsed < this.traitUntil ? this.traitMessage : '',
+      traitMessage: this.elapsed < this.traitUntil ? this.traitMessage :
+        this.lastCut !== undefined && this.elapsed - this.cutStarted < 0.65
+          ? `${this.lastCut + 1} · ${CUTS[this.lastCut].name}` : '',
       hitFlash: this.hitFlash,
       hitKind: this.hitFlash > 0.05 ? this.hitKind : null,
       damageFlash: this.damageFlash,
@@ -3114,18 +3166,39 @@ export class StarlightEngine {
 
       const spec = getUnitSpec(this.chassisId);
       const cockpit = this.cameraMode === 'first';
+      // Reuse the interpolated rig positions, so support effects stay on their actual recipients.
+      let count = 0;
+      if (this.simSnap && (this.skillActiveKind === 'heal' || this.skillActiveKind === 'jam')) {
+        for (const p of this.simSnap.players) {
+          if (!p.alive || !p.connected || p.id === this.net.playerId) continue;
+          const pos = this.convoy.getRenderedRemotePosition(p.id);
+          if (!pos) continue;
+          let entry = this.contacts[count++];
+          if (!entry) {
+            entry = {alive:true, pos, team:p.team, jamTimer:0};
+            this.contacts.push(entry);
+          }
+          entry.pos = pos;
+          entry.team = p.team;
+          entry.jamTimer = p.markedUntil - this.simSnap.matchTime;
+        }
+      }
+      this.contacts.length = count;
       this.spectacle.draw(
         this.skillActiveKind,
         spec,
         this.skillActiveTimer,
         this.playerPos,
         this.camera,
-        [],
+        this.contacts,
         this.orbitalBeamGroup,
         cockpit,
         this.playerTeam,
       );
       if (this.respawnTimer <= 0) this.arsenal.pilot(this.playerRig, this.camera, cockpit, spec.glowColor);
+      if (!cockpit && this.lastCut !== undefined && this.respawnTimer <= 0 && this.morphT < 0.1) {
+        this.bladeTrails.stroke(this.lightLines, this.playerRig, this.lastCut, this.cutStarted, this.elapsed, this.skillActiveTimer > 0);
+      }
       for (const p of this.projectiles) if (p.active) this.arsenal.trace(p);
       this.arsenal.contacts(dt);
       this.lightLines.flush(this.renderer);

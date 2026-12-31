@@ -1,3 +1,4 @@
+import { RAGE } from '../../shared/starlight/combatStyles';
 import { useState } from 'react';
 import type { StarlightHudSnapshot } from './starlightTypes';
 import { getUnitSpec, FORM_MODIFIERS } from './starlightTypes';
@@ -185,6 +186,7 @@ export function FlightHud({
   const unit = getUnitSpec(h.chassisId);
   const gun = activeWeapon(h.chassisId, h.form);
   const blade = h.form === 'mecha' && h.chassisId === 'zephyr-rx07';
+  const rage = h.chassisId === 'zephyr-rx07' && h.skillActiveTimer > 0;
   const remainClock = formatClock(h.timeRemainingSec);
   const mod = FORM_MODIFIERS[h.form];
   const activeModSpec = STARLIGHT_MECHA_MODULES[h.moduleId];
@@ -510,7 +512,7 @@ export function FlightHud({
                   ? ` · CD ${h.transformCooldown.toFixed(1)}s`
                   : ''}
             </small>
-            <b>{unit.name} <span style={{fontSize:'0.68em',color:'#99e9ff'}}>{gun.label} · {gun.maxRange}m</span></b>
+            <b>{unit.name} <span style={{fontSize:'0.68em',color:'#99e9ff'}}>{gun.label} · {rage && blade ? RAGE.reach : gun.maxRange}m</span></b>
           </div>
         </div>
         <Gauge label="护盾" value={h.shield} max={h.maxShield} color={colors.blue} />
@@ -584,10 +586,11 @@ export function FlightHud({
           value={h.ammo}
           max={h.maxAmmo}
           color={h.reloading || h.ammo <= Math.ceil(h.maxAmmo * 0.2) ? colors.red : '#7de8ff'}
-          displayText={h.reloading ? `${h.reloadRemaining.toFixed(1)}s` : `${h.ammo}/${h.maxAmmo}`}
+          displayText={rage && blade ? '∞' : h.reloading ? `${h.reloadRemaining.toFixed(1)}s` : `${h.ammo}/${h.maxAmmo}`}
         />
         <Gauge
           label={blade ? '刃热' : '炮热'}
+          displayText={rage ? '免热' : undefined}
           value={h.weaponHeat}
           max={100}
           color={h.overheated || h.weaponHeat > 72 ? colors.red : colors.gold}
@@ -595,6 +598,7 @@ export function FlightHud({
         />
         <Gauge
           label="机热"
+          displayText={rage ? '免热' : undefined}
           value={h.chassisHeat}
           max={100}
           color={h.chassisOverheated || h.chassisHeat > 74 ? colors.red : '#a78bfa'}

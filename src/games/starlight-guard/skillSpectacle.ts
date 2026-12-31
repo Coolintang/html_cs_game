@@ -7,7 +7,7 @@ const X = new THREE.Vector3(1, 0, 0),
   Y = new THREE.Vector3(0, 1, 0),
   Z = new THREE.Vector3(0, 0, 1);
 
-interface Pilot {
+export interface SkillContact {
   alive: boolean;
   team: string;
   pos: THREE.Vector3;
@@ -91,7 +91,7 @@ export class SkillSpectacle {
     remaining: number,
     pos: THREE.Vector3,
     camera: THREE.Camera,
-    pilots: Pilot[],
+    pilots: SkillContact[],
     beam: THREE.Group,
     cockpit: boolean,
     playerTeam: string = 'blue',
@@ -107,9 +107,9 @@ export class SkillSpectacle {
     const f = camera.getWorldDirection(this.f);
     const { a, b, c } = this;
     const ease = 1 - Math.pow(1 - Math.min(age / 0.84, 1), 3);
-    const center = kind === 'jam' ? this.castOrigin : pos;
+    const center = kind === 'jam' || kind === 'heal' ? this.castOrigin : pos;
     if (kind !== 'orbital' && kind !== 'berserk') {
-      const radius = kind === 'heal' ? 68 : kind === 'jam' ? 95 : 30;
+      const radius = kind === 'heal' ? 65 : kind === 'jam' ? 95 : 40;
       const r = 2 + (radius - 2) * ease;
       this.field.visible = true;
       this.field.position.copy(center);
@@ -151,7 +151,7 @@ export class SkillSpectacle {
       }
       const beat = (age % 0.4) / 0.4;
       for (const u of pilots) {
-        if (!u.alive || u.team !== playerTeam || u.pos.distanceToSquared(pos) > 68 * 68) continue;
+        if (!u.alive || u.team !== playerTeam || u.pos.distanceToSquared(center) > 65 * 65) continue;
         c.copy(u.pos).addScaledVector(Y, 2.1 + beat * 0.45);
         for (const axis of [x, y]) {
           a.copy(c).addScaledVector(axis, -0.48);
@@ -163,6 +163,17 @@ export class SkillSpectacle {
           .lerp(u.pos, 0.22 + 0.66 * beat);
         b.copy(a).lerp(u.pos, 0.4);
         l.line(a, b, 0.095, 0x34ffba, 0.88 * fade);
+      }
+    } else if (kind === 'berserk' && spec.id === 'exoskeleton-ex09') {
+      // EX-09 vents a pair of cyan rail wakes, leaving its sight line open.
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const t = (age * 2.4 + i * 0.25) % 1;
+          a.copy(pos).addScaledVector(x, side * (1.1 + 1.8*t)).addScaledVector(y, 0.55 - 1.4*t)
+            .addScaledVector(f, (cockpit ? 5 : -1) - 8*t);
+          b.copy(a).addScaledVector(f, -3.6).addScaledVector(x, side * 0.55);
+          l.line(a,b,0.065+0.12*(1-t),color,fade*(1-t));
+        }
       }
     } else if (kind === 'berserk') {
       // Three swept pairs of tapered plasma sabres peel off the shoulders.
@@ -218,7 +229,7 @@ export class SkillSpectacle {
         }
       }
       for (const u of pilots)
-        if (u.alive && u.jamTimer > 0) {
+        if (u.alive && u.team !== playerTeam && u.jamTimer > 0) {
           for (let j = 0; j <= 12; j++) {
             const angle = (j * tau) / 12;
             b.copy(u.pos)
@@ -231,11 +242,11 @@ export class SkillSpectacle {
         }
     } else if (kind === 'fortress') {
       const phase = (age % 0.5) * 2;
-      l.arc(pos, X, Z, 3 + 27 * phase, 0.43, 0x80edff, fade * (1 - phase), 0, tau, 72);
+      l.arc(pos, X, Z, 3 + 37 * phase, 0.43, 0x80edff, fade * (1 - phase), 0, tau, 72);
       for (let i = 0; i < 8; i++) {
         const a0 = (i * tau) / 8 + age * 0.24;
         this.tangent.set(Math.cos(a0), 0, Math.sin(a0));
-        l.arc(pos, this.tangent, Y, 30 * ease, 0.32, 0x46cbff, 0.65 * fade, -1.2, 2.4, 28);
+        l.arc(pos, this.tangent, Y, 40 * ease, 0.32, 0x46cbff, 0.65 * fade, -1.2, 2.4, 28);
         if (!cockpit) l.arc(pos, x, y, 4.95, 0.23, 0x7aefff, fade, a0, 0.55, 9);
       }
     } else {

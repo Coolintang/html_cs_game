@@ -743,6 +743,11 @@ export class StarlightConvoyVisuals {
     };
   }
 
+  playCut(id: string, cut: number, elapsed: number, rage: boolean) {
+    const rig = this.remotes.get(id)?.rig ?? this.aiVisuals.get(id)?.rigAce;
+    rig?.strike?.(cut, elapsed, rage);
+  }
+
   resetTimeline(): void {
     this.interpolator.reset();
     this.syncIntel(null, "");
@@ -962,7 +967,7 @@ export class StarlightConvoyVisuals {
         false,
         false,
         p.shield / Math.max(1, p.maxShield),
-        p.shieldDomeUntil > snap.matchTime ? (p.team === 'blue' ? BLUE_HEX : RED_HEX) : null,
+        p.skillActiveUntil > snap.matchTime ? getUnitSpec(p.unitId).skill.colorHex : null,
         p.firing,
       );
       vis.rig.setDetail(vis.isHighDetail, vis.morphT);

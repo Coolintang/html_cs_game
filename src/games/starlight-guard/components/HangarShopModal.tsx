@@ -205,7 +205,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                     {unit.role} · 装甲 {unit.maxHp} / 基础盾 {unit.maxShield} / 动力 {unit.energyCapacity}
                   </div>
                   <div className="mt-2 px-2.5 py-1.5 bg-[#061022] border-l-2 border-cyan-400 text-[11px] text-cyan-200">
-                    <b>{gun.label}　{gun.maxRange} m · 基础伤害 {gun.damage} · 间隔 {gun.fireIntervalSec} s</b>
+                    <b>{gun.label}　{gun.maxRange} m · 基础伤害 {gun.damage} · 间隔 {unit.id === 'zephyr-rx07' ? '0.30–0.52' : gun.fireIntervalSec} s</b>
                     <div>{unit.loadoutLabel}</div>
                     <div>容量 {gun.ammoCapacity} · 装填 {gun.reloadSec} s · 单次热量 {gun.heatPerShot}</div>
                     <p className="text-slate-200 leading-relaxed mt-1">{unit.description}</p>

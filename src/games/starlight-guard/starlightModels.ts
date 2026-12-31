@@ -256,6 +256,7 @@ function put(
 }
 
 export interface TransformableUnitRig {
+  strike?: (cut: number, elapsed: number, rage: boolean) => void;
   updateTemperature: (barrel:number,hull:number,vent:number)=>void;
   setDetail: (near: boolean, morphT: number) => void;
   root: THREE.Group;

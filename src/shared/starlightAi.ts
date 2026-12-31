@@ -1,3 +1,4 @@
+import { nextCut } from './starlight/combatStyles.ts';
 import { traits } from './starlight/roleTraits.ts';
 import type {
   AiArchetypeId,
@@ -73,6 +74,8 @@ export interface InternalAiUnit extends AiUnitNet {
   assignedStationId: 'A' | 'B' | 'C' | null;
   targetId: string | null;
   targetKind: 'player' | 'ai' | 'shuttle' | 'station' | null;
+  lastCut?: number;
+  lastCutAt?: number;
   fireCooldown: number;
   alertCooldown: number;
   strafeSign: number;
@@ -676,6 +679,10 @@ export class StarlightAiDirector {
           const rangeFalloff = clamp(1 - (dist / effectiveRange) * 0.28, 0.48, 1);
           const accMult = u.unitClass === 'npc_trooper' ? 0.78 : 1.0;
           const didHit = hitRoll <= tuning.accuracy * accMult * rangeFalloff;
+          if (blade) {
+            u.lastCut = nextCut(u.lastCut, ctx.matchTime - (u.lastCutAt ?? -10));
+            u.lastCutAt = ctx.matchTime;
+          }
           ctx.onAiFire?.(u, validTarget.position, validTarget.kind, validTarget.id, didHit);
           if (didHit) {
             const dmg =

@@ -339,6 +339,7 @@ export interface RemotePlayerNet {
   pitch: number;
   lastProcessedSeq: number;
   lastShotSeq?: number;
+  lastCut?: number;
   hp: number;
   maxHp: number;
   shield: number;
@@ -380,6 +381,8 @@ export interface CombatShotNet {
   id: number;
   team: StarlightTeam;
   blade?: boolean;
+  cut?: number;
+  rage?: boolean;
   shooterKind: 'ai' | 'player';
   shooterId: string;
   from: Vec3Net;
@@ -508,6 +511,8 @@ export type StarlightClientMessage =
     };
 
 export interface HitConfirmNet {
+  cut?: number;
+  restoredHp?: number;
   trait?: 'blade' | 'focus' | 'siege';
   guarded?: boolean;
   shotSeq: number;
@@ -806,5 +811,5 @@ export function activeWeapon(id: StarlightUnitId, form: StarlightForm) {
 export function shotInterval(w: WeaponSpecServer, form: StarlightForm, overdrive: boolean, ammoBefore: number) {
   const burstEnd = form === 'mecha' && w.unitId === 'exoskeleton-ex09' &&
     (w.ammoCapacity - ammoBefore + 1) % 3 === 0;
-  return (burstEnd ? 0.32 : w.fireIntervalSec) * (form === 'ship' ? 0.78 : 1) * (overdrive ? 0.75 : 1);
+  return (burstEnd ? (overdrive ? 0.16 : 0.32) : w.fireIntervalSec) * (form === 'ship' ? 0.78 : 1) * (overdrive ? 0.75 : 1);
 }

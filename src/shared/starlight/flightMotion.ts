@@ -2,6 +2,7 @@ import {
   STARLIGHT_MATCH_DEFAULTS as bounds, STARLIGHT_MECHA_MODULES,
   type MechaModuleId, type StarlightForm, type StarlightUnitId, type Vec3Net,
 } from '../starlightProtocol.ts';
+import { driveSpeed } from './combatStyles.ts';
 import { UNIT_STATS_BASE } from './simConfig.ts';
 import { resolveActorContacts, unitRadius, type ContactWorld } from './arenaCollision.ts';
 
@@ -54,7 +55,7 @@ export function advanceFlight(
   const thrust = length >= 0.05;
   const ship = form === 'ship';
   const spec = UNIT_STATS_BASE[unitId];
-  const power = input.overdrive ? 1.38 : 1;
+  const power = driveSpeed(unitId, input.overdrive);
   const limit = (boost ? spec.boostSpeed : spec.baseSpeed) * (ship ? 2.05 : 1.08)
     * STARLIGHT_MECHA_MODULES[input.moduleId].speedMult * power;
   const accel = (boost ? 118 : 66) * (ship ? 1.32 : 1) * power;

@@ -36,11 +36,12 @@ export function shotTrait(
   cosine: number,
   boosting: boolean,
   critical: boolean,
+  reach: number = traits.bladeReach,
 ) {
   if (
     id === 'zephyr-rx07' &&
     (kind === 'player' || kind === 'ai') &&
-    distance <= traits.bladeReach &&
+    distance <= reach &&
     cosine >= traits.bladeCos
   )
     return 'blade';
