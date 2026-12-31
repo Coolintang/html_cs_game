@@ -119,7 +119,7 @@ for(const id of ['A','B','C']) for(const team of ['blue','red']) {
   results.push(row);
 }
 
-// Permanent Gate: verify anti-flicker guards, 44-unit two-tier AI/NPC split, and faction log isolation
+// Permanent Gate: verify anti-flicker guards, 60-unit two-tier AI/NPC split, and faction log isolation
 import fs from 'node:fs';
 const engineSrc = fs.readFileSync(new URL('../src/games/starlight-guard/StarlightEngine.ts', import.meta.url), 'utf8');
 const convoySrc = fs.readFileSync(new URL('../src/games/starlight-guard/starlightConvoy.ts', import.meta.url), 'utf8');
@@ -146,7 +146,7 @@ const gateFailed =
   !gateChecks.entityInterpolator ||
   !gateChecks.cullHysteresis ||
   gateChecks.aiMechCount !== 12 ||
-  gateChecks.npcTrooperCount !== 32;
+  gateChecks.npcTrooperCount !== 48;
 
 if(process.argv.includes('--check') && (gateFailed || results.some(r=>r.dots.some(d=>d>-.95)||Object.keys(r.hits).length)))
   process.exitCode=1;

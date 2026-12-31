@@ -1,3 +1,4 @@
+import { TacticalMap } from './components/TacticalMap';
 import { FlightHud } from './FlightHud';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StarlightEngine } from './StarlightEngine';
@@ -41,6 +42,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   const [hud, setHud] = useState<StarlightHudSnapshot | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [markersVisible, setMarkersVisible] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [shopToast, setShopToast] = useState<string | null>(null);
@@ -89,8 +91,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setShopOpen(shopOpen);
-  }, [shopOpen]);
+    engineRef.current?.setShopOpen(shopOpen || mapOpen);
+  }, [shopOpen, mapOpen]);
+
+  useEffect(() => {
+    if (hud?.phase !== 'playing') setMapOpen(false);
+  }, [hud?.phase]);
 
   // Poll available rooms when in setup overlay
   useEffect(() => {
@@ -118,9 +124,18 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (hud?.phase === 'setup') return;
+      if (e.code === 'Tab' && hud?.phase === 'playing' && !shopOpen) {
+        e.preventDefault();
+        if (!e.repeat) setMapOpen((open) => !open);
+        return;
+      }
+      if (e.repeat) return;
+      if (mapOpen) {
+        if (e.code === 'Escape') setMapOpen(false);
+        return;
+      }
       if (e.code === 'KeyB') {
         setShopOpen((prev) => !prev);
       } else if (e.code === 'KeyH') {
@@ -133,7 +148,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shopOpen, hud?.phase]);
+  }, [shopOpen, mapOpen, hud?.phase]);
 
   // Record progression XP, level-up unlocks, and career stats once per finished match
   useEffect(() => {
@@ -427,14 +442,14 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
   return (
     <div
       className={`relative w-full overflow-hidden bg-[#030712] text-slate-100 select-none ${
-        shopOpen || hud?.phase === 'setup' ? '' : 'touch-game-surface'
+        shopOpen || mapOpen || hud?.phase === 'setup' ? '' : 'touch-game-surface'
       }`}
       style={{ height: 'var(--app-h, 100dvh)' }}
     >
       {/* Isolated WebGL Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 z-0 h-full w-full overflow-hidden" />
 
-      {hud && !shopOpen && hud.phase === 'playing' && hud.respawnTimer <= 0 && (
+      {hud && !shopOpen && !mapOpen && hud.phase === 'playing' && hud.respawnTimer <= 0 && (
         <div className="sg-thermal">
           {hud.skillActiveTimer > 0 && (
             <div style={{ boxShadow: `inset 0 0 65px ${hud.skillAccentCss}35` }} />
@@ -514,7 +529,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       )}
 
       {/* 3D Projected World Waypoints, Shuttles, Crates, Events, Pings & Remote Pilots */}
-      {hud && hud.phase === 'playing' && !shopOpen && markersVisible && (
+      {hud && hud.phase === 'playing' && !shopOpen && !mapOpen && markersVisible && (
         <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           {hud.markers.map((m) => {
             const left = `${m.x * 100}%`;
@@ -736,7 +751,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       )}
 
       {/* Center Dual-Form Crosshair & Hit Marker */}
-      {hud && hud.phase === 'playing' && !shopOpen && hud.respawnTimer <= 0 && (
+      {hud && hud.phase === 'playing' && !shopOpen && !mapOpen && hud.respawnTimer <= 0 && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
           <div className="relative w-24 h-24 flex items-center justify-center drop-shadow-[0_1px_2px_#001223]">
             {hud.form === 'mecha' ? (
@@ -873,7 +888,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
         </div>
       )}
 
-      {hud && hud.phase === 'playing' && !shopOpen && (
+      {hud && hud.phase === 'playing' && !shopOpen && !mapOpen && (
         <FlightHud
           hud={hud}
           engine={engineRef.current}
@@ -882,6 +897,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
           markersVisible={markersVisible}
           onToggleMarkers={() => setMarkersVisible((v) => !v)}
           toggle={() => setDockCollapsed((v) => !v)}
+          openMap={() => setMapOpen(true)}
           hangar={() => setShopOpen(true)}
           exit={onExitToPlatform}
         />
@@ -916,7 +932,7 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       )}
 
       {/* Respawn Countdown Overlay */}
-      {hud && hud.phase === 'playing' && hud.respawnTimer > 0 && !shopOpen && (
+      {hud && hud.phase === 'playing' && hud.respawnTimer > 0 && !shopOpen && !mapOpen && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/60">
           <div className="bg-[#071124] border border-slate-700 px-8 py-6 text-center max-w-md">
             <div className="text-xs text-rose-400 font-semibold">机体受损 · 紧急弹射返航</div>
@@ -940,8 +956,12 @@ export const StarlightGuardGame: React.FC<StarlightGuardGameProps> = ({ onExitTo
       {/* Unified Platform Mobile Touch Controls */}
       <UnifiedMobileControls
         profile={mobileProfile}
-        enabled={Boolean(hud && hud.phase === 'playing' && !shopOpen && hud.respawnTimer <= 0)}
+        enabled={Boolean(hud && hud.phase === 'playing' && !shopOpen && !mapOpen && hud.respawnTimer <= 0)}
       />
+
+      {mapOpen && hud?.phase === 'playing' && (
+        <TacticalMap hud={hud} close={() => setMapOpen(false)} />
+      )}
 
       {/* Spawn Base Hangar Armory Modal */}
       {shopOpen && hud && (

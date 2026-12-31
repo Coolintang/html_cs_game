@@ -1,3 +1,4 @@
+import { RadarPlot } from './components/TacticalMap';
 import { RAGE } from '../../shared/starlight/combatStyles';
 import { useState } from 'react';
 import type { StarlightHudSnapshot } from './starlightTypes';
@@ -22,6 +23,7 @@ type Controls = {
   markersVisible?: boolean;
   onToggleMarkers?: () => void;
   toggle: () => void;
+  openMap: () => void;
   hangar: () => void;
   exit: () => void;
 };
@@ -95,76 +97,6 @@ function Gauge({
   );
 }
 
-function Radar({ hud }: { hud: StarlightHudSnapshot }) {
-  return (
-    <div className="sg-radar-wrap">
-      <svg className="sg-radar" viewBox="-65 -65 130 130" aria-label="战术雷达">
-        <circle r="59" fill="#03101ed6" stroke={hud.inEmpStorm ? '#c084fc' : '#accfee75'} />
-        <g fill="none" stroke={hud.inEmpStorm ? '#a855f755' : '#9cddff45'} strokeWidth=".7">
-          <circle r="39" />
-          <circle r="19" />
-          <path d="M-59 0H59M0-59V59" />
-          <path d="M-44 -39L0 0L44 -39" fill="#569dd82a" />
-          <circle r="55" strokeDasharray="1 6.2" strokeWidth="3" />
-        </g>
-        {hud.radarBlips.map((b, i) => {
-          const allyColor = colors[hud.playerTeam];
-          const enemyColor = colors[hud.playerTeam === 'blue' ? 'red' : 'blue'];
-          const blipColor =
-            b.kind === 'base_blue' || b.kind === 'shuttle_blue'
-              ? colors.blue
-              : b.kind === 'base_red' || b.kind === 'shuttle_red'
-                ? colors.red
-                : b.kind.startsWith('enemy')
-                  ? enemyColor
-                  : allyColor;
-          return (
-            <g key={i} transform={`translate(${b.x * 57},${b.z * 57})`}>
-              {b.kind === 'emp_zone' ? (
-                <circle
-                  r={Math.max(8, Math.min(28, (b.radius ?? 0.25) * 57))}
-                  fill="#a855f724"
-                  stroke="#c084fc88"
-                  strokeDasharray="3 2"
-                  strokeWidth="1"
-                />
-              ) : b.kind === 'point' ? (
-                <text
-                  fill={colors[b.owner ?? 'neutral']}
-                  fontWeight="bold"
-                  fontSize="10"
-                  textAnchor="middle"
-                  y="3"
-                  stroke="#03101e"
-                  strokeWidth="2.5"
-                  paintOrder="stroke"
-                >
-                  {b.label}
-                </text>
-              ) : b.kind.startsWith('base') ? (
-                <rect x="-3" y="-3" width="6" height="6" stroke={blipColor} fill="none" />
-              ) : b.kind === 'shuttle_blue' || b.kind === 'shuttle_red' ? (
-                <polygon points="0,-3.6 3.2,2.8 -3.2,2.8" fill={blipColor} stroke="#020617" strokeWidth="0.7" />
-              ) : b.kind === 'crate' ? (
-                <rect x="-2.4" y="-2.4" width="4.8" height="4.8" fill="#fbbf24" stroke="#020617" strokeWidth="0.6" />
-              ) : b.kind === 'event' ? (
-                <circle r="4.2" fill="none" stroke="#c084fc" strokeWidth="1.4" />
-              ) : b.kind === 'ping' ? (
-                <circle r="3.4" fill="none" stroke="#38bdf8" strokeWidth="1.3" />
-              ) : b.kind === 'structure' ? (
-                <polygon points="0,-2.3 2.3,0 0,2.3 -2.3,0" fill="#fbbf24" />
-              ) : (
-                <circle r={b.kind.endsWith('ace') ? 2.3 : 1.35} fill={blipColor} />
-              )}
-            </g>
-          );
-        })}
-        <path d="M0 -6L4 5L0 3L-4 5Z" fill="white" stroke="#144571" />
-      </svg>
-    </div>
-  );
-}
-
 export function formatClock(seconds: number) {
   const safe = Math.max(0, Math.floor(seconds));
   return [Math.floor(safe / 60), safe % 60].map((v) => String(v).padStart(2, '0')).join(':');
@@ -178,6 +110,7 @@ export function FlightHud({
   markersVisible = true,
   onToggleMarkers,
   toggle,
+  openMap,
   hangar,
   exit,
 }: Controls) {
@@ -220,7 +153,7 @@ export function FlightHud({
           </small>
           <small className="sg-net-line">
             房间 {h.roomId} · {CONN_LABELS[h.connectionStatus]} · {h.onlinePlayers}人 · {AI_DIFF_LABELS[h.aiDifficulty]}
-            {h.connectionStatus === 'online' ? ` · ${h.latencyMs}ms` : ''}
+            {h.connectionStatus === 'online' ? ` · RTT ${h.latencyMs || '—'}ms` : ''}
           </small>
         </div>
         <div className="sg-clock-box">
@@ -331,7 +264,10 @@ export function FlightHud({
 
       {/* Top-Right Tactical Radar, Sensor Readout & Quality Selector */}
       <div className="sg-top-right">
-        <Radar hud={h} />
+        <button type="button" className="sg-radar-wrap" aria-label="展开战术地图" onClick={openMap}>
+          <RadarPlot hud={h} range={580} />
+          <span>{touchControlsActive ? '战术地图' : 'Tab · 580 m'}</span>
+        </button>
         <div className="sg-quality-bar">
           <span className="sg-fps-readout">
             {h.inEmpStorm ? 'EMP干扰' : `侦测 ${h.spottedEnemyCount}`} · {h.fps}FPS

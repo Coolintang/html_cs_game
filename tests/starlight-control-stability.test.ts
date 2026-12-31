@@ -290,7 +290,7 @@ test('PERMANENT GATE 3: Combat logs strictly separate global broadcasts from Blu
   assert.ok(redSnap.recentLogs.some((l) => l.scope === 'red'), 'Red receives its own faction logs');
 });
 
-test('PERMANENT GATE 4: Expanded 44-unit battlefield (12 AI mechs + 32 fixed NPC troopers) meets fluidity & snapshot budget', () => {
+test('PERMANENT GATE 4: Expanded 60-unit battlefield (12 AI mechs + 48 fixed NPC troopers) meets fluidity & snapshot budget', () => {
   const sim = new StarlightWarSim({
     roomId: 'density-budget',
     seed: 515,
@@ -311,15 +311,15 @@ test('PERMANENT GATE 4: Expanded 44-unit battlefield (12 AI mechs + 32 fixed NPC
   }
 
   const initSnap = sim.getSnapshot();
-  assert.equal(initSnap.aiUnits.length, 44, 'Battlefield must deploy 44 total units (22 per faction)');
+  assert.equal(initSnap.aiUnits.length, 60, 'Battlefield must deploy 60 total units (30 per faction)');
   const aiMechs = initSnap.aiUnits.filter((u) => u.unitClass === 'ai_mech');
   const npcTroopers = initSnap.aiUnits.filter((u) => u.unitClass === 'npc_trooper');
   assert.equal(aiMechs.length, 12, '12 tactical AI mechs (6 per faction)');
-  assert.equal(npcTroopers.length, 32, '32 fixed/garrison NPC troopers (16 per faction)');
+  assert.equal(npcTroopers.length, 48, '48 fixed/garrison NPC troopers (24 per faction)');
   assert.equal(aiMechs.filter((u) => u.team === 'blue').length, 6);
   assert.equal(aiMechs.filter((u) => u.team === 'red').length, 6);
-  assert.equal(npcTroopers.filter((u) => u.team === 'blue').length, 16);
-  assert.equal(npcTroopers.filter((u) => u.team === 'red').length, 16);
+  assert.equal(npcTroopers.filter((u) => u.team === 'blue').length, 24);
+  assert.equal(npcTroopers.filter((u) => u.team === 'red').length, 24);
 
   // Include the first event and peak volleys, not just the last tick.
   let totalStepMs = 0;
@@ -343,9 +343,9 @@ test('PERMANENT GATE 4: Expanded 44-unit battlefield (12 AI mechs + 32 fixed NPC
 
   const avgStepMs = totalStepMs / ticks;
   console.log({ peakBytes, avgStepMs, avgAiMs: totalAiMs / ticks });
-  assert.ok(avgStepMs < 15, `Average 10P+44AI step time ${avgStepMs.toFixed(2)}ms exceeded 15ms fluidity gate`);
+  assert.ok(avgStepMs < 15, `Average 10P+60AI step time ${avgStepMs.toFixed(2)}ms exceeded 15ms fluidity gate`);
   assert.ok(totalAiMs / ticks < 3, `AI decision tick ${(totalAiMs / ticks).toFixed(2)}ms exceeded 3ms budget`);
-  assert.ok(peakBytes < 28000, `10P+44AI snapshot payload ${peakBytes}B exceeded 28000B budget`);
+  assert.ok(peakBytes < 28000, `10P+60AI snapshot payload ${peakBytes}B exceeded 28000B budget`);
   assert.ok(shotsObserved > 0, 'Frontline NPC troopers and AI mechs should actively exchange fire');
 });
 
@@ -459,7 +459,7 @@ test('PERMANENT GATE 6: AI mechs and NPC troopers glide smoothly at 60Hz under 1
   }
 
   console.log({ maxStepJumpM, movedSampleCount, stallFrameCount });
-  assert.ok(movedSampleCount > 500, 'Expected active 60Hz motion samples across 44 units');
+  assert.ok(movedSampleCount > 500, 'Expected active 60Hz motion samples across 60 units');
   assert.ok(
     maxStepJumpM < 2.2,
     `AI/trooper ${maxStepUnit} jumped ${maxStepJumpM.toFixed(2)}m in one 60Hz frame under 140ms WS burst jitter (must stay < 2.2m)`,

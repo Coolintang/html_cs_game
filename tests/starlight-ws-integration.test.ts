@@ -76,9 +76,9 @@ async function startTestServer(): Promise<{
   };
 }
 
-function connectRaw(port: number): Promise<WebSocket> {
+function connectRaw(port: number, perMessageDeflate = true): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws-starlight`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws-starlight`, { perMessageDeflate });
     ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
@@ -96,7 +96,9 @@ async function joinClient(
     aiDifficulty?: 'normal' | 'elite' | 'ace';
   },
 ): Promise<TestClient> {
-  const ws = await connectRaw(port);
+  const ws = await connectRaw(port, !!opts.compactV1);
+  if (opts.compactV1) assert.match(ws.extensions, /permessage-deflate/);
+  else assert.equal(ws.extensions, '');
   const actionResults: Array<{ ok: boolean; action: string; reason?: string }> = [];
   const hitConfirms: HitConfirmNet[] = [];
   let latestSnapshot: StarlightSimSnapshot | null = null;
@@ -425,11 +427,11 @@ test('WS Integration 1–9: 2-player combat, room isolation, anti-cheat rejectio
     clients.push(redReconn);
     assert.equal(redReconn.playerId, oldRedId, 'Reconnecting with same sessionToken restores exact playerId');
 
-    // Verify AI non-double-settlement: both clients observe the exact same authoritative 44 AI/NPC units
+    // Verify AI non-double-settlement: both clients observe the exact same authoritative 60 AI/NPC units
     const snapBlueNow = await blue.waitForSnapshot();
     const snapRedNow = await redReconn.waitForSnapshot();
-    assert.equal(snapBlueNow.aiUnits.length, 44);
-    assert.equal(snapRedNow.aiUnits.length, 44);
+    assert.equal(snapBlueNow.aiUnits.length, 60);
+    assert.equal(snapRedNow.aiUnits.length, 60);
     assert.deepEqual(
       snapBlueNow.aiUnits.map((u) => u.id),
       snapRedNow.aiUnits.map((u) => u.id),

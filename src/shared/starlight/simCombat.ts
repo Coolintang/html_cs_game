@@ -1,3 +1,4 @@
+import { batteryRadius } from './installations.ts';
 import { CUTS, RAGE, nextCut, cutDuration, isRaging } from './combatStyles.ts';
 import { dropCargo } from './frontier.ts';
 import { bearing, facingSource, shotTrait, traits } from './roleTraits.ts';
@@ -225,7 +226,7 @@ export function processFireShotAction(
   }
 
   for (const b of ctx.batteries) {
-    if (b.team !== attacker.team && b.hp > 0) consider('relay', b.id, b.position, 14);
+    if (b.team !== attacker.team && b.hp > 0) consider('relay', b.id, b.position, batteryRadius(b.id));
   }
   for (const rl of ctx.relays) {
     if (rl.team === attacker.team) continue;

@@ -211,7 +211,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
               </div>
               <div>
                 <label htmlFor="sg-room-input" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  联机战区房间号（每方最多 5 人 + 6 架 AI 机甲 + 16 名驻防小兵）
+                  联机战区房间号（每方最多 5 人 + 6 架 AI 机甲 + 24 名驻防小兵）
                 </label>
                 <input
                   id="sg-room-input"

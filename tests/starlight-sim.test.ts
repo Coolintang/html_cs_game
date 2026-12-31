@@ -551,9 +551,9 @@ test('P1: Server-authoritative Tactical AI spawns 4 archetypes per faction, obey
   const simAce = new StarlightWarSim({ roomId: 'ai-ace', seed: 801, aiDifficulty: 'ace', enableAi: true });
 
   const snapN = simNormal.getSnapshot();
-  assert.equal(snapN.aiUnits.length, 44, '22 authoritative battlefield units per faction (6 AI mechs + 16 NPC troopers)');
+  assert.equal(snapN.aiUnits.length, 60, '30 authoritative battlefield units per faction (6 AI mechs + 24 NPC troopers)');
   assert.equal(snapN.aiUnits.filter((u) => u.unitClass === 'ai_mech').length, 12, '6 AI mechs per faction');
-  assert.equal(snapN.aiUnits.filter((u) => u.unitClass === 'npc_trooper').length, 32, '16 fixed NPC troopers per faction');
+  assert.equal(snapN.aiUnits.filter((u) => u.unitClass === 'npc_trooper').length, 48, '24 fixed NPC troopers per faction');
   const blueTypes = new Set(snapN.aiUnits.filter((u) => u.team === 'blue').map((u) => u.archetype));
   assert.deepEqual(blueTypes, new Set(['patrol', 'escort', 'assault', 'recon']));
 

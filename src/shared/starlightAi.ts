@@ -236,8 +236,8 @@ export class StarlightAiDirector {
       { archetype: 'assault', unitId: 'exoskeleton-ex09', home: 'A', code: '游击-06' },
     ];
 
-    // Tier 2: 16 Fixed/Garrison NPC Troopers per faction (32 total) for lively battlefield density
-    // Distributed across: 6 station garrisons (A/B/C), 4 carrier defense posts, and 6 frontline mid-lane clash posts
+    // Tier 2: 24 server-simulated NPC troopers per faction (48 total) for lively battlefield density
+    // Distributed across: 6 station garrisons (A/B/C), 4 carrier defense posts, 6 mid-lane and 8 advance posts
     type TrooperPost = {
       home: 'A' | 'B' | 'C';
       code: string;
@@ -372,6 +372,23 @@ export class StarlightAiDirector {
       },
     ];
 
+    // Two extra fireteams at each side station, four around the central berth.
+    // Inside patrol weapon range, outside the docking and capture volumes.
+    for (const home of ['A', 'B', 'C'] as const) {
+      const center = STATION_ANCHORS[home];
+      for (const x of home === 'B' ? [-95, -54, 54, 95] : [-73, 73]) {
+        trooperPosts.push({
+          home,
+          code: home + '突进' + (x < 0 ? '左' : '右') + (Math.abs(x) > 80 ? '2' : '1'),
+          radius: 36,
+          anchor: (team) => ({
+            x: center.x + x,
+            y: center.y + (x < 0 ? -24 : 34),
+            z: center.z + (team === 'blue' ? 54 : -54),
+          }),
+        });
+      }
+    }
     (['blue', 'red'] as StarlightTeam[]).forEach((team) => {
       const base = team === 'blue' ? blueBase : redBase;
       const prefix = team === 'blue' ? '蓝翼' : '赤星';

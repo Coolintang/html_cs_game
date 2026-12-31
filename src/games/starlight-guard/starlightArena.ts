@@ -1,5 +1,5 @@
 import { staticBatchView } from './visibleInstances';
-import { INSTALLATIONS } from '../../shared/starlight/installations';
+import { INSTALLATIONS, installationId, SENTRY_HP, SENTRY_RADIUS } from '../../shared/starlight/installations';
 import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS } from '../../shared/starlight/simConfig';
 import { shieldDrumOffset, COVER_ROCKS } from '../../shared/starlight/arenaCollision';
 import { installationFactory, resourceCore } from './resourceWorks';
@@ -343,7 +343,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     yardView(view, null);
   }
 
-  // 7. Destructible Small Floating Orbital Structures (16 pods/turrets/buoys across interstellar lanes)
+  // 7. Destructible Small Floating Orbital Structures (pods/turrets/buoys across interstellar lanes)
   const destructibles: DestructibleStructureNode[] = [];
   const install = installationFactory(textures.flare);
 
@@ -371,7 +371,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
     group.add(sg);
     destructibles.push({
-      id: `struct-${idx}`,
+      id: installationId(idx),
       name: cfg.name,
       kind: cfg.kind,
       team: cfg.team,
@@ -379,9 +379,9 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
       position: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
       baseY: cfg.y,
       bobPhase: idx * 0.9,
-      radius: 4.8,
-      maxHp: cfg.kind === 'sentry_turret' ? 210 : 165,
-      hp: cfg.kind === 'sentry_turret' ? 210 : 165,
+      radius: SENTRY_RADIUS,
+      maxHp: cfg.kind === 'sentry_turret' ? SENTRY_HP : 165,
+      hp: cfg.kind === 'sentry_turret' ? SENTRY_HP : 165,
       alive: true,
       respawnTimer: 0,
       respawnDuration: cfg.kind === 'supply_buoy' ? 40 : 0,
@@ -446,7 +446,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
 
     for (const s of destructibles) {
       if (!s.alive) continue;
-      s.position.y = s.baseY + Math.sin(elapsed * 1.25 + s.bobPhase) * 1.15;
+      if (s.kind !== 'sentry_turret') s.position.y = s.baseY + Math.sin(elapsed * 1.25 + s.bobPhase) * 1.15;
       s.group.position.copy(s.position);
       if (s.kind === 'sentry_turret') {
         // Decay firing recoil smoothly along local barrel axis

@@ -157,6 +157,13 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WS_PAYLOAD_BYTES,
+    perMessageDeflate: {
+      threshold: 1024,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      zlibDeflateOptions: { level: 1, memLevel: 7 },
+      concurrencyLimit: 4,
+    },
   });
 
   // Live telemetry counters
@@ -264,7 +271,8 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
       if (meta.ws.readyState !== WebSocket.OPEN) return;
       const team = rec.sim.players.get(pid)?.team;
       if (!team) return;
-      if (meta.ws.bufferedAmount >= MAX_WS_BUFFERED) {
+      // Frames are self-contained. Skip stale work if one large frame is still queued.
+      if (meta.ws.bufferedAmount >= 24 * 1024) {
         meta.droppedSnapshots += 1;
         return;
       }

@@ -1,3 +1,4 @@
+import { sentryRange, newSentries } from './starlight/installations.ts';
 import { isRaging } from './starlight/combatStyles.ts';
 import { routePicker } from './starlight/convoyRoutes.ts';
 import { FRONTIER, SITES, deliveryZone, homeOf, dropCargo } from './starlight/frontier.ts';
@@ -293,7 +294,7 @@ export class StarlightWarSim {
     this.stationAttackAnnouncedAt = { A: -30, B: -30, C: -30 };
     this.shuttles = [];
     this.crates = [];
-    this.batteries = SITES.map(b => ({ ...b, hp: 650, maxHp: 650, fireAt: 0, restoreAt: 0 }));
+    this.batteries = [...SITES.map(b => ({ ...b, hp: 650, maxHp: 650, fireAt: 0, restoreAt: 0 })), ...newSentries()];
     this.relays = [];
     this.pings = [];
     this.broadcasts = [];
@@ -1030,21 +1031,24 @@ export class StarlightWarSim {
         if (this.matchTime < b.restoreAt) continue;
         b.hp = b.maxHp;
       }
-      let nearest = FRONTIER.range;
+      const lightRange = sentryRange(b.id);
+      const light = lightRange !== undefined;
+      const range = lightRange ?? FRONTIER.range;
+      let best = Infinity;
       let target: (typeof units)[number] | undefined;
       for (const u of units) {
         if (!u.alive || u.team === b.team) continue;
         const d = dist3(u.position, b.position);
-        if ((d > nearest && u.id !== b.lockId) || d > FRONTIER.range || d < 1) continue;
-        const from = {
-          x: b.position.x + ((u.position.x - b.position.x) * 15) / d,
-          y: b.position.y + ((u.position.y - b.position.y) * 15) / d,
-          z: b.position.z + ((u.position.z - b.position.z) * 15) / d,
-        };
-        if (resolveCameraObstruction(from, u.position, { ...from }, 0.15, 0)) continue;
+        if (d > range || d < 0.01) continue;
+        // Keep a lock across crossing tracks. A close raider can draw fire
+        // away from a distant patrol, but not continually reset the salvo.
+        const score = d - (u.id === b.lockId ? 48 : 0) - ('connected' in u ? 45 : 0);
+        if (score >= best) continue;
+        // Rays originating inside their own emplacement skip that sphere.
+        // A fixed 15 m start offset used to reverse the ray at close range.
+        if (resolveCameraObstruction(b.position, u.position, { ...b.position }, 0.15, 0)) continue;
         target = u;
-        nearest = d;
-        if (b.lockId === u.id) break;
+        best = score;
       }
       if (!target) {
         b.lockId = undefined;
@@ -1052,12 +1056,12 @@ export class StarlightWarSim {
       }
       if (target.id !== b.lockId) {
         b.lockId = target.id;
-        b.fireAt = this.matchTime + 1.25;
+        b.fireAt = this.matchTime + (light ? 0.48 : 1.25);
       }
       if (this.matchTime < b.fireAt) continue;
-      b.fireAt = this.matchTime + 0.9;
+      b.fireAt = this.matchTime + (light ? 0.56 : 0.9);
       const kind = 'connected' in target ? 'player' : 'ai';
-      const result = applyAuthoritativeDamageAction(this.ctx, null, kind, target.id, 32, 1, b.team, b.position);
+      const result = applyAuthoritativeDamageAction(this.ctx, null, kind, target.id, light ? 24 : 36, 1, b.team, b.position);
       this.pushCombatShot({
         team: b.team,
         shooterKind: 'ai',

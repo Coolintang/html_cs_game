@@ -1,3 +1,4 @@
+import { contactScale } from './engine/contactScale';
 import * as THREE from 'three';
 import type {
   AiUnitNet,
@@ -123,8 +124,8 @@ interface TrooperInstancedBatch {
 }
 
 const MAX_INSTANCED_TROOPERS_PER_TEAM = 32;
-const TROOPER_SCALE = 1.32;
-
+// Trooper batches have their own base size before the distance adjustment.
+const TROOPER_SCALE = 1.56;
 const BLUE_HEX = 0x38bdf8;
 const RED_HEX = 0xf43f5e;
 const GOLD_HEX = 0xfbbf24;
@@ -757,11 +758,15 @@ export class StarlightConvoyVisuals {
     this.interpolator.ingestSnapshot(snap);
   }
 
+  getRenderedShuttlePosition(id: string): THREE.Vector3 | null {
+    return this.shuttles.get(id)?.group.position ?? null;
+  }
+
   getRenderedAiPosition(id: string): THREE.Vector3 | null {
     const vis = this.aiVisuals.get(id);
     if (vis && vis.root.visible) return vis.root.position;
     const st = this.trooperStates.get(id);
-    if (st && st.alive) return st.pos;
+    if (st && st.alive && st.visible) return st.pos;
     return null;
   }
 
@@ -799,6 +804,7 @@ export class StarlightConvoyVisuals {
     const activeShuttleIds = this.scratchShuttleIds;
     activeShuttleIds.clear();
     for (const sh of snap.shuttles) {
+      if (sh.hp <= 0 || sh.status === 'destroyed' || sh.status === 'delivered') continue;
       activeShuttleIds.add(sh.id);
       let vis = this.shuttles.get(sh.id);
       if (!vis) {
@@ -957,6 +963,7 @@ export class StarlightConvoyVisuals {
       vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);
       const distSq = vis.rig.root.position.distanceToSquared(cameraPosition);
       vis.isHighDetail = vis.isHighDetail ? distSq < detailOffSq : distSq < detailRangeSq;
+      vis.rig.root.scale.setScalar(getUnitSpec(p.unitId).scale * contactScale(distSq));
       vis.rig.applyMorph(
         vis.morphT,
         elapsed,
@@ -993,8 +1000,8 @@ export class StarlightConvoyVisuals {
     let redTrooperCount = 0;
     let markedTrooperCount = 0;
     // Generous hysteresis prevents pop-in/pop-out blinking at range edges
-    const trooperCullOnSq = (this.quality === 'low' ? 480 : 680) ** 2;
-    const trooperCullOffSq = (this.quality === 'low' ? 560 : 780) ** 2;
+    const trooperCullOnSq = (this.quality === 'low' ? 615 : 680) ** 2;
+    const trooperCullOffSq = (this.quality === 'low' ? 695 : 780) ** 2;
     const mechCullOnSq = 760 ** 2;
     const mechCullOffSq = 860 ** 2;
 
@@ -1056,7 +1063,7 @@ export class StarlightConvoyVisuals {
 
         this.scratchEuler.set(0, st.currentYaw, 0, 'YXZ');
         this.scratchQuat.setFromEuler(this.scratchEuler);
-        this.scratchScale.setScalar(TROOPER_SCALE);
+        this.scratchScale.setScalar(TROOPER_SCALE * contactScale(camDistSq));
         this.scratchMatrix.compose(st.pos, this.scratchQuat, this.scratchScale);
         for (let mIdx = 0; mIdx < batch.bodyMeshes.length; mIdx++) {
           batch.bodyMeshes[mIdx].setMatrixAt(slot, this.scratchMatrix);
@@ -1121,6 +1128,7 @@ export class StarlightConvoyVisuals {
 
       vis.root.rotation.set(0, vis.currentYaw, 0, 'YXZ');
       if (vis.rigAce) {
+        vis.root.scale.setScalar(getUnitSpec(ai.unitId).scale * contactScale(distSq));
         const isCruising = ai.state === 'retreat' || ai.state === 'regroup' || ai.state === 'escort';
         const targetMorph = isCruising ? 1 : 0;
         vis.morphT += (targetMorph - vis.morphT) * Math.min(1, dt * 7);

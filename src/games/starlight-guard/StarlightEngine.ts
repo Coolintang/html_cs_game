@@ -1,3 +1,4 @@
+import { batteryRadius, isSentry } from '../../shared/starlight/installations';
 import { BladeTrails } from './engine/BladeTrails';
 import { FrontierArt } from './frontierArt';
 import { FRONTIER } from '../../shared/starlight/frontier';
@@ -615,9 +616,9 @@ export class StarlightEngine {
     if (receipt.reason) this.pendingShots.delete(receipt.shotSeq);
     if (receipt.cut !== undefined && receipt.shotSeq === this.shotSeq) this.lastCut = receipt.cut;
     if (!receipt.hit) return;
-    if (receipt.trait || receipt.guarded) {
+    if (receipt.cut === undefined && receipt.trait !== 'blade' && (receipt.trait || receipt.guarded)) {
       this.traitMessage = [
-        receipt.cut !== undefined ? CUTS[receipt.cut].name : receipt.trait && traitLabels[receipt.trait],
+        receipt.trait && traitLabels[receipt.trait],
         receipt.restoredHp && `吸血 +${receipt.restoredHp}`,
         receipt.guarded && '敌方格挡',
         String(receipt.damageApplied),
@@ -667,7 +668,8 @@ export class StarlightEngine {
           ? '敌方驻防小兵' : '敌方 AI 机甲',
         shuttle: '敌方运输艇',
         station: '敌方资源站核心',
-        relay: this.simSnap?.batteries.some(b => b.id === receipt.targetId) ? '敌方轨道炮台' : '敌方中继站',
+        relay: isSentry(receipt.targetId ?? '') ? '敌方哨台'
+          : this.simSnap?.batteries.some(b => b.id === receipt.targetId) ? '敌方轨道炮台' : '敌方中继站',
         event_node: '富矿陨石核心',
       };
       const tag = (receipt.targetKind && kindLabel[receipt.targetKind]) || '敌方目标';
@@ -709,6 +711,16 @@ export class StarlightEngine {
       }
     }
     this.simSnap = snap;
+    for (const mount of this.arena.destructibles) {
+      if (mount.kind !== 'sentry_turret') continue;
+      const tower = snap.batteries.find(b => b.id === mount.id);
+      if (!tower) continue;
+      if (mount.hp > tower.hp) mount.hitFlash = 1;
+      if (mount.alive && !tower.hp) this.spawnBurst(mount.position, mount.baseEmissiveHex, 6, 0.5);
+      mount.alive = mount.group.visible = tower.hp > 0;
+      mount.hp = tower.hp;
+      mount.maxHp = tower.maxHp;
+    }
     this.aiDifficulty = snap.aiDifficulty;
     // Ingest every packet immediately so bursty WS delivery never drops intermediate timeline frames
     this.convoy.ingestSnapshot(snap);
@@ -732,6 +744,17 @@ export class StarlightEngine {
         }
         if (_v1.distanceToSquared(this.playerPos) > 650 ** 2 && _v2.distanceToSquared(this.playerPos) > 650 ** 2) continue;
         const cannon = snap.batteries.some(b => b.id === shot.shooterId);
+        if (isSentry(shot.shooterId)) {
+          const mount = this.arena.destructibles.find(s => s.id === shot.shooterId);
+          if (mount?.alive) {
+            mount.spinPart.lookAt(_v2);
+            const muzzle = SENTRY_MUZZLE_OFFSETS[mount.muzzleIndex];
+            mount.muzzleIndex = (mount.muzzleIndex + 1) % SENTRY_MUZZLE_OFFSETS.length;
+            mount.recoil = 1;
+            mount.spinPart.localToWorld(_v1.set(...muzzle));
+            this.spawnBurst(_v1, mount.baseEmissiveHex, 2.3, 0.14);
+          }
+        }
         if (!shot.blade) this.spawnBeamStreak(_v1, _v2, cannon ? 0xffae55 : beamCol, cannon ? 0.58 : 0.24, 0.16);
         _v3.copy(_v2).sub(_v1);
         const segLen = _v3.length();
@@ -743,7 +766,7 @@ export class StarlightEngine {
             this.vfx.slash(_v1, _v3, cut, shot.rage ? 0xffaf39 : beamCol,
               shot.rage ? RAGE.reach : traits.bladeReach, !!shot.rage);
           }
-          else this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
+          else if (!cannon) this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
         }
         if (shot.hit && shot.targetKind === 'player' && shot.targetId === this.net.playerId) {
           lastAttackerOrigin = this._vAttackerScratch.set(shot.from.x, shot.from.y, shot.from.z);
@@ -2302,7 +2325,7 @@ export class StarlightEngine {
       }
       if (this.simSnap) {
         for (const b of this.simSnap.batteries) {
-          if (b.hp && b.team === enemyTeam) checkConvergence(b.position.x,b.position.y,b.position.z,14,'relay',b.id);
+          if (b.hp && b.team === enemyTeam) checkConvergence(b.position.x,b.position.y,b.position.z,batteryRadius(b.id),'relay',b.id);
         }
         for (const rl of this.simSnap.relays) {
           if (rl.team === this.playerTeam) continue;
@@ -2320,6 +2343,7 @@ export class StarlightEngine {
       for (let sIdx = 0; sIdx < this.arena.destructibles.length; sIdx++) {
         const s = this.arena.destructibles[sIdx];
         if (!s.alive || (s.team !== 'neutral' && s.team === this.playerTeam)) continue;
+        if (s.kind === 'sentry_turret') continue;
         checkConvergence(s.position.x, s.position.y, s.position.z, s.radius + 2.4);
       }
 
@@ -2561,7 +2585,7 @@ export class StarlightEngine {
   }
 
   private damageStructure(s: DestructibleStructureNode, rawDmg: number, fromPlayer: boolean): void {
-    if (!s.alive) return;
+    if (!s.alive || s.kind === 'sentry_turret') return;
     s.hp -= rawDmg;
     s.hitFlash = 1;
     if (fromPlayer) {
@@ -2633,55 +2657,16 @@ export class StarlightEngine {
       }
 
       if (s.kind !== 'sentry_turret') continue;
-      s.fireCooldown -= dt;
-      if (s.fireCooldown > 0) continue;
-
-      const turretTeam: TeamId = s.team === 'blue' ? 'blue' : 'red';
-      const targetTeam: TeamId = turretTeam === 'blue' ? 'red' : 'blue';
-
-      let targetPos: THREE.Vector3 | null = null;
-      let bestDist = 145;
-      if (this.respawnTimer <= 0 && this.playerTeam === targetTeam) {
-        const dp = s.position.distanceTo(this.playerPos);
-        if (
-          dp < bestDist &&
-          this.playerPos.distanceTo(this.getFriendlyBasePos()) > this.arena.baseSafeRadius
-        ) {
-          bestDist = dp;
-          targetPos = this.playerPos;
-        }
-      }
-      if (!targetPos) {
-        for (const ai of this.convoy.getAiHitTargets()) {
-          if (ai.team !== targetTeam) continue;
-          const d = s.position.distanceTo(ai.pos);
-          if (d < bestDist) {
-            bestDist = d;
-            targetPos = ai.pos;
-          }
-        }
-      }
-
-      if (targetPos) {
-        s.spinPart.position.set(0, 0, 0);
+      // Both online and local rooms simulate the same lock, occlusion and damage.
+      const state = this.simSnap?.batteries.find(b => b.id === s.id);
+      const id = state?.lockId;
+      const target = id && (id === this.net.playerId ? this.playerPos :
+        this.convoy.getRenderedAiPosition(id) ?? this.convoy.getRenderedRemotePosition(id) ??
+        this.simSnap?.players.find(p => p.id===id)?.position ?? this.simSnap?.aiUnits.find(u => u.id===id)?.position);
+      s.fireCooldown = target ? 1 : 0;
+      if (target) {
         s.spinPart.rotation.order = 'YXZ';
-        s.spinPart.lookAt(targetPos);
-        s.group.updateMatrixWorld(true);
-        const [mx, my, mz] = SENTRY_MUZZLE_OFFSETS[s.muzzleIndex % SENTRY_MUZZLE_OFFSETS.length];
-        s.muzzleIndex = (s.muzzleIndex + 1) % SENTRY_MUZZLE_OFFSETS.length;
-        s.recoil = 1;
-        _v2.set(mx, my, mz);
-        s.spinPart.localToWorld(_v2);
-        s.fireCooldown = 1.15 + Math.random() * 0.45;
-        _v3.copy(targetPos).sub(_v2).normalize();
-        _v3.x += (Math.random() - 0.5) * 0.08;
-        _v3.y += (Math.random() - 0.5) * 0.08;
-        _v3.z += (Math.random() - 0.5) * 0.08;
-        _v3.normalize();
-        this.spawnBurst(_v2, s.baseEmissiveHex, 2.3, 0.14);
-        this.spawnProjectile(_v2, _v3, 175, 11, turretTeam, false, s.name, 'bolt');
-      } else {
-        s.fireCooldown = 0.5;
+        s.spinPart.lookAt(target.x, target.y, target.z);
       }
     }
   }
@@ -2836,6 +2821,7 @@ export class StarlightEngine {
       arena: this.arena,
       friendlyBasePos: this.getFriendlyBasePos(),
       simSnap: this.simSnap,
+      getShuttleVisualPos: (id: string) => this.convoy.getRenderedShuttlePosition(id),
       getAiVisualPos: (id: string) => this.convoy.getRenderedAiPosition(id),
       getRemoteVisualPos: (id: string) => this.convoy.getRenderedRemotePosition(id),
       viewportWidth: this.viewportSync.width || this.container.clientWidth || window.innerWidth || 1366,
@@ -2848,7 +2834,12 @@ export class StarlightEngine {
   }
 
   private buildRadarBlips(): RadarBlip[] {
-    return projectRadarBlips(this.getHudProjectionInput());
+    const input = this.getHudProjectionInput();
+    const status = this.net.getStatus();
+    if (status !== 'local_fallback' && (status !== 'online' || this.net.snapshotAgeMs > 500)) {
+      input.simSnap = null;
+    }
+    return projectRadarBlips(input);
   }
 
   private emitHud(): void {
@@ -2936,6 +2927,8 @@ export class StarlightEngine {
       connectionStatus: this.connectionStatus,
       onlinePlayers,
       latencyMs: this.net.latencyMs,
+      snapshotHz: this.net.snapshotHz,
+      snapshotAgeMs: this.net.snapshotAgeMs,
       qualityTier: this.qualityTier,
       aiDifficulty: this.aiDifficulty,
       moduleId: this.moduleId,
@@ -3023,9 +3016,7 @@ export class StarlightEngine {
       blueAliveAces,
       redAliveAces,
       pointerLocked: this.pointerLocked,
-      traitMessage: this.elapsed < this.traitUntil ? this.traitMessage :
-        this.lastCut !== undefined && this.elapsed - this.cutStarted < 0.65
-          ? `${this.lastCut + 1} · ${CUTS[this.lastCut].name}` : '',
+      traitMessage: this.elapsed < this.traitUntil ? this.traitMessage : '',
       hitFlash: this.hitFlash,
       hitKind: this.hitFlash > 0.05 ? this.hitKind : null,
       damageFlash: this.damageFlash,
@@ -3215,7 +3206,7 @@ export class StarlightEngine {
       this.fpsAccum = 0;
     }
 
-    this.hudEmitAccum += dt;
+    this.hudEmitAccum += frameDelta;
     if (this.hudEmitAccum >= 0.06) {
       this.hudEmitAccum = 0;
       this.emitHud();

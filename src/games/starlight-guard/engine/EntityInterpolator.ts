@@ -2,7 +2,7 @@ import type { StarlightSimSnapshot } from '../../../shared/starlightProtocol';
 
 const RING_CAPACITY = 8;
 const SERVER_TICK_DT = 1 / 30;
-const MIN_INTERP_DELAY = 0.085;
+const MIN_INTERP_DELAY = 0.05;
 const MAX_INTERP_DELAY = 0.165;
 const MAX_EXTRAPOLATION_SEC = 0.18;
 const TELEPORT_DIST_SQ = 65 * 65;
@@ -123,7 +123,7 @@ export class EntityInterpolator {
       this.jitterEma = this.jitterEma * 0.86 + jitterSample * 0.14;
       const targetDelay = Math.max(
         MIN_INTERP_DELAY,
-        Math.min(MAX_INTERP_DELAY, MIN_INTERP_DELAY + this.jitterEma * 1.15),
+        Math.min(MAX_INTERP_DELAY, MIN_INTERP_DELAY + this.jitterEma * 1.6),
       );
       this.interpDelay += (targetDelay - this.interpDelay) * 0.15;
     }

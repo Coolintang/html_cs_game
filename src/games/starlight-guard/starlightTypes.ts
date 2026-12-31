@@ -385,8 +385,9 @@ export interface ProjectedMarker {
 }
 
 export interface RadarBlip {
-  x: number; // -1..1 relative to player facing
-  z: number; // -1..1 relative to player facing
+  id: string;
+  x: number; // metres right of heading
+  z: number; // metres behind heading
   dy: number; // elevation delta vs player
   kind:
     | 'point'
@@ -401,6 +402,7 @@ export interface RadarBlip {
     | 'shuttle_red'
     | 'crate'
     | 'event'
+    | 'battery'
     | 'emp_zone'
     | 'ping';
   label?: string;
@@ -426,6 +428,8 @@ export interface StarlightHudSnapshot {
   connectionStatus: 'connecting' | 'online' | 'reconnecting' | 'local_fallback';
   onlinePlayers: number;
   latencyMs: number;
+  snapshotHz: number;
+  snapshotAgeMs: number;
   qualityTier: import('../../shared/starlightProtocol').QualityTier;
   aiDifficulty: import('../../shared/starlightProtocol').AiDifficulty;
   moduleId: import('../../shared/starlightProtocol').MechaModuleId;

@@ -52,6 +52,28 @@ export class StarlightNetClient {
   roomId = 'starlight-alpha';
   isHost = false;
   latencyMs = 0;
+  snapshotHz = 0;
+  private joinedOnline = false;
+  private lastFrameAt = 0;
+  private sampleSince = 0;
+  private frameCount = 0;
+
+  get snapshotAgeMs(): number {
+    return Math.max(0, Math.round(performance.now() - this.lastFrameAt));
+  }
+
+  private receiveFrame(snap: StarlightSimSnapshot): void {
+    const now = performance.now();
+    this.lastFrameAt = now;
+    this.frameCount++;
+    const elapsed = now - this.sampleSince;
+    if (elapsed >= 1000) {
+      this.snapshotHz = Math.round(this.frameCount * 1000 / elapsed);
+      this.frameCount = 0;
+      this.sampleSince = now;
+    }
+    this.callbacks.onSnapshot(snap);
+  }
 
   private joinConfig: {
     roomId: string;
@@ -86,6 +108,7 @@ export class StarlightNetClient {
     aiDifficulty?: AiDifficulty;
   }): void {
     this.disposed = false;
+    this.joinedOnline = false;
     if (this.reconnectTimer) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -119,6 +142,7 @@ export class StarlightNetClient {
       this.ws = null;
     }
 
+    if (this.heartbeatTimer) window.clearInterval(this.heartbeatTimer);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws-starlight`;
     this.setStatus(this.playerId ? 'reconnecting' : 'connecting');
@@ -135,6 +159,7 @@ export class StarlightNetClient {
           } catch {
             // ignore
           }
+          this.ws = null;
           this.startLocalFallback();
         }
       }, 3500);
@@ -155,35 +180,56 @@ export class StarlightNetClient {
           moduleId: this.joinConfig.moduleId,
           aiDifficulty: this.joinConfig.aiDifficulty,
         });
-        if (this.heartbeatTimer) window.clearInterval(this.heartbeatTimer);
-        this.heartbeatTimer = window.setInterval(() => {
-          this.send({ type: 'heartbeat', ts: Date.now() });
-        }, 5000);
+        this.latencyMs = this.snapshotHz = this.frameCount = 0;
+        this.lastFrameAt = this.sampleSince = performance.now();
+        const heartbeat = () => {
+          if (this.ws !== ws || this.disposed) return;
+          if (this.snapshotAgeMs > 5000 && !document.hidden) {
+            this.ws = null;
+            ws.close();
+            if (this.heartbeatTimer) window.clearInterval(this.heartbeatTimer);
+            this.setStatus('reconnecting');
+            this.scheduleReconnect();
+            return;
+          }
+          this.send({ type: 'heartbeat', ts: performance.now() });
+        };
+        heartbeat();
+        this.heartbeatTimer = window.setInterval(heartbeat, 1000);
       };
 
       ws.onmessage = (ev) => {
         if (ws !== this.ws) return;
+        let msg: StarlightServerMessage;
         try {
-          const msg = JSON.parse(String(ev.data)) as StarlightServerMessage;
-          if (msg.type === 'welcome') {
-            this.playerId = msg.playerId;
-            this.roomId = msg.roomId;
-            this.isHost = msg.isHost;
-            this.setStatus('online', msg.reconnected);
-            this.callbacks.onSnapshot(msg.snapshot);
-          } else if (msg.type === 'frame_v1') {
-            this.callbacks.onSnapshot(unpackSnapshot(msg.snapshot));
-          } else if (msg.type === 'snapshot') {
-            this.callbacks.onSnapshot(msg.snapshot);
-          } else if (msg.type === 'hit_confirm') {
-            this.callbacks.onHitConfirm?.(msg.receipt);
-          } else if (msg.type === 'action_result') {
-            this.callbacks.onActionResult?.(msg.ok, msg.action, msg.reason);
-          } else if (msg.type === 'pong') {
-            this.latencyMs = Math.max(1, Math.round((Date.now() - msg.ts) * 0.5));
-          }
+          msg = JSON.parse(String(ev.data)) as StarlightServerMessage;
+          if (!msg || typeof msg !== 'object') return;
         } catch {
-          // ignore malformed packet
+          return;
+        }
+        if (msg.type === 'welcome') {
+          this.joinedOnline = true;
+          this.playerId = msg.playerId;
+          this.roomId = msg.roomId;
+          this.isHost = msg.isHost;
+          this.setStatus('online', msg.reconnected);
+          this.receiveFrame(msg.snapshot);
+        } else if (msg.type === 'frame_v1') {
+          let frame: StarlightSimSnapshot;
+          try {
+            frame = unpackSnapshot(msg.snapshot);
+          } catch {
+            return;
+          }
+          this.receiveFrame(frame);
+        } else if (msg.type === 'snapshot') {
+          this.receiveFrame(msg.snapshot);
+        } else if (msg.type === 'hit_confirm') {
+          this.callbacks.onHitConfirm?.(msg.receipt);
+        } else if (msg.type === 'action_result') {
+          this.callbacks.onActionResult?.(msg.ok, msg.action, msg.reason);
+        } else if (msg.type === 'pong') {
+          this.latencyMs = Math.max(1, Math.round(performance.now() - msg.ts));
         }
       };
 
@@ -226,6 +272,12 @@ export class StarlightNetClient {
 
   private startLocalFallback(): void {
     if (this.localSim || this.disposed) return;
+    // Never silently replace a live multiplayer session with an independent world.
+    if (this.joinedOnline) {
+      this.setStatus('reconnecting');
+      this.scheduleReconnect();
+      return;
+    }
     const sim = new StarlightWarSim({
       roomId: this.joinConfig.roomId,
       aiDifficulty: this.joinConfig.aiDifficulty,

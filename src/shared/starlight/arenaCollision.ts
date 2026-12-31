@@ -1,3 +1,4 @@
+import { SENTRY_SITES, SENTRY_RADIUS } from './installations.ts';
 import type { StarlightUnitId, Vec3Net } from '../starlightProtocol.ts';
 import { SITES, DOCKS, BEACONS } from './frontier.ts';
 import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS, buildConvoyRoute } from './simConfig.ts';
@@ -57,7 +58,8 @@ function buildCover() {
     const z = (rand() * 2 - 1) * 990;
     const scale = 5.4 + rand() * 12.5;
     const pad = scale + 14;
-    if (SITES.some(b => Math.hypot(x-b.position.x, y-b.position.y, z-b.position.z) < pad + 15) ||
+    if (SENTRY_SITES.some(b => Math.hypot(x-b.position.x,y-b.position.y,z-b.position.z) < pad + SENTRY_RADIUS) ||
+        SITES.some(b => Math.hypot(x-b.position.x, y-b.position.y, z-b.position.z) < pad + 15) ||
         BEACONS.some(p => Math.hypot(x-p.x, y-p.y, z-p.z) < pad + 10)) continue;
     if ([BLUE_CARRIER_POS, RED_CARRIER_POS].some(p => Math.hypot(x-p.x, y-p.y, z-p.z) < 54 + pad) ||
         STATION_BLUEPRINTS.some(({ position: p, captureRadius }) =>
@@ -258,6 +260,7 @@ function buildStaticArenaWorld(): ArenaCollisionWorld {
   }
 
   const asteroidSpheres = COVER_ROCKS;
+  for (const b of SENTRY_SITES) spheres.push({ ...b.position, r: SENTRY_RADIUS });
   for (const b of SITES) spheres.push({ ...b.position, r: 14 });
   for (const p of BEACONS) spheres.push({ ...p, r: 9 });
   for (const { position, width:w, height:h, depth:d } of DOCKS)

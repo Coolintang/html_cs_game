@@ -1,3 +1,5 @@
+import { isSentry } from '../../../shared/starlight/installations';
+import { contactScale } from './contactScale';
 import * as THREE from 'three';
 import type {
   ControlPointId,
@@ -35,6 +37,7 @@ export interface HudProjectionInput {
   arena: StarlightArenaResult;
   friendlyBasePos: THREE.Vector3;
   simSnap: StarlightSimSnapshot | null;
+  getShuttleVisualPos?: (id: string) => { x: number; y: number; z: number } | null;
   getAiVisualPos?: (id: string) => { x: number; y: number; z: number } | null;
   getRemoteVisualPos?: (id: string) => { x: number; y: number; z: number } | null;
   viewportWidth?: number;
@@ -167,7 +170,9 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
   // Authoritative Shuttles, Salvage Crates, Dynamic Space Events, Tactical Pings, Remote Pilots & Server AI
   if (input.simSnap) {
     for (const sh of input.simSnap.shuttles) {
-      _v1.set(sh.position.x, sh.position.y + 8, sh.position.z);
+      if (sh.hp <= 0 || sh.status === 'destroyed' || sh.status === 'delivered') continue;
+      const pos = input.getShuttleVisualPos?.(sh.id) ?? sh.position;
+      _v1.set(pos.x, pos.y + 8, pos.z);
       const sp = projectWorld(_v1);
       if (!sp.visible) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
@@ -260,6 +265,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
     }
 
     for (const b of input.simSnap.batteries ?? []) {
+      if (isSentry(b.id)) continue; // Light mounts already have structure markers.
       const dist = Math.round(input.playerPos.distanceTo(b.position));
       if (dist > 400) continue;
       const pp = projectWorld(_v1.set(b.position.x, b.position.y + 16, b.position.z));
@@ -287,7 +293,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
         continue;
       }
       const rPos = input.getRemoteVisualPos?.(rp.id) ?? rp.position;
-      _v1.set(rPos.x, rPos.y + 4.5, rPos.z);
+      _v1.set(rPos.x, rPos.y + 4.5 * contactScale(input.playerPos.distanceToSquared(rPos)), rPos.z);
       const pp = projectWorld(_v1);
       if (!pp.visible || pp.x < 0.04 || pp.x > 0.96 || pp.y < 0.08 || pp.y > 0.92) continue;
       const dist = Math.round(input.playerPos.distanceTo(_v1));
@@ -319,7 +325,7 @@ export function buildProjectedMarkers(input: HudProjectionInput): ProjectedMarke
         continue;
       }
       const aPos = input.getAiVisualPos?.(ai.id) ?? ai.position;
-      _v1.set(aPos.x, aPos.y + (isNpcTrooper ? 2.5 : 4.2), aPos.z);
+      _v1.set(aPos.x, aPos.y + (isNpcTrooper ? 2.5 : 4.2) * contactScale(input.playerPos.distanceToSquared(aPos)), aPos.z);
       const dist = Math.round(input.playerPos.distanceTo(_v1));
       if (isNpcTrooper) {
         if (!isEnemy && dist > 140) continue;
@@ -777,99 +783,59 @@ export function resolveMarkerOverlaps(
 
 export function buildRadarBlips(input: HudProjectionInput): RadarBlip[] {
   const blips: RadarBlip[] = [];
-  const radarRange = 580;
   const cosY = Math.cos(input.playerYaw);
   const sinY = Math.sin(input.playerYaw);
-
-  const toLocal = (wx: number, wy: number, wz: number) => {
-    const dx = wx - input.playerPos.x;
-    const dz = wz - input.playerPos.z;
-    const rx = (dx * cosY - dz * sinY) / radarRange;
-    const rz = (dx * sinY + dz * cosY) / radarRange;
-    const len = Math.hypot(rx, rz);
-    const scale = len > 0.94 ? 0.94 / len : 1;
-    return { x: rx * scale, z: rz * scale, dy: wy - input.playerPos.y };
+  const add = (id: string, pos: { x: number; y: number; z: number }, kind: RadarBlip['kind'],
+    owner?: RadarBlip['owner'], label?: string, radius?: number) => {
+    const dx = pos.x - input.playerPos.x;
+    const dz = pos.z - input.playerPos.z;
+    blips.push({
+      id, kind, owner, label, radius,
+      x: dx * cosY - dz * sinY,
+      z: dx * sinY + dz * cosY,
+      dy: pos.y - input.playerPos.y,
+    });
   };
-
-  for (const pt of input.points) {
-    const rel = toLocal(pt.position.x, pt.position.y, pt.position.z);
-    blips.push({ ...rel, kind: 'point', label: pt.id, owner: pt.owner });
-  }
-  const bb = toLocal(input.arena.blueBasePos.x, input.arena.blueBasePos.y, input.arena.blueBasePos.z);
-  blips.push({ ...bb, kind: 'base_blue', label: '蓝' });
-  const rb = toLocal(input.arena.redBasePos.x, input.arena.redBasePos.y, input.arena.redBasePos.z);
-  blips.push({ ...rb, kind: 'base_red', label: '红' });
-
+  for (const pt of input.points) add(pt.id, pt.position, 'point', pt.owner, pt.id);
+  add('blue-base', input.arena.blueBasePos, 'base_blue', 'blue', '蓝方母港');
+  add('red-base', input.arena.redBasePos, 'base_red', 'red', '红方母港');
   for (const s of input.arena.destructibles) {
-    if (!s.alive) continue;
-    const rel = toLocal(s.position.x, s.position.y, s.position.z);
-    blips.push({ ...rel, kind: 'structure' });
+    if (s.alive && s.kind !== 'sentry_turret') add(s.id, s.position, 'structure', s.team, s.name);
   }
-
-  if (input.simSnap) {
-    for (const rp of input.simSnap.players) {
-      if (rp.id === input.localPlayerId || !rp.connected || !rp.alive) continue;
-      const isEnemy = rp.team !== input.playerTeam;
-      if (isEnemy && !rp.cargo && !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)) {
-        continue;
-      }
-      const rel = toLocal(rp.position.x, rp.position.y, rp.position.z);
-      blips.push({
-        ...rel,
-        kind: isEnemy ? 'enemy_ace' : 'ally_ace',
-        owner: rp.team,
-      });
-    }
-
-    for (const ai of input.simSnap.aiUnits ?? []) {
-      if (!ai.alive) continue;
-      const isEnemy = ai.team !== input.playerTeam;
-      const spottedUntil = (input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil) ?? 0;
-      if (isEnemy && !isEnemyDetected(input, ai.position, spottedUntil, ai.markedUntil ?? 0)) {
-        continue;
-      }
-      const rel = toLocal(ai.position.x, ai.position.y, ai.position.z);
-      const isAiMech = ai.unitClass ? ai.unitClass === 'ai_mech' : ai.archetype !== 'patrol';
-      blips.push({
-        ...rel,
-        kind: isEnemy
-          ? isAiMech
-            ? 'enemy_ace'
-            : 'enemy_trooper'
-          : isAiMech
-            ? 'ally_ace'
-            : 'ally_trooper',
-        owner: ai.team,
-      });
-    }
-
-    for (const sh of input.simSnap.shuttles) {
-      const rel = toLocal(sh.position.x, sh.position.y, sh.position.z);
-      blips.push({
-        ...rel,
-        kind: sh.team === 'blue' ? 'shuttle_blue' : 'shuttle_red',
-        owner: sh.team,
-      });
-    }
-    for (const cr of input.simSnap.crates) {
-      const rel = toLocal(cr.position.x, cr.position.y, cr.position.z);
-      blips.push({ ...rel, kind: 'crate' });
-    }
-    if (input.simSnap.activeEvent) {
-      const ev = input.simSnap.activeEvent;
-      const ep = ev.position;
-      const rel = toLocal(ep.x, ep.y, ep.z);
-      if (ev.kind === 'emp_storm' && ev.phase === 'active') {
-        blips.push({ ...rel, kind: 'emp_zone', radius: ev.radius / radarRange });
-      }
-      blips.push({ ...rel, kind: 'event', label: '!' });
-    }
-    for (const ping of input.simSnap.pings) {
-      if (ping.team !== input.playerTeam) continue;
-      const rel = toLocal(ping.position.x, ping.position.y, ping.position.z);
-      blips.push({ ...rel, kind: 'ping', owner: ping.team });
-    }
+  const snap = input.simSnap;
+  if (!snap) return blips;
+  for (const b of snap.batteries ?? []) {
+    if (b.hp > 0) add(b.id, b.position, 'battery', b.team, isSentry(b.id) ? '哨台' : '轨道炮');
   }
-
+  for (const rp of snap.players) {
+    if (rp.id === input.localPlayerId || !rp.connected || !rp.alive) continue;
+    const enemy = rp.team !== input.playerTeam;
+    if (enemy && !rp.cargo && !isEnemyDetected(input, rp.position, rp.spottedByEnemyUntil, rp.markedUntil)) continue;
+    add(rp.id, input.getRemoteVisualPos?.(rp.id) ?? rp.position,
+      enemy ? 'enemy_ace' : 'ally_ace', rp.team, rp.name);
+  }
+  for (const ai of snap.aiUnits ?? []) {
+    if (!ai.alive) continue;
+    const enemy = ai.team !== input.playerTeam;
+    const spotted = input.playerTeam === 'blue' ? ai.spottedByBlueUntil : ai.spottedByRedUntil;
+    if (enemy && !isEnemyDetected(input, ai.position, spotted ?? 0, ai.markedUntil ?? 0)) continue;
+    const mech = ai.unitClass ? ai.unitClass === 'ai_mech' : ai.archetype !== 'patrol';
+    const kind = mech ? (enemy ? 'enemy_ace' : 'ally_ace') : (enemy ? 'enemy_trooper' : 'ally_trooper');
+    add(ai.id, input.getAiVisualPos?.(ai.id) ?? ai.position, kind, ai.team, ai.name);
+  }
+  for (const sh of snap.shuttles) {
+    if (sh.hp <= 0 || sh.status === 'destroyed' || sh.status === 'delivered') continue;
+    add(sh.id, input.getShuttleVisualPos?.(sh.id) ?? sh.position,
+      sh.team === 'blue' ? 'shuttle_blue' : 'shuttle_red', sh.team, sh.originStationId + ' 站运输艇');
+  }
+  for (const cr of snap.crates) add(cr.id, cr.position, 'crate', undefined, '能源箱');
+  const ev = snap.activeEvent;
+  if (ev) {
+    if (ev.kind === 'emp_storm' && ev.phase === 'active') add('emp', ev.position, 'emp_zone', undefined, 'EMP', ev.radius);
+    add('event', ev.position, 'event', undefined, '星域事件');
+  }
+  for (const ping of snap.pings) {
+    if (ping.team === input.playerTeam && ping.ttl > 0) add(ping.id, ping.position, 'ping', ping.team, '战术标记');
+  }
   return blips;
 }
