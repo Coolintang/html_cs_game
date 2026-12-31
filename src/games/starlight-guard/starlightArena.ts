@@ -1,3 +1,4 @@
+import { staticBatchView } from './visibleInstances';
 import { INSTALLATIONS } from '../../shared/starlight/installations';
 import { BLUE_CARRIER_POS, RED_CARRIER_POS, STATION_BLUEPRINTS } from '../../shared/starlight/simConfig';
 import { shieldDrumOffset, COVER_ROCKS } from '../../shared/starlight/arenaCollision';
@@ -6,6 +7,7 @@ import { buildWorks } from './orbitalWorks';
 import { buildCarrierCitadel, buildStationArchitecture } from './orbitalArchitecture';
 import * as THREE from 'three';
 import { orbitalSky } from './orbitalSky';
+import { buildOrbitalYard } from './orbitalYard';
 import type { ControlPointId, TeamId } from './starlightTypes';
 import type { StarlightTexturePack } from './starlightModels';
 
@@ -61,6 +63,7 @@ export interface StarlightArenaResult {
   controlPoints: ControlPointSceneNode[];
   destructibles: DestructibleStructureNode[];
   colliders: ArenaSphereCollider[];
+  prepareView: (camera: THREE.Camera, sun: THREE.DirectionalLight) => void;
   skyDome: THREE.Mesh;
   starPoints: THREE.Points;
   updateVisuals: (
@@ -86,7 +89,8 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
   const colliders: ArenaSphereCollider[] = [];
 
   const skyDome = orbitalSky(textures.noise);
-  group.add(skyDome);
+  const yard = buildOrbitalYard();
+  group.add(skyDome, yard);
 
   // Local, faint grains give the pilot interstellar velocity & parallax cues against fixed stars.
   const starCount = 2600;
@@ -321,11 +325,23 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     });
     asteroidInstanced.instanceMatrix.needsUpdate = true;
     if (asteroidInstanced.instanceColor) asteroidInstanced.instanceColor.needsUpdate = true;
-    asteroidInstanced.computeBoundingSphere();
     group.add(asteroidInstanced);
+    return staticBatchView(asteroidInstanced);
   }
-  placeRocks(asteroidTransforms.slice(0, coverCount), false);
-  placeRocks(asteroidTransforms.slice(coverCount), true);
+  const coverView = placeRocks(asteroidTransforms.slice(0, coverCount), false);
+  const beltView = placeRocks(asteroidTransforms.slice(coverCount), true);
+  const yardView = staticBatchView(yard);
+  const clip = new THREE.Matrix4();
+  const view = new THREE.Frustum();
+  function prepareView(camera: THREE.Camera, sun: THREE.DirectionalLight) {
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    view.setFromProjectionMatrix(clip);
+    // A rock behind the player may still cast a shadow into the viewport.
+    if (sun.castShadow) sun.shadow.updateMatrices(sun);
+    coverView(view, sun.castShadow ? sun.shadow.getFrustum() : null);
+    beltView(view, null);
+    yardView(view, null);
+  }
 
   // 7. Destructible Small Floating Orbital Structures (16 pods/turrets/buoys across interstellar lanes)
   const destructibles: DestructibleStructureNode[] = [];
@@ -479,6 +495,7 @@ export function buildStarlightArena(textures: StarlightTexturePack): StarlightAr
     colliders,
     skyDome,
     starPoints,
+    prepareView,
     updateVisuals,
   };
 }

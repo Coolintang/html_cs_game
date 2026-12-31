@@ -366,7 +366,7 @@ export class StarlightEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -376,8 +376,8 @@ export class StarlightEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x030712);
-    this.scene.environmentIntensity = 0.38;
-    this.scene.fog = new THREE.FogExp2(0x1b2b48, 0.00072);
+    this.scene.environmentIntensity = 0.49;
+    this.scene.fog = new THREE.FogExp2(0x354351, 0.00064);
 
     // Mandatory studio environment map via PMREMGenerator
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -406,10 +406,10 @@ export class StarlightEngine {
     this.viewportSync.syncNow(true);
 
     // 3-Point Space Lighting Rig (Key Star + Cool Nebula Hemisphere + Rim Light)
-    const hemi = new THREE.HemisphereLight(0x88c8ff, 0x1e2544, 0.72);
+    const hemi = new THREE.HemisphereLight(0xc0cddb, 0x899fbb, 0.62);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe2bb, 3.6);
+    this.sunLight = new THREE.DirectionalLight(0xffefda, 4.15);
     this.sunLight.position.copy(KEY_DIRECTION).multiplyScalar(180);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -428,8 +428,8 @@ export class StarlightEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x72c4ff, 1.26);
-    rimLight.position.set(-140, -60, 150);
+    const rimLight = new THREE.DirectionalLight(0xb1d5ff, 1.82);
+    rimLight.position.set(-160, 54, 120);
     this.scene.add(rimLight);
 
     // Textures, Orbital Arena & Convoy/Event 3D Systems
@@ -437,6 +437,7 @@ export class StarlightEngine {
     this.textures = createStarlightTextures(maxAniso);
     this.arena = buildStarlightArena(this.textures);
     this.scene.add(this.arena.group);
+    this.scene.onBeforeRender = (_, __, camera) => this.arena.prepareView(camera, this.sunLight);
 
     this.convoy = new StarlightConvoyVisuals(this.textures);
     this.scene.add(this.convoy.root, this.frontier.root);

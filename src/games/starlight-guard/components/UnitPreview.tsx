@@ -48,10 +48,10 @@ export function UnitPreview({ unit, form }: Props) {
     renderer.setPixelRatio(Math.min(1.65, window.devicePixelRatio));
     const scene = new T.Scene();
     const camera = new T.OrthographicCamera(-3, 3, 3, -3, 0.1, 60);
-    scene.add(new T.HemisphereLight(0xd3eaff, 0x536685, 1.12));
-    const key = new T.DirectionalLight(0xfff2de, 2.75);
+    scene.add(new T.HemisphereLight(0xf2f5ff, 0x94aec0, 1.47));
+    const key = new T.DirectionalLight(0xfff0d9, 3.57);
     key.position.set(3, 5, -4);
-    const rim = new T.DirectionalLight(0x62deff, 3.6);
+    const rim = new T.DirectionalLight(0xb6daff, 3.4);
     rim.position.set(-4, 2, 3);
     scene.add(key, rim);
     const exhaust = createExhaustTexture();
@@ -121,7 +121,7 @@ export function UnitPreview({ unit, form }: Props) {
     draw.current();
   }
   return (
-    <div className="relative w-full h-[60vh] min-h-[360px] max-h-[620px] bg-[radial-gradient(ellipse_at_center,#284054,#070f1e_76%)]">
+    <div className="relative w-full h-[60vh] min-h-[360px] max-h-[620px] bg-[radial-gradient(ellipse_at_center,#43505b,#0e151d_76%)]">
       <canvas
         ref={canvas}
         className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"

@@ -1,3 +1,4 @@
+import { plateUV } from '../plating';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -62,14 +63,14 @@ export class Armor {
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
     const channel = typeof paint === 'number' ? 'shell' : paint;
     if (typeof paint === 'number') {
-      const tint = new T.Color(this.red && paint === trim ? 0xf72b48 : (this.palette?.get(paint) ?? paint));
+      const tint = new T.Color(this.red && paint === trim ? 0xcb3931 : (this.palette?.get(paint) ?? paint));
       // Darken the narrow bevels and lower returns to separate overlapping
       // ceramic layers even when the directional key is behind the camera.
       const normals = g.attributes.normal;
       const colors = new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
       for (let i = 0; i < colors.count; i++) {
         const y = normals.getY(i);
-        const shade = 0.83 + 0.17 * y - 0.26 * Math.max(0, -y);
+        const shade = 0.78 + 0.22 * y - 0.32 * Math.max(0, -y);
         colors.setXYZ(i, tint.r * shade, tint.g * shade, tint.b * shade);
       }
       g.setAttribute('color', colors);
@@ -80,7 +81,14 @@ export class Armor {
   shell(paint: Paint, rows: Section[], power = 0.64, pos: Point = origin, rot: Point = origin, n = 16) {
     this.add(skin(rows, power, this.low ? 8 : n), paint, pos, rot);
   }
-  plate(paint: Paint, points: Profile, depth: number, pos: Point = origin, rot: Point = origin, bevel = 0.009) {
+  plate(
+    paint: Paint,
+    points: Profile,
+    depth: number,
+    pos: Point = origin,
+    rot: Point = origin,
+    bevel = 0.009,
+  ) {
     const outline = new T.Shape(points.map(([x, y]) => new T.Vector2(x, y)));
     const g = new T.ExtrudeGeometry(outline, {
       depth,
@@ -121,6 +129,10 @@ export function panelGroup(
     const a = new Armor(low, red, palette);
     build(a);
     batches = a.finish();
+    if (!low)
+      for (const [channel, geo] of batches) {
+        if (channel === 'shell') plateUV(geo, id.endsWith('wing') ? 1.24 : 0.63);
+      }
     cache.set(key, batches);
   }
   const node = new T.Group();
@@ -160,7 +172,8 @@ export function silhouette(pivot: T.Group, key: string) {
       }
     }
     const paint =
-      g.attributes.color ?? new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3);
+      g.attributes.color ??
+      new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3);
     const c = node.material.color;
     for (let i = 0; i < paint.count; i++)
       paint.setXYZ(i, paint.getX(i) * c.r, paint.getY(i) * c.g, paint.getZ(i) * c.b);

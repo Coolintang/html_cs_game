@@ -1,3 +1,4 @@
+import { plateMap, plateUV } from './plating';
 import { shieldDrumOffset } from '../../shared/starlight/arenaCollision';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -95,9 +96,9 @@ export class SpaceFoundry {
         const nz = normals.getZ(i);
         // Stronger directional cavity/edge separation so layered ribs & panel gaps read cleanly
         const shade = 0.78 + 0.21 * ny + 0.06 * nx + 0.03 * nz - 0.24 * Math.max(0, -ny);
-        colors[i * 3] = Math.min(1, Math.max(0.04, tint.r * shade));
-        colors[i * 3 + 1] = Math.min(1, Math.max(0.04, tint.g * shade));
-        colors[i * 3 + 2] = Math.min(1, Math.max(0.04, tint.b * shade));
+        colors[i * 3] = Math.min(1, Math.max(0.011, tint.r * shade));
+        colors[i * 3 + 1] = Math.min(1, Math.max(0.011, tint.g * shade));
+        colors[i * 3 + 2] = Math.min(1, Math.max(0.011, tint.b * shade));
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
@@ -376,6 +377,7 @@ export class SpaceFoundry {
       list.forEach((g) => g.dispose());
       list.length = 0;
       if (!merged) continue;
+      if (key === 'ceramic' || key === 'metal') plateUV(merged, 5.6);
       const mesh = new THREE.Mesh(merged, mat);
       mesh.castShadow = shadow;
       mesh.receiveShadow = key !== 'emissive';
@@ -396,15 +398,17 @@ export function createArchitectureMaterials(
   return {
     ceramic: new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      metalness: 0.16,
-      roughness: 0.34,
+      map: plateMap,
+      metalness: 0.36,
+      roughness: 0.46,
       clearcoat: 0.28,
       clearcoatRoughness: 0.32,
     }),
     metal: new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: plateMap,
       metalness: 0.78,
-      roughness: 0.4,
+      roughness: 0.37,
     }),
     accent: new THREE.MeshStandardMaterial({
       vertexColors: true,

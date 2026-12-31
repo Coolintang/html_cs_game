@@ -134,21 +134,21 @@ export class SkillSpectacle {
       );
     }
     if (kind === 'heal') {
-      // A double helix of nanites, plus a cross and tether at each recipient.
-      for (let side = 0; side < 2; side++) {
-        for (let j = 0; j < 60; j++) {
-          const p = (j / 60 + age * 0.42) % 1;
-          const theta = side * Math.PI + p * 7 + age * 1.3;
-          const r = 4.3 + 2.4 * p;
-          a.set(Math.cos(theta) * r, p * 9 - 4.4, Math.sin(theta) * r).add(pos);
-          b.copy(a).addScaledVector(Y, 0.1 + (j % 4) * 0.13);
-          l.line(a, b, 0.115, 0x56ffd2, fade * Math.sin(p * Math.PI));
+      // Parallel sweeps converge on the repair volume. The cross and
+      // tether still identify each recipient in the field.
+      if (!cockpit)
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 9; i++) {
+            const t = (age * 0.88 + i / 9) % 1;
+            a.copy(pos)
+              .addScaledVector(x, side * (1.85 + t))
+              .addScaledVector(y, 1.7 - 5 * t);
+            b.copy(a)
+              .addScaledVector(f, 1.4)
+              .addScaledVector(x, side * 0.33);
+            l.line(a, b, 0.065, 0x7afad4, fade * Math.sin(t * Math.PI));
+          }
         }
-        if (!cockpit) {
-          c.copy(pos).addScaledVector(Y, side ? -1.65 : 1.05);
-          l.arc(c, X, Z, 4.55 + 0.33 * side, 0.12, 0x4bffbb, fade, age * 2 + side * Math.PI, 4.8, 54, true);
-        }
-      }
       const beat = (age % 0.4) / 0.4;
       for (const u of pilots) {
         if (!u.alive || u.team !== playerTeam || u.pos.distanceToSquared(center) > 65 * 65) continue;
@@ -169,48 +169,42 @@ export class SkillSpectacle {
       for (const side of [-1, 1]) {
         for (let i = 0; i < 4; i++) {
           const t = (age * 2.4 + i * 0.25) % 1;
-          a.copy(pos).addScaledVector(x, side * (1.1 + 1.8*t)).addScaledVector(y, 0.55 - 1.4*t)
-            .addScaledVector(f, (cockpit ? 5 : -1) - 8*t);
-          b.copy(a).addScaledVector(f, -3.6).addScaledVector(x, side * 0.55);
-          l.line(a,b,0.065+0.12*(1-t),color,fade*(1-t));
+          a.copy(pos)
+            .addScaledVector(x, side * (1.1 + 1.8 * t))
+            .addScaledVector(y, 0.55 - 1.4 * t)
+            .addScaledVector(f, (cockpit ? 5 : -1) - 8 * t);
+          b.copy(a)
+            .addScaledVector(f, -3.6)
+            .addScaledVector(x, side * 0.55);
+          l.line(a, b, 0.065 + 0.12 * (1 - t), color, fade * (1 - t));
         }
       }
     } else if (kind === 'berserk') {
-      // Three swept pairs of tapered plasma sabres peel off the shoulders.
-      const spread = Math.min(1, 0.25 + age * 3);
-      c.copy(pos).addScaledVector(f, cockpit ? 10 : 1.25);
-      for (const side of [-1, 1])
-        for (let blade = 0; blade < 3; blade++) {
-          const lean = 0.58 - blade * 0.45 + 0.09 * Math.sin(age * 6 + blade);
-          for (let i = 0; i <= 26; i++) {
-            const t = i / 26,
-              r = 1.1 + t * (7.25 - blade * 0.72) * spread;
-            b.copy(c)
-              .addScaledVector(x, side * r)
-              .addScaledVector(y, lean * r - 1.55 * Math.sin(t * Math.PI))
-              .addScaledVector(f, 2.55 * t * t);
-            if (i) {
-              const w = 0.045 + 0.54 * Math.sin(t * Math.PI);
-              l.line(a, b, w, 0xff670e, 1.25 * fade);
-              l.line(a, b, w * 0.23, 0xffea74, fade);
-            }
-            a.copy(b);
-          }
+      // Overdrive ejects incandescent particles behind the two hot
+      // thrusters. In the cockpit only the outer edge of the wake is seen.
+      const surge = Math.exp(-age * 3.4);
+      for (const side of [-1, 1]) {
+        c.copy(pos)
+          .addScaledVector(x, side * 0.31)
+          .addScaledVector(y, -0.18)
+          .addScaledVector(f, -0.68);
+        for (let i = 0; i < 32; i++) {
+          const phase = (i * 0.618034 + age * (1.43 + (i % 7) * 0.13)) % 1;
+          const angle = i * 2.4;
+          const reach = (2.4 + (i % 5) * 0.61) * (1 + surge);
+          const spread = 0.36 + 0.29 * Math.sin(angle);
+          const run = reach * phase;
+          this.tangent
+            .copy(f)
+            .multiplyScalar(-0.76)
+            .addScaledVector(x, side * spread)
+            .addScaledVector(y, -0.61 + 0.33 * Math.cos(angle));
+          a.copy(c).addScaledVector(this.tangent, run);
+          if (cockpit) a.addScaledVector(x, side * 5).addScaledVector(f, 6.2);
+          b.copy(a).addScaledVector(this.tangent, 0.11 + 0.34 * (i % 3));
+          l.line(a, b, 0.023 + 0.022 * (1 - phase), i % 4 ? 0xff782d : 0xffedc6, fade * (1 - phase) * 1.36);
         }
-      for (let i = 0; i < 5; i++)
-        l.arc(
-          c,
-          x,
-          y,
-          5.8 + 0.65 * Math.sin(age * 4 + i),
-          0.17,
-          0xffac32,
-          fade,
-          age * 3 + (i * tau) / 5,
-          0.83,
-          16,
-          true,
-        );
+      }
     } else if (kind === 'jam') {
       // Jagged electromagnetic lobes continue to arc on disabled opponents.
       c.copy(pos).addScaledVector(f, cockpit ? 11 : 2);
@@ -224,7 +218,7 @@ export class SkillSpectacle {
             .addScaledVector(x, r * Math.cos(phi))
             .addScaledVector(y, r * Math.sin(phi))
             .addScaledVector(f, t * 12);
-          if (k) l.line(a, b, 0.22 * (1 - t) + 0.035, 0xc486ff, fade * (1 - t * 0.76));
+          if (k) l.line(a, b, 0.115 * (1 - t) + 0.026, 0xabbfff, fade * (1 - t * 0.76));
           a.copy(b);
         }
       }
@@ -236,7 +230,7 @@ export class SkillSpectacle {
               .addScaledVector(x, Math.cos(angle) * 2.2)
               .addScaledVector(y, Math.sin(angle) * 2.2)
               .addScaledVector(Y, 0.79 * Math.sin(j * 9 + Math.floor(age * 16)));
-            if (j) l.line(a, b, 0.24, 0xd181ff, fade);
+            if (j) l.line(a, b, 0.24, 0xb1a5ff, fade);
             a.copy(b);
           }
         }
@@ -247,7 +241,7 @@ export class SkillSpectacle {
         const a0 = (i * tau) / 8 + age * 0.24;
         this.tangent.set(Math.cos(a0), 0, Math.sin(a0));
         l.arc(pos, this.tangent, Y, 40 * ease, 0.32, 0x46cbff, 0.65 * fade, -1.2, 2.4, 28);
-        if (!cockpit) l.arc(pos, x, y, 4.95, 0.23, 0x7aefff, fade, a0, 0.55, 9);
+        if (!cockpit) l.arc(pos, x, y, 4.95, 0.095, 0xb6deff, fade, a0, 0.32, 9);
       }
     } else {
       // Gates follow the actual beam transform, including off-axis chase views.
@@ -256,8 +250,8 @@ export class SkillSpectacle {
         c.copy(beam.position).addScaledVector(f, d);
         const r = (i === 0 ? 6.6 : 12.6) + Math.sin(age * 6 - i) * 0.7;
         for (let j = 0; j < 6; j++) {
-          const theta = (j * tau) / 6 + age * (i % 2 ? 1 : -1);
-          l.arc(c, x, y, r, 0.56, 0xff335c, fade, theta, 0.89, 12);
+          const theta = (j * tau) / 6 + 0.08 * Math.sin(age * 2 + i);
+          l.arc(c, x, y, r, 0.29, 0xff6140, fade, theta, 0.41, 9);
           l.arc(c, x, y, r * 0.93, 0.19, 0xffce81, fade, theta, 0.43, 7);
         }
       }
@@ -270,7 +264,7 @@ export class SkillSpectacle {
             .addScaledVector(f, 240 * t)
             .addScaledVector(x, Math.cos(angle) * r)
             .addScaledVector(y, Math.sin(angle) * r);
-          if (i) l.line(a, b, 0.7, 0xff465a, fade);
+          if (i) l.line(a, b, 0.32, 0xff975f, fade);
           a.copy(b);
         }
     }

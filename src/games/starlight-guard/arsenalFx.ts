@@ -252,17 +252,23 @@ export class ArsenalFx {
     if (this.morphAge >= 0.67) return;
     const p = this.morphAge / 0.67;
     const power = Math.sin(Math.PI * p);
-    const r = 2 + 4.6 * (this.toShip ? p : 1 - p);
+    // Two banks of short vent trails follow the opening wing roots.
+    // Cockpit use keeps the hot gas outside the central reticle.
+    const spread = this.toShip ? p : 1 - p;
     this.tint.setHex(accent).lerp(this.hotColor, h * 0.44);
-    c.copy(origin).addScaledVector(f, cockpit ? 8 : 0);
-    for (let i = 0; i < 6; i++) {
-      const theta = (tau * i) / 6 + p * (this.toShip ? 2 : -2);
-      l.arc(c, x, y, r, 0.18, this.tint.getHex(), power, theta, 0.87, 20, true);
-      l.arc(c, x, y, r + 0.36, 0.063, 0xe6fbff, power, theta + 0.4, 0.42, 10);
-    }
-    if (!cockpit) {
-      c.addScaledVector(y, (this.toShip ? 1 : -1) * (p - 0.5) * 6);
-      l.arc(c, x, f, 4, 0.14, accent, power);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 12; i++) {
+        const travel = (p * 2 + i * 0.618) % 1;
+        a.copy(origin)
+          .addScaledVector(x, side * ((cockpit ? 4.9 : 0.54) + spread * 1.31 + travel * 0.89))
+          .addScaledVector(y, 0.38 - travel * (0.67 + i * 0.11))
+          .addScaledVector(f, (cockpit ? 5.8 : -0.52) - travel * 0.87);
+        b.copy(a)
+          .addScaledVector(f, -0.49)
+          .addScaledVector(x, side * 0.33)
+          .addScaledVector(y, -0.17);
+        l.line(a, b, 0.083, i % 4 ? this.tint.getHex() : 0xe6fbff, power * (1 - travel));
+      }
     }
   }
 }

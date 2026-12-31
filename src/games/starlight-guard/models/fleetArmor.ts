@@ -7,9 +7,9 @@ import type { UnitChassisId } from '../starlightTypes';
 const profiles = {
   'aegis-mk1': {
     kind: 'rescue',
-    hull: 0xe2f3fa,
-    insert: 0x295371,
-    stripe: 0x167c9f,
+    hull: 0xd1d5cd,
+    insert: 0x344551,
+    stripe: 0x268687,
     width: 1.1,
     leg: 1.07,
     span: 0.82,
@@ -18,9 +18,9 @@ const profiles = {
   },
   'zephyr-rx07': {
     kind: 'blade',
-    hull: 0x286376,
-    insert: 0x132638,
-    stripe: 0x20dab3,
+    hull: 0x6c8390,
+    insert: 0x242f39,
+    stripe: 0x168f9e,
     width: 0.9,
     leg: 0.91,
     span: 1.05,
@@ -29,9 +29,9 @@ const profiles = {
   },
   'valkyrie-vx42': {
     kind: 'scope',
-    hull: 0xbec5f0,
-    insert: 0x353060,
-    stripe: 0x7653e3,
+    hull: 0xa9b4c0,
+    insert: 0x313847,
+    stripe: 0x475d90,
     width: 0.95,
     leg: 0.94,
     span: 1.16,
@@ -40,9 +40,9 @@ const profiles = {
   },
   'titan-tn99': {
     kind: 'bastion',
-    hull: 0x526374,
-    insert: 0x252f3d,
-    stripe: 0xf59a28,
+    hull: 0x626963,
+    insert: 0x2b343d,
+    stripe: 0xc78226,
     width: 1.32,
     leg: 1.31,
     span: 0.78,
@@ -51,9 +51,9 @@ const profiles = {
   },
   'solaris-omega': {
     kind: 'prism',
-    hull: 0xfff2d6,
-    insert: 0x2d344e,
-    stripe: 0xe4a233,
+    hull: 0xded5be,
+    insert: 0x3a4149,
+    stripe: 0xb78745,
     width: 1.04,
     leg: 1.03,
     span: 1.02,
@@ -67,7 +67,7 @@ export function kit(id: UnitChassisId) {
 export type Kind = NonNullable<ReturnType<typeof kit>>['kind'];
 const axis = Math.PI / 2;
 
-function vent(a: Armor, x: number, y: number, z: number, w: number, n = 4) {
+function vent(a: Armor, x: number, y: number, z: number, w: number, n = 4, signal: Paint = 'heat') {
   a.plate(
     black,
     [
@@ -81,7 +81,7 @@ function vent(a: Armor, x: number, y: number, z: number, w: number, n = 4) {
   );
   for (let i = 0; i < n; i++)
     a.rod(
-      i === 0 ? 'heat' : slate,
+      i === 0 ? signal : slate,
       [x - w + 0.023, y - 0.06 + i * 0.04, z - 0.024],
       [x + w - 0.023, y - 0.06 + i * 0.04, z - 0.024],
       0.009,
@@ -183,10 +183,44 @@ export function cheek(a: Armor, k: Kind) {
     [0.194, -0.017, -0.185],
     [0, -0.86, 0],
   );
-  if (k === 'prism' || k === 'blade') {
-    const length = k === 'blade' ? 0.51 : 0.322;
+  if (k === 'blade') {
+    // A short antenna rail and jaw armour replace the broad swept crest.
     a.plate(
-      k === 'blade' ? trim : 0xe8b45b,
+      slate,
+      [
+        [-0.077, 0.045],
+        [0.142, 0.105],
+        [0.32, 0.184],
+        [0.306, 0.085],
+        [0.04, -0.049],
+      ],
+      0.054,
+      [0.237, 0.071, -0.09],
+      [0, -1.47, 0],
+    );
+    a.rod(black, [0.19, -0.066, -0.235], [0.122, -0.176, -0.311], 0.058, 0.04, 6);
+    a.plate(
+      pearl,
+      [
+        [-0.031, 0.027],
+        [0.12, 0.097],
+        [0.16, 0.024],
+        [0.075, -0.089],
+        [-0.014, -0.083],
+      ],
+      0.097,
+      [0.073, -0.117, -0.285],
+      [0, -0.39, 0],
+    );
+    if (!a.low) {
+      a.rod(slate, [0.204, 0.079, 0.068], [0.204, 0.407, 0.206], 0.019, 0.009, 6);
+      a.rod(0xc99b53, [0.204, 0.361, 0.186], [0.204, 0.395, 0.2], 0.014, 0.014, 6);
+      a.rod(0xbabdb8, [0.081, 0.229, -0.149], [0.08, 0.276, 0.071], 0.033, 0.044, 6);
+    }
+  } else if (k === 'prism') {
+    const length = 0.322;
+    a.plate(
+      0xe8b45b,
       [
         [-0.036, 0.016],
         [0.023, 0.193],
@@ -196,7 +230,7 @@ export function cheek(a: Armor, k: Kind) {
       ],
       0.034,
       [0.202, 0.073, -0.148],
-      [0, k === 'blade' ? -1.32 : -0.68, 0],
+      [0, -0.68, 0],
     );
     if (k === 'prism') a.rod(trim, [0.07, 0.1, -0.274], [0.134, 0.435, -0.142], 0.046, 0.006);
   }
@@ -685,6 +719,47 @@ export function shoulder(a: Armor, k: Kind) {
       a.rod(joint, [-0.112, 0.053, 0.244 * s], [-0.112, 0.053, 0.322 * s], 0.081, 0.063, 10);
       a.rod('light', [-0.112, 0.053, 0.32 * s], [-0.112, 0.053, 0.329 * s], 0.031);
     }
+    if (blade) {
+      a.plate(
+        pearl,
+        [
+          [0.113, 0.173],
+          [0.355, 0.376],
+          [0.481, 0.164],
+          [0.39, -0.18],
+          [0.279, -0.254],
+          [0.174, -0.076],
+        ],
+        0.449,
+        [0, 0, 0],
+        undefined,
+        0.025,
+      );
+      a.plate(
+        white,
+        [
+          [0.243, 0.275],
+          [0.441, 0.387],
+          [0.559, 0.156],
+          [0.458, -0.079],
+          [0.33, -0.053],
+        ],
+        0.361,
+      );
+      if (!a.low) {
+        vent(a, 0.118, 0.172, -0.321, 0.113, 4, 'light');
+        a.rod(0xc8cece, [0.349, 0.278, -0.216], [0.479, 0.154, -0.216], 0.024, 0.024, 6);
+        for (let i = 0; i < 3; i++)
+          a.rod(
+            0xe4a943,
+            [0.32 + i * 0.041, 0.033, -0.247],
+            [0.282 + i * 0.041, 0.099, -0.247],
+            0.011,
+            0.011,
+            5,
+          );
+      }
+    }
     if (prism)
       a.plate(
         0xf8da93,
@@ -811,6 +886,51 @@ export function shin(a: Armor, k: Kind) {
       [0.27, 0, 0],
     );
     a.rod(trim, [0, -0.391, -0.243], [0, -0.914, -0.16], 0.04, 0.009);
+    if (blade) {
+      a.plate(
+        white,
+        [
+          [-0.18, 0.073],
+          [-0.07, 0.154],
+          [0.103, 0.132],
+          [0.174, 0.032],
+          [0.107, -0.25],
+          [0.026, -0.38],
+          [-0.127, -0.251],
+        ],
+        0.118,
+        [0, -0.019, -0.238],
+        [0.23, 0, 0],
+      );
+      a.plate(
+        joint,
+        [
+          [-0.132, 0.067],
+          [0.112, 0.091],
+          [0.089, -0.283],
+          [0.041, -0.512],
+          [-0.084, -0.36],
+        ],
+        0.153,
+        [0, -0.364, 0.293],
+        [-0.19, 0, 0],
+      );
+      if (!a.low) {
+        a.rod(slate, [0.112, -0.18, 0.159], [0.126, -0.695, 0.246], 0.081, 0.067, 8);
+        a.rod(0xb8bdc3, [0.126, -0.65, 0.241], [0.112, -1.043, 0.129], 0.041, 0.039, 8);
+        a.rod(joint, [0.107, -0.979, 0.154], [0.117, -1.09, 0.126], 0.073, 0.073, 8);
+        a.rod(black, [-0.056, -0.123, -0.335], [0.053, -0.123, -0.335], 0.027, 0.027, 6);
+        for (let i = 0; i < 4; i++)
+          a.rod(
+            i === 1 ? trim : slate,
+            [-0.099, -0.39 - i * 0.066, 0.39 - i * 0.012],
+            [0.067, -0.39 - i * 0.066, 0.39 - i * 0.012],
+            0.019,
+            0.019,
+            5,
+          );
+      }
+    }
     if (!blade) a.band(trim, 0.159, 0.021, [0.21, -1.121, 0.022], [0, axis, 0]);
   } else if (k === 'rescue') {
     a.shell(
@@ -852,5 +972,67 @@ export function shin(a: Armor, k: Kind) {
       [0, 0, -0.249],
     );
     a.rod('light', [0.101, -0.06, -0.304], [0.135, 0.111, -0.304], 0.009);
+  }
+}
+
+// Load-bearing rails attach directly to the thorax, so the two vector
+// nozzles fold with the frame rather than being painted onto the wings.
+export function drivePack(a: Armor, k?: Kind) {
+  const tall = k === 'bastion' ? 0.82 : k === 'scope' ? 0.49 : 0.68;
+  for (const sign of [-1, 1]) {
+    const x = 0.36 * sign;
+    a.plate(
+      joint,
+      [
+        [-0.144, 0.18],
+        [-0.143, tall],
+        [0.08, tall + 0.043],
+        [0.161, tall - 0.065],
+        [0.137, -0.068],
+        [-0.118, -0.06],
+      ],
+      0.316,
+      [x, 0, 0.575],
+      undefined,
+      0.018,
+    );
+    a.rod(black, [x, 0.074, 0.627], [x, -0.16, 0.738], 0.119, 0.151, 8);
+    a.rod('heat', [x, -0.16, 0.738], [x, -0.174, 0.745], 0.112, 0.099, 8);
+    if (a.low) continue;
+    a.plate(
+      white,
+      [
+        [-0.13, 0.134],
+        [-0.083, tall],
+        [0.055, tall + 0.044],
+        [0.118, tall - 0.051],
+        [0.12, 0.157],
+        [0.047, 0.086],
+      ],
+      0.069,
+      [x, 0, 0.757],
+      undefined,
+      0.014,
+    );
+    a.plate(
+      black,
+      [
+        [-0.084, 0.228],
+        [-0.084, tall - 0.05],
+        [0.081, tall - 0.09],
+        [0.081, 0.216],
+      ],
+      0.017,
+      [x, 0, 0.802],
+    );
+    for (let i = 0; i < 5; i++) {
+      const y = 0.25 + (i * (tall - 0.37)) / 4;
+      a.rod(i === 0 ? 'heat' : slate, [x - 0.073, y, 0.823], [x + 0.073, y - 0.018, 0.823], 0.016, 0.016, 5);
+    }
+    a.rod(0xab7441, [x - 0.122 * sign, 0.073, 0.711], [x - 0.151 * sign, 0.519, 0.74], 0.022, 0.022, 6);
+    a.rod(0x9ca8aa, [x, 0.046, 0.64], [x, -0.046, 0.684], 0.137, 0.139, 8);
+    a.rod(slate, [x, -0.121, 0.718], [x, -0.151, 0.735], 0.158, 0.16, 8);
+    for (const y of [0.1, 0.155])
+      a.rod(0xe1a449, [x - 0.049, y, 0.808], [x + 0.056, y + 0.025, 0.808], 0.013, 0.013, 5);
   }
 }

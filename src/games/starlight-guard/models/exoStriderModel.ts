@@ -1,3 +1,4 @@
+import { plateMap } from '../plating';
 import * as T from 'three';
 import { SwordMotion } from './swordMotion';
 import type { StarlightTexturePack, TransformableUnitRig } from '../starlightModels';
@@ -44,7 +45,8 @@ export function buildFleetUnit(
         [trim, kit.stripe],
       ])
     : undefined;
-  const cold = new T.Color(red ? 0xff4927 : kit ? spec.glowColor : 0x00eaf8);
+  const cold = new T.Color(red ? 0xff4927 : kit ? spec.glowColor : 0x53caf6);
+  cold.lerp(new T.Color(0xf0f5ff), 0.12);
   const hot = new T.Color(0xff4719),
     coolant = new T.Color(0xe0fcff);
   const lamp = () => new T.MeshBasicMaterial({ color: cold, toneMapped: false });
@@ -53,11 +55,12 @@ export function buildFleetUnit(
   const finishes: Finishes = {
     shell: new T.MeshStandardMaterial({
       vertexColors: true,
-      color: red ? 0xb2b8c7 : 0xffffff,
-      metalness: 0.27,
-      roughness: 0.43,
+      color: red ? 0xe0dbd7 : 0xffffff,
+      map: hero ? plateMap : null,
+      metalness: 0.48,
+      roughness: 0.365,
     }),
-    metal: new T.MeshStandardMaterial({ color: 0x475767, metalness: 0.74, roughness: 0.285 }),
+    metal: new T.MeshStandardMaterial({ color: 0x79838b, metalness: 0.74, roughness: 0.285 }),
     glass: new T.MeshPhysicalMaterial({
       color: red ? 0x260d14 : 0x041122,
       metalness: 0.38,
@@ -88,7 +91,11 @@ export function buildFleetUnit(
     parent.add(jet);
     return jet;
   }
-  const torso = part(body, 'torso', k ? (a) => fleet.chest(a, k) : parts.torso);
+  const torso = part(body, 'torso', (a) => {
+    if (k) fleet.chest(a, k);
+    else parts.torso(a);
+    fleet.drivePack(a, k);
+  });
   torso.scale.x = wide;
   const head = part(body, 'helmet', k ? (a) => fleet.helm(a, k) : parts.helmet);
   head.position.set(0, 1.015, -0.081);
@@ -140,7 +147,7 @@ export function buildFleetUnit(
     );
     knee.position.set(0, -1.013, 0);
     const ankleJet = plume(knee, 0, -1.405, 0.202);
-    const backJet = plume(half, 0.39 * wide, -0.083, 0.412);
+    const backJet = plume(half, 0.36 * wide, -0.16, 0.738);
     const wing = part(detail, 'swing wing', k ? (a) => systems.wing(a, k) : parts.wing);
     const engine = part(ship, 'engine', k ? (a) => systems.engine(a, k) : parts.nacelle);
     engine.scale.x = side;
@@ -169,12 +176,13 @@ export function buildFleetUnit(
       .copy(cold)
       .lerp(hot, smoothstep(barrel, 0.2, 1))
       .lerp(coolant, vent);
-    if (raging) weapon.color.setHex(0xffb329);
+    if (raging) weapon.color.setHex(0xffdb9a);
     heat.color
       .copy(cold)
       .lerp(hot, smoothstep(hull, 0.32, 0.95))
       .lerp(coolant, vent);
-    plumeMat.color.copy(heat.color);
+    if (raging) heat.color.setHex(0xff8032);
+    plumeMat.color.copy(heat.color).lerp(coolant, raging ? 0.19 : 0.38);
   };
   // Work in pivot space, even when the pilot root is hidden in first person.
   // Both weapons follow the actual articulated tips instead of fixed offsets.
@@ -268,6 +276,11 @@ export function buildFleetUnit(
           side * (1 - open) * (k === 'prism' ? 0.091 : k === 'blade' ? 0.214 : k === 'scope' ? -0.297 : -0.097);
         if (k === 'prism') wing.rotation.z += side * 0.055 * Math.sin(elapsed * 2) * (1 - open);
       }
+      // Offset the legs against the main thrust axis. Keep the weapon
+      // chain independent and blend back to the original flight fold.
+      const brace = (1 - tuck) * (k === 'blade' ? 1 : 0.6);
+      leg.rotation.x += brace * (0.23 + side * 0.17);
+      knee.rotation.x -= brace * (0.36 + side * 0.14);
       sword?.limb(side, arm, elbow, mount, leg, knee, wing);
       // Deploy the appropriate hardware instead of sharing one casting pose.
       if (casting) {
@@ -292,7 +305,8 @@ export function buildFleetUnit(
         }
       }
       ankleJet.scale.set(0.071, 0.98 * power, 0.071);
-      backJet.scale.set(0.092, power * 0.73, 0.092);
+      backJet.rotation.x = -0.46;
+      backJet.scale.set(0.118, power * 0.87 + (raging ? 1.68 : 0.13), 0.118);
       afterburner.scale.set(0.167, 1.114 * power + 0.345, 0.167);
       const blend = smoothstep(t, 0.29, 0.72);
       tip(muzzle.position, port).lerp(tip(otherTip, cannon), blend);
