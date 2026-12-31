@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { STARLIGHT_MATCH_DEFAULTS } from '../shared/starlightProtocol.ts';
 import { WebSocketServer, WebSocket } from 'ws';
 import type {
   AiDifficulty,
@@ -267,10 +268,10 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
         meta.droppedSnapshots += 1;
         return;
       }
-      const key = team + (meta.compactV1 ? '-v1' : '');
+      const key = team + (rec.sim.canReadRoutes(pid) ? '-recon' : '') + (meta.compactV1 ? '-v1' : '');
       let payload = payloads.get(key);
       if (!payload) {
-        const snapshot = rec.sim.getSnapshotForTeam(team);
+        const snapshot = rec.sim.getSnapshotForPlayer(pid);
         const message: StarlightServerMessage = meta.compactV1
           ? { type: 'frame_v1', snapshot: packSnapshot(snapshot) }
           : { type: 'snapshot', snapshot };
@@ -471,7 +472,7 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
           roomId,
           reconnected,
           isHost: rec.hostPlayerId === player.id,
-          snapshot: rec.sim.getSnapshotForTeam(player.team),
+          snapshot: rec.sim.getSnapshotForPlayer(player.id),
         });
         return;
       }
@@ -616,7 +617,7 @@ export function attachStarlightServer(app: Express): StarlightServerHandle {
 
   // Authoritative 30Hz simulation tick & 30Hz snapshot broadcast for ultra-smooth combat sync
   const SERVER_TICK_MS = 33;
-  const SERVER_STEP_DT = 1 / 30;
+  const SERVER_STEP_DT = 1 / STARLIGHT_MATCH_DEFAULTS.tickHz;
   const tickInterval = setInterval(() => {
     const now = Date.now();
     if (now - lastCpuWallMs >= 1000) {

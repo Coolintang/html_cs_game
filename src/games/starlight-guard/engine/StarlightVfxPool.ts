@@ -9,6 +9,7 @@ interface BurstEffect {
 }
 
 interface BeamStreakEffect {
+  reach?: number;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   age: number;
@@ -32,6 +33,7 @@ export class StarlightVfxPool {
   private readonly flareTexture: THREE.Texture;
   private readonly beamUnitGeo: THREE.CylinderGeometry;
   private readonly debrisGeo: THREE.DodecahedronGeometry;
+  private readonly arc = new THREE.RingGeometry(0.92,1,36,1,Math.PI/4,Math.PI/2).rotateX(-Math.PI/2);
   private bursts: BurstEffect[] = [];
   private beamStreaks: BeamStreakEffect[] = [];
   private debrisChunks: DebrisChunk[] = [];
@@ -58,6 +60,19 @@ export class StarlightVfxPool {
     mesh.scale.setScalar(0.35);
     this.scene.add(mesh);
     this.bursts.push({ mesh, mat, age: 0, maxAge, maxScale });
+  }
+
+  slash(origin: THREE.Vector3, dir: THREE.Vector3, left: boolean, color: number, reach: number) {
+    const mat = new THREE.MeshBasicMaterial({
+      color, transparent:true, depthWrite:false, side:THREE.DoubleSide, blending:THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this.arc,mat);
+    mesh.position.copy(origin);
+    mesh.rotation.set(Math.asin(THREE.MathUtils.clamp(dir.y,-1,1)),Math.atan2(-dir.x,-dir.z),
+      left ? -0.35 : 0.35,'YXZ');
+    mesh.scale.setScalar(reach*0.48);
+    this.scene.add(mesh);
+    this.beamStreaks.push({mesh,mat,age:0,maxAge:0.18,reach});
   }
 
   spawnBeamStreak(
@@ -128,6 +143,7 @@ export class StarlightVfxPool {
         continue;
       }
       const p = b.age / b.maxAge;
+      if (b.reach) b.mesh.scale.setScalar(b.reach*(1-0.52*(1-p)**3));
       b.mat.opacity = (1 - p) * 0.92;
     }
 
@@ -186,6 +202,7 @@ export class StarlightVfxPool {
 
   dispose(): void {
     this.clear();
+    this.arc.dispose();
     this.beamUnitGeo.dispose();
     this.debrisGeo.dispose();
   }

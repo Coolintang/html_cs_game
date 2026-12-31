@@ -1,7 +1,7 @@
 import { FrontierArt } from './frontierArt';
 import { FRONTIER } from '../../shared/starlight/frontier';
 import { flightGuide } from './navigation';
-import { advanceFlight, boostLocked, type FlightInput } from '../../shared/starlight/flightMotion';
+import { advanceFlight, boostLocked, flightEnergy, type FlightInput } from '../../shared/starlight/flightMotion';
 import { traitLabels, traits } from '../../shared/starlight/roleTraits';
 import { EnergyLines } from './energyLines';
 import { ArsenalFx, crescent, type ShotKind as ProjectileVisualKind } from './arsenalFx';
@@ -42,6 +42,7 @@ import {
   type UnitSkillKind,
 } from './starlightTypes';
 import {
+  activeWeapon, shotInterval, startingFrames,
   STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
   VENT_COOLDOWN_SEC,
@@ -250,6 +251,8 @@ export class StarlightEngine {
   private cameraRecoil = 0;
   private altMuzzle = false;
   private shotCounter = 0;
+  // Keep the burst phase correct even when several shots are in flight.
+  private readonly pendingShots = new Set<number>();
   private propulsionSpool = 0;
   private wasBoosting = false;
   private respawnTimer = 0;
@@ -445,6 +448,7 @@ export class StarlightEngine {
       onHitConfirm: (receipt) => this.handleHitConfirm(receipt),
       onStatusChange: (status, reconnected) => {
         this.connectionStatus = status;
+        this.pendingShots.clear();
         if (status === 'online' || status === 'local_fallback') {
           this.simSnap = null;
           this.resetTimeline(!reconnected);
@@ -483,6 +487,7 @@ export class StarlightEngine {
             out_of_range: '目标超出有效距离',
             repair_cooldown: '纳米维修冷却中',
           };
+          if (action === 'select_unit') this.pendingUnitId = null;
           if (action === 'join') {
             this.joinError = msgMap[reason] ?? reason;
             this.net.dispose();
@@ -595,6 +600,7 @@ export class StarlightEngine {
   }
 
   private handleHitConfirm(receipt: HitConfirmNet): void {
+    if (receipt.reason) this.pendingShots.delete(receipt.shotSeq);
     if (!receipt.hit) return;
     if (receipt.trait || receipt.guarded) {
       this.traitMessage = [
@@ -654,17 +660,6 @@ export class StarlightEngine {
       const bonus = receipt.creditsAwarded > 0 ? ` +${receipt.creditsAwarded} 积分` : '';
       this.killBanner = `击毁${tag}${bonus}`;
       this.killBannerTimer = 2.4;
-      if (receipt.targetKind === 'ai' || receipt.targetKind === 'player') {
-        this.totalScore += Math.max(50, receipt.creditsAwarded);
-        if (this.totalScore > this.bestScore) {
-          this.bestScore = this.totalScore;
-          try {
-            localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
-          } catch {
-            // ignore
-          }
-        }
-      }
     }
   }
 
@@ -672,6 +667,7 @@ export class StarlightEngine {
     this.convoy.resetTimeline();
     this.hasSyncedSpawn = false;
     this.pendingVent = false;
+    this.pendingUnitId = null;
     this.pendingTransformTarget = null;
     this.pendingTransformUntil = 0;
     this.ventAckSeq = 0;
@@ -720,12 +716,13 @@ export class StarlightEngine {
         }
         if (_v1.distanceToSquared(this.playerPos) > 650 ** 2 && _v2.distanceToSquared(this.playerPos) > 650 ** 2) continue;
         const cannon = snap.batteries.some(b => b.id === shot.shooterId);
-        this.spawnBeamStreak(_v1, _v2, cannon ? 0xffae55 : beamCol, cannon ? 0.58 : 0.24, 0.16);
+        if (!shot.blade) this.spawnBeamStreak(_v1, _v2, cannon ? 0xffae55 : beamCol, cannon ? 0.58 : 0.24, 0.16);
         _v3.copy(_v2).sub(_v1);
         const segLen = _v3.length();
         if (segLen > 1) {
           _v3.divideScalar(segLen);
-          this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
+          if (shot.blade) this.vfx.slash(_v1,_v3,shot.id % 2 === 0,beamCol,traits.bladeReach);
+          else this.spawnProjectile(_v1, _v3, 240, 0, shot.team, false, '', 'bolt');
         }
         if (shot.hit && shot.targetKind === 'player' && shot.targetId === this.net.playerId) {
           lastAttackerOrigin = this._vAttackerScratch.set(shot.from.x, shot.from.y, shot.from.z);
@@ -884,13 +881,16 @@ export class StarlightEngine {
       // Sync authoritative vitals, ammo, dual-heat, skill, unit & module
       const nowPerf = performance.now();
       if (this.pendingUnitId && me.unitId === this.pendingUnitId) {
+        this.audio.playPurchase();
+        this.pushFeed(`已换装 ${getUnitSpec(me.unitId).code} · 余额 ${me.credits}`, 'cyan');
         this.pendingUnitId = null;
-        this.pendingUnitUntil = 0;
       }
-      const awaitingUnitAck = this.pendingUnitId !== null && nowPerf < this.pendingUnitUntil;
-      if (!awaitingUnitAck && me.unitId !== this.chassisId) {
+      if (me.unitId !== this.chassisId) {
         this.chassisId = me.unitId;
-        if (!this.ownedUnits.includes(me.unitId)) this.ownedUnits = [...this.ownedUnits, me.unitId];
+        this.pendingShots.clear();
+        this.traitUntil = this.skillActiveTimer = 0;
+        this.skillActiveKind = null;
+        this.orbitalBeamGroup.visible = false;
         this.buildPlayerRig(me.unitId);
       }
       this.moduleId = me.moduleId;
@@ -898,6 +898,20 @@ export class StarlightEngine {
       this.maxHp = me.maxHp;
       this.shield = me.shield;
       this.maxShield = me.maxShield;
+      if (me.energy !== undefined) {
+        let predicted = me.energy;
+        for (const {seq,dt,input} of this.predictedHistory) {
+          if (seq <= me.lastProcessedSeq || input.unitId !== me.unitId) continue;
+          const moving = Math.hypot(input.moveX,input.moveY,input.moveZ)>0.05;
+          predicted = flightEnergy(predicted,me.unitId,input.form,input.boost,moving,input.overdrive,dt);
+        }
+        // Never chase rounding noise near the 1/24 energy hysteresis boundaries.
+        if (Math.abs(predicted-this.energy)>5) this.energy = predicted;
+      }
+      for (const seq of this.pendingShots) {
+        if (seq <= (me.lastShotSeq ?? 0) || !me.alive || me.reloadingUntil > snap.matchTime)
+          this.pendingShots.delete(seq);
+      }
       this.ammo = me.ammo;
       this.maxAmmo = me.maxAmmo;
       if (me.reloadingUntil > 0 || nowPerf >= this.pendingReloadUntilPerf) {
@@ -943,14 +957,8 @@ export class StarlightEngine {
       this.aceKills = me.stats.aiMechKills ?? 0;
       this.captures = me.stats.captures;
       this.deaths = me.stats.deaths;
-      this.totalScore = Math.max(
-        this.totalScore,
-        me.stats.kills * 120 +
-          me.stats.captures * 150 +
-          Math.round(me.stats.escortSec * 8) +
-          me.stats.interceptions * 220 +
-          me.stats.missionsCompleted * 180,
-      );
+      this.totalScore = me.earnedCredits ?? me.credits;
+      if (me.ownedUnits) this.ownedUnits = me.ownedUnits;
       if (this.totalScore > this.bestScore) {
         this.bestScore = this.totalScore;
         try {
@@ -1260,9 +1268,8 @@ export class StarlightEngine {
     this.structuresDestroyed = 0;
     this.captures = 0;
     this.deaths = 0;
-    this.ownedUnits = ['aegis-mk1', 'exoskeleton-ex09'];
+    this.ownedUnits = startingFrames(initialUnit);
     this.chassisId = initialUnit;
-    if (!this.ownedUnits.includes(initialUnit)) this.ownedUnits.push(initialUnit);
     this.warpSeq = 0;
     this.form = 'mecha';
     this.flightForm = 'mecha';
@@ -1296,6 +1303,7 @@ export class StarlightEngine {
     this.lastKnownAlive = true;
     this.simSnap = null;
     this.shotCounter = 0;
+    this.pendingShots.clear();
     this.cameraRecoil = 0;
     this.skillKills = 0;
     this.skillActiveTimer = 0;
@@ -1429,7 +1437,7 @@ export class StarlightEngine {
     this.transformPhase = 'entering';
     this.transformTimer = stats.transformDuration;
     this.transformCooldown = stats.transformCooldown;
-    const heatAdd = role === 'skirmisher' ? 8 : 14;
+    const heatAdd = role === 'skirmisher' || role === 'melee' ? 8 : 14;
     this.chassisHeat = Math.min(100, this.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[this.moduleId].heatGenMult);
     if (this.chassisHeat >= 100) this.chassisOverheated = true;
     this.net.sendTransform(nextForm);
@@ -1516,26 +1524,12 @@ export class StarlightEngine {
     if (!alreadyOwned && this.credits < spec.cost) {
       return { ok: false, message: `积分不足，还差 ${spec.cost - this.credits} 积分` };
     }
-    if (!alreadyOwned) {
-      this.ownedUnits = [...this.ownedUnits, targetId];
-      this.audio.playPurchase();
-    } else {
-      this.audio.playTransform(true);
-    }
-
-    this.traitUntil = 0;
-    this.chassisId = targetId;
+    if (this.pendingUnitId && performance.now() < this.pendingUnitUntil)
+      return { ok: false, message: '换装确认中' };
     this.pendingUnitId = targetId;
     this.pendingUnitUntil = performance.now() + 2400;
-    this.skillActiveTimer = 0;
-    this.skillActiveKind = null;
-    this.orbitalBeamGroup.visible = false;
-    this.buildPlayerRig(targetId);
-    this.playerRig.root.visible = this.respawnTimer <= 0 && this.cameraMode === 'third';
     this.net.sendUnitSelect(targetId, this.moduleId);
-    this.pushFeed(`已切换驾驶 ${spec.code} ${spec.name}`, 'cyan');
-    this.emitHud();
-    return { ok: true, message: `已装备 ${spec.code} ${spec.name}` };
+    return { ok: true, message: `已请求换装 ${spec.code}` };
   }
 
   public requestPointerLock(): void {
@@ -1753,36 +1747,9 @@ export class StarlightEngine {
     this.killFeed = [{ id: this.feedSeq++, text, accent, scope }, ...this.killFeed].slice(0, 12);
   }
 
-  private addScoreAndCredits(points: number): void {
-    this.credits += points;
-    this.totalScore += points;
-    if (this.totalScore > this.bestScore) {
-      this.bestScore = this.totalScore;
-      try {
-        localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
-      } catch {
-        // ignore
-      }
-    }
-  }
-
   private spawnBurst(pos: THREE.Vector3, colorHex: number, maxScale: number, maxAge = 0.45): void {
     this.fx.burst(pos, colorHex, maxScale);
     this.vfx.spawnBurst(pos, colorHex, maxScale, maxAge);
-  }
-
-  private gainSkillCharge(amount: number): void {
-    if (this.skillActiveTimer > 0) return;
-    const spec = getUnitSpec(this.chassisId);
-    const req = spec.skill.killsRequired;
-    const wasReady = this.skillKills >= req;
-    this.skillKills = Math.min(req, this.skillKills + amount);
-    if (!wasReady && this.skillKills >= req) {
-      this.audio.playPurchase();
-      this.killBanner = `技能已就绪！按 F 释放「${spec.skill.name}」`;
-      this.killBannerTimer = 2.8;
-      this.pushFeed(`技能充能完毕：按 F 释放「${spec.skill.name}」[${spec.skill.tag}]`, 'gold');
-    }
   }
 
   private spawnBeamStreak(
@@ -1830,7 +1797,7 @@ export class StarlightEngine {
     }
     slot.pierce = kind === 'blade';
     slot.hitRadius = kind === 'blade' ? 3.1 : ownerIsPlayer ? 1.25 : 0.45;
-    slot.life = kind === 'blade' ? 1.15 : 1.95;
+    slot.life = ownerIsPlayer ? activeWeapon(this.chassisId,this.flightForm).maxRange / speed : 1.95;
 
     if (kind === 'blade') {
       slot.mesh.geometry = this.projGeoBlade;
@@ -2047,13 +2014,7 @@ export class StarlightEngine {
     }
 
     // Energy management for Shift starlight warp afterburner
-    if (berserkActive) {
-      this.energy = this.maxEnergy;
-    } else if (wantBoost) {
-      this.energy = Math.max(0, this.energy - dt * (this.flightForm === 'ship' ? 18 : 28));
-    } else {
-      this.energy = Math.min(this.maxEnergy, this.energy + dt * (isThrusting ? 16 : 26));
-    }
+    this.energy = flightEnergy(this.energy,this.chassisId,this.flightForm,wantBoost,isThrusting,berserkActive,dt);
 
     // Compute camera-aligned 3D basis vectors
     _e1.set(this.playerPitch, this.playerYaw, 0, 'YXZ');
@@ -2228,12 +2189,12 @@ export class StarlightEngine {
     const isReloading = this.reloadingUntil > simTime;
     const wantsFire =
       (this.firing || this.touchFire) && !this.shopOpen && this.phase === 'playing';
-    if (wantsFire && !this.overheated && !isReloading && this.fireCooldown <= 0) {
-      const wpnSpec = STARLIGHT_WEAPONS[this.chassisId];
-      const serverInterval =
-        wpnSpec.fireIntervalSec * (this.form === 'ship' ? 0.78 : 1.0) * (berserkActive ? 0.75 : 1.0);
-      this.fireCooldown = Math.max(serverInterval, 1 / (spec.baseFireRate * mod.fireRateMult * (berserkActive ? 1.55 : 1.0)));
-      const dmg = spec.baseDamage * mod.damageMult * (berserkActive ? 1.45 : 1.0);
+    const ammoBefore = this.ammo - this.pendingShots.size;
+    if (wantsFire && ammoBefore > 0 && !this.overheated && !isReloading && this.fireCooldown <= 0) {
+      const wpnSpec = activeWeapon(this.chassisId,this.flightForm);
+      const blade = this.chassisId === 'zephyr-rx07' && this.flightForm === 'mecha';
+      this.fireCooldown = shotInterval(wpnSpec, this.flightForm, berserkActive, ammoBefore);
+      const dmg = wpnSpec.damage * mod.damageMult * (berserkActive ? 1.25 : 1.0);
       const spread = spec.spreadRad * mod.spreadMult;
       this.shotCounter += 1;
 
@@ -2323,9 +2284,14 @@ export class StarlightEngine {
       this.playerRig.root.updateMatrixWorld(true);
 
       // Submit authoritative fire_shot intent (server computes ray-sphere hit, damage, ammo, heat & credits)
-      const shotDir = _v3.copy(_v1).sub(this.playerPos).normalize();
+      const shotDir = blade ? _v3.copy(_vForward) : _v3.copy(_v1).sub(this.playerPos).normalize();
+      if (blade) {
+        targetHintId = undefined;
+        targetHintKind = undefined;
+      }
+      this.pendingShots.add(++this.shotSeq);
       this.net.sendFireShot({
-        shotSeq: ++this.shotSeq,
+        shotSeq: this.shotSeq,
         weaponId: wpnSpec.weaponId,
         inputSeq: this.inputSeq,
         aimDir: { x: shotDir.x, y: shotDir.y, z: shotDir.z },
@@ -2348,7 +2314,7 @@ export class StarlightEngine {
         _v3.normalize();
         this.spawnProjectile(_v2, _v3, shotSpeed, shotDmg, this.playerTeam, true, this.playerName, kind);
         if (drawBeamColor !== undefined) {
-          const beamEnd = _v2.clone().addScaledVector(_v3, Math.min(aimDist, 165));
+          const beamEnd = _v2.clone().addScaledVector(_v3, Math.min(aimDist, wpnSpec.maxRange));
           this.spawnBeamStreak(_v2, beamEnd, drawBeamColor, kind === 'prism' ? 0.105 : 0.095, 0.085);
         }
       };
@@ -2358,12 +2324,22 @@ export class StarlightEngine {
       let flashColor = 0x7cdfff;
 
       if (style === 'blade_smg') {
-        isBladeWaveShot = berserkActive || this.shotCounter % 3 === 0;
         const node = this.altMuzzle ? this.playerRig.muzzleLeft : this.playerRig.muzzleRight;
         this.altMuzzle = !this.altMuzzle;
-        if (isBladeWaveShot) {
+        if (blade) {
+          isBladeWaveShot = true;
           flashColor = berserkActive ? 0xfbbf24 : 0x5efce8;
-          fireFromNode(node, 'blade', dmg * 1.45, spec.projectileSpeed * 0.92);
+          node.getWorldPosition(_v2);
+          this.vfx.slash(this.playerPos,_vForward,this.altMuzzle,flashColor,traits.bladeReach);
+          // Local scenery uses the same cone instead of spawning an unbounded bolt.
+          for (const item of this.arena.destructibles) {
+            if (!item.alive || item.team === this.playerTeam) continue;
+            _v3.copy(item.position).sub(this.playerPos);
+            if (_v3.length() <= traits.bladeReach && _v3.normalize().dot(_vForward) >= traits.bladeCos) {
+              this.damageStructure(item,dmg,true);
+              break;
+            }
+          }
         } else {
           flashColor = 0x38f8d4;
           fireFromNode(node, 'bolt', dmg, spec.projectileSpeed);
@@ -2407,7 +2383,7 @@ export class StarlightEngine {
         );
       } else if (style === 'rail_carbine') {
         flashColor = berserkActive ? 0x67e8f9 : 0x22d3ee;
-        const arcPulse = berserkActive || this.shotCounter % 3 === 0;
+        const arcPulse = berserkActive || (wpnSpec.ammoCapacity - ammoBefore + 1) % 3 === 0;
         if (this.form === 'ship' || arcPulse) {
           fireFromNode(
             this.playerRig.muzzleRight,
@@ -2453,7 +2429,7 @@ export class StarlightEngine {
       this.muzzleLight.position.copy(_v2);
       this.muzzleLight.intensity = 44;
       this.recoil = 1;
-      this.cameraRecoil = Math.min(1, this.cameraRecoil + (style === 'gatling_shield' ? 0.52 : 0.36));
+      this.cameraRecoil = Math.min(1, this.cameraRecoil + (blade ? 0.12 : style === 'gatling_shield' ? 0.35 : 0.36));
 
       const heatGain = wpnSpec.heatPerShot * moduleSpec.heatGenMult;
       this.weaponHeat = Math.min(100, this.weaponHeat + heatGain);
@@ -2559,21 +2535,19 @@ export class StarlightEngine {
 
       if (fromPlayer) {
         this.audio.playHitMarker(true, true);
-        this.addScoreAndCredits(75);
-        this.gainSkillCharge(1);
         if (s.kind === 'supply_buoy') {
           this.hp = Math.min(this.maxHp, this.hp + 40);
           this.shield = Math.min(this.maxShield, this.shield + 75);
           this.energy = Math.min(this.maxEnergy, this.energy + 60);
-          this.killBanner = `摧毁中立补给仓 +75 积分 · 装甲护盾能量补给`;
+          this.killBanner = `摧毁中立补给仓 · 装甲护盾能量补给`;
           this.pushFeed(
-            `${this.playerName} 摧毁「${s.name}」获得补给 (+75 积分，${s.respawnDuration}秒后重新刷新)`,
+            `${this.playerName} 摧毁「${s.name}」获得补给 (${s.respawnDuration}秒后重新刷新)`,
             'gold',
           );
         } else {
           this.shield = Math.min(this.maxShield, this.shield + 25);
-          this.killBanner = `摧毁浮空设施「${s.name}」 +75 积分`;
-          this.pushFeed(`${this.playerName} 摧毁了浮空设施「${s.name}」(+75 积分)`, 'gold');
+          this.killBanner = `摧毁浮空设施「${s.name}」`;
+          this.pushFeed(`${this.playerName} 摧毁了浮空设施「${s.name}」`, 'gold');
         }
         this.killBannerTimer = 2.4;
       }

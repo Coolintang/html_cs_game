@@ -1,7 +1,7 @@
 import React from 'react';
-import type { TeamId, UnitChassisId } from '../starlightTypes';
+import { getUnitSpec, type TeamId, type UnitChassisId } from '../starlightTypes';
 import {
-  STARLIGHT_MECHA_MODULES,
+  STARLIGHT_WEAPONS, STARLIGHT_MECHA_MODULES,
   type AiDifficulty,
   type MechaModuleId,
   type QualityTier,
@@ -211,7 +211,7 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
               </div>
               <div>
                 <label htmlFor="sg-room-input" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  联机战区房间号（每方 5 名驾驶员 + 12 架 AI）
+                  联机战区房间号（每方最多 5 人 + 6 架 AI 机甲 + 16 名驻防小兵）
                 </label>
                 <input
                   id="sg-room-input"
@@ -290,14 +290,19 @@ export const SetupLobbyOverlay: React.FC<SetupLobbyOverlayProps> = ({
               出击机甲
               <select value={initialUnit} className="bg-slate-950 text-cyan-200 border border-sky-700 px-2 py-2"
                 onChange={e => onUnit(e.target.value as UnitChassisId)}>
-                <option value="zephyr-rx07">近战 · RX-07 双刃 / 快速夺站与拾取</option>
+                <option value="zephyr-rx07">近战 · RX-07 双刃 / 战甲只近斩</option>
                 <option value="exoskeleton-ex09">远程 · EX-09 卡宾 / 中距离截击</option>
                 <option value="solaris-omega">远程 · Ω 重炮 / 击破运输线</option>
                 <option value="titan-tn99">防御 · TN-99 盾域 / 保护编队</option>
                 <option value="aegis-mk1">救援 · MK-I 中继 / 随队修复</option>
-                <option value="valkyrie-vx42">侦察 · VX-42 扫描 / J 部署虫洞</option>
+                <option value="valkyrie-vx42">侦察 · VX-42 敌航线 / J 虫洞</option>
               </select>
-              <span>G 返航 · J 从母港或己方站增援</span>
+              <span>首台免费 · G 返航 · J 增援</span>
+              <span className="w-full text-cyan-200">
+                {STARLIGHT_WEAPONS[initialUnit].label}　{STARLIGHT_WEAPONS[initialUnit].maxRange} m · 基础伤害 {STARLIGHT_WEAPONS[initialUnit].damage}
+               　· 装甲 {getUnitSpec(initialUnit).maxHp} · 基础盾 {getUnitSpec(initialUnit).maxShield} · 动力 {getUnitSpec(initialUnit).energyCapacity}
+              </span>
+              <span className="w-full">{getUnitSpec(initialUnit).loadoutLabel}</span>
               <span className="w-full text-amber-200">拾取货箱会公开位置并锁定跃迁。飞回母港或己方安全站，停留 2 秒交付。</span>
             </label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

@@ -1,11 +1,10 @@
 import {
-  STARLIGHT_MATCH_DEFAULTS,
+  REWARDS, STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
   type ResourceStationNet,
   type StarlightTeam,
 } from '../starlightProtocol.ts';
 import {
-  buildConvoyRoute,
   type InternalPlayer,
   type InternalShuttle,
   type StarlightSimContext,
@@ -110,7 +109,7 @@ function completeStationCapture(
 
   for (const p of capturers) {
     p.stats.captures += 1;
-    p.credits += 120;
+    p.credits += REWARDS.capture;
     p.skillCharge = clamp(p.skillCharge + 25, 0, 100);
   }
   checkMissionProgressOnCapture(ctx, newOwner, st, capturers);
@@ -129,7 +128,7 @@ function spawnLoadingShuttle(ctx: StarlightSimContext, st: ResourceStationNet): 
   st.loadProgress = 0;
   st.state = 'loading';
 
-  const route = buildConvoyRoute(st.id, st.owner);
+  const route = ctx.convoyRoute(st.id, st.owner);
   const id = `shuttle-${st.id}-${ctx.nextSeq()}`;
   const sh: InternalShuttle = {
     id,
@@ -144,6 +143,8 @@ function spawnLoadingShuttle(ctx: StarlightSimContext, st: ResourceStationNet): 
     maxShield: 200,
     cargoEnergy: cargo,
     progress: 0,
+    distanceFlown: 0,
+    totalDistance: route.slice(1).reduce((n, p, i) => n + dist3(route[i], p), 0),
     waypointIndex: 0,
     route,
     escortCount: 0,
@@ -346,36 +347,32 @@ export function updateShuttlesSystem(ctx: StarlightSimContext, dt: number): void
       continue;
     }
 
-    const nextIdx = Math.min(sh.waypointIndex + 1, sh.route.length - 1);
-    const target = sh.route[nextIdx];
-    const dx = target.x - sh.position.x;
-    const dy = target.y - sh.position.y;
-    const dz = target.z - sh.position.z;
-    const d = Math.hypot(dx, dy, dz);
-
     const slowMult = sh.slowedUntil > ctx.matchTime ? 0.56 : 1.0;
-    const escortSpeedBonus = 1 + Math.min(2, escorts) * 0.08;
-    const speed = 26 * slowMult * escortSpeedBonus;
-    const stepDist = speed * dt;
-
-    if (d <= stepDist || d < 2) {
+    let step = 26 * slowMult * (1 + Math.min(2, escorts) * 0.08) * dt;
+    while (step > 0 && sh.status === 'en_route') {
+      const target = sh.route[sh.waypointIndex + 1];
+      const dx = target.x - sh.position.x,
+        dy = target.y - sh.position.y,
+        dz = target.z - sh.position.z;
+      const distance = Math.hypot(dx, dy, dz);
+      sh.yaw = Math.atan2(-dx, -dz);
+      sh.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      sh.distanceFlown += Math.min(distance, step);
+      if (step < distance) {
+        sh.position.x += (dx * step) / distance;
+        sh.position.y += (dy * step) / distance;
+        sh.position.z += (dz * step) / distance;
+        break;
+      }
+      step -= distance;
       sh.position = { ...target };
-      sh.waypointIndex = nextIdx;
-      if (sh.waypointIndex >= sh.route.length - 1) {
+      if (++sh.waypointIndex === sh.route.length - 1) {
         sh.status = 'docking';
         sh.yaw = sh.team === 'blue' ? Math.PI : 0;
-        sh.progress = 1;
+        sh.pitch = 0;
       }
-    } else {
-      sh.position.x += (dx / d) * stepDist;
-      sh.position.y += (dy / d) * stepDist;
-      sh.position.z += (dz / d) * stepDist;
-      sh.yaw = Math.atan2(-dx, -dz);
     }
-
-    const segment = dist3(sh.route[sh.waypointIndex], target);
-    const fraction = segment ? 1 - dist3(sh.position, target) / segment : 0;
-    sh.progress = clamp((sh.waypointIndex + fraction) / (sh.route.length - 1), 0, 1);
+    sh.progress = clamp(sh.distanceFlown / sh.totalDistance, 0, 1);
 
     if (!sh.announcedNearArrival && sh.progress >= 0.78) {
       sh.announcedNearArrival = true;

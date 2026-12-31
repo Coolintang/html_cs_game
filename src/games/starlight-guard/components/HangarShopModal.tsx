@@ -1,7 +1,7 @@
 import { UnitPreview } from './UnitPreview';
 import React, { useState } from 'react';
 import { STARLIGHT_UNITS, type StarlightHudSnapshot, type UnitChassisId, type UnitSpecDef } from '../starlightTypes';
-import { STARLIGHT_MECHA_MODULES, type MechaModuleId } from '../../../shared/starlightProtocol';
+import { STARLIGHT_WEAPONS, REWARDS, STARLIGHT_MECHA_MODULES, type MechaModuleId } from '../../../shared/starlightProtocol';
 
 export interface HangarShopModalProps {
   hud: StarlightHudSnapshot;
@@ -76,7 +76,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
               母舰机库 · {STARLIGHT_UNITS.length} 类职能战甲
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              击杀太空兵 +50 · 击毁王牌 +180 · 占领/护航/拦截运输艇与交付货箱均获丰厚积分 · E 键抢修设施与运输艇
+              每局首选免费 · 新购机体本局可反复换装 · 小兵 +{REWARDS.trooper} · AI 机甲 +{REWARDS.scout}/{REWARDS.mech} · 驾驶员 +{REWARDS.pilot} · 护航 +{REWARDS.escort} · 截击 +{REWARDS.intercept}
             </p>
           </div>
           <div className="flex items-center gap-4">
@@ -146,6 +146,7 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {STARLIGHT_UNITS.map((unit) => {
+            const gun = STARLIGHT_WEAPONS[unit.id];
             const concept = unit.id === 'exoskeleton-ex09';
             const equipped = hud.chassisId === unit.id;
             return (
@@ -197,14 +198,16 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                       {unit.code} {unit.name}
                     </h3>
                     <span className="text-xs font-mono tabular-nums font-semibold text-amber-300 whitespace-nowrap">
-                      {unit.cost === 0 ? '免费' : `${unit.cost} 积分`}
+                      {hud.ownedUnits.includes(unit.id) ? '本局已拥有' : unit.cost === 0 ? '免费' : `${unit.cost} 积分`}
                     </span>
                   </div>
                   <div className="text-xs text-sky-300 mt-0.5">
-                    {unit.role} · 装甲 {unit.maxHp} / 护盾 {unit.maxShield}
+                    {unit.role} · 装甲 {unit.maxHp} / 基础盾 {unit.maxShield} / 动力 {unit.energyCapacity}
                   </div>
                   <div className="mt-2 px-2.5 py-1.5 bg-[#061022] border-l-2 border-cyan-400 text-[11px] text-cyan-200">
-                    {unit.loadoutLabel}
+                    <b>{gun.label}　{gun.maxRange} m · 基础伤害 {gun.damage} · 间隔 {gun.fireIntervalSec} s</b>
+                    <div>{unit.loadoutLabel}</div>
+                    <div>容量 {gun.ammoCapacity} · 装填 {gun.reloadSec} s · 单次热量 {gun.heatPerShot}</div>
                     <p className="text-slate-200 leading-relaxed mt-1">{unit.description}</p>
                   </div>
                   <div
@@ -223,19 +226,19 @@ export const HangarShopModal: React.FC<HangarShopModalProps> = ({
                   <div className="mt-3 space-y-1.5 text-[11px] font-mono tabular-nums">
                     {(
                       [
-                        ['移速', unit.ratings.speed, 'bg-cyan-400'],
-                        ['攻击力', unit.ratings.attack, 'bg-rose-400'],
-                        ['准度', unit.ratings.accuracy, 'bg-sky-400'],
-                        ['防御', unit.ratings.defense, 'bg-emerald-400'],
-                        ['攻速', unit.ratings.fireRate, 'bg-amber-400'],
+                        ['加力', unit.boostSpeed, 65, 'm/s', 'bg-cyan-400'],
+                        ['单击', gun.damage, 100, '', 'bg-rose-400'],
+                        ['射程', gun.maxRange, 650, 'm', 'bg-sky-400'],
+                        ['减伤', Math.round(unit.defenseRating * 100), 20, '%', 'bg-emerald-400'],
+                        ['动力', unit.energyCapacity, 160, '', 'bg-amber-400'],
                       ] as const
-                    ).map(([label, val, barColor]) => (
+                    ).map(([label, val, scale, suffix, barColor]) => (
                       <div key={label} className="flex items-center gap-2">
                         <span className="w-11 text-slate-400 shrink-0">{label}</span>
                         <div className="flex-1 h-1.5 bg-slate-900 overflow-hidden">
-                          <div className={`h-full ${barColor}`} style={{ width: `${val}%` }} />
+                          <div className={`h-full ${barColor}`} style={{ width: `${Math.min(100, 100 * val / scale)}%` }} />
                         </div>
-                        <span className="w-7 text-right text-slate-200">{val}</span>
+                        <span className="w-14 text-right text-slate-200">{val}{suffix}</span>
                       </div>
                     ))}
                   </div>

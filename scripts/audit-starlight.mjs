@@ -108,7 +108,7 @@ function run(id,team) {
     const hit=witness(nearStation?triangles(point.ringMesh.parent):base,rig.group);
     if(hit) hits[phase]={time:+sim.matchTime.toFixed(2),xyz:hit};
   }
-  if(!done || ![0,1,2].every(i=>Number.isFinite(dots[i])) || Object.keys(counts).length!==4)
+  if(!done || ![0,1,2,3].every(i=>Number.isFinite(dots[i])) || Object.keys(counts).length!==4)
     throw Error('Missing trajectory samples '+JSON.stringify({id,team,done,dots,counts}));
   return {id,team,dots,hits,counts};
 }

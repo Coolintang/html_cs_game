@@ -9,7 +9,6 @@ import type {
   StarlightSimSnapshot,
   TransportShuttleNet,
 } from '../../shared/starlightProtocol';
-import { buildConvoyRoute } from '../../shared/starlightSim';
 import {
   buildSpaceTrooperModel,
   buildTransformableUnit,
@@ -54,37 +53,8 @@ function wrapAngle(a: number): number {
 }
 
 function computeShuttleDesiredPose(sh: TransportShuttleNet): { yaw: number; pitch: number } {
-  const route =
-    sh.route && sh.route.length >= 2
-      ? sh.route
-      : buildConvoyRoute(sh.originStationId, sh.team);
-
-  if (sh.status === 'loading') {
-    // Orient level on the loading berth facing the exact first departure segment -> zero 180° snap on launch!
-    const p0 = route[0];
-    const p1 = route[1];
-    const dx = p1.x - p0.x;
-    const dz = p1.z - p0.z;
-    const yaw = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : sh.team === 'blue' ? Math.PI : 0;
-    return { yaw, pitch: 0 };
-  }
-
-  if (sh.status === 'docking') {
-    // Align straight into the carrier drydock mouth (blue enters toward +Z => yaw PI; red enters toward -Z => yaw 0)
-    return { yaw: sh.team === 'blue' ? Math.PI : 0, pitch: 0 };
-  }
-
-  // en_route: derive heading & slope from the live route segment tangent so first-frame reconnect and
-  // turns stay continuous and aligned with actual measured velocity.
-  const nextIdx = Math.min(Math.max(1, sh.waypointIndex + 1), route.length - 1);
-  const target = route[nextIdx];
-  const dx = target.x - sh.position.x;
-  const dy = target.y - sh.position.y;
-  const dz = target.z - sh.position.z;
-  const horiz = Math.hypot(dx, dz);
-  const yaw = horiz > 0.5 ? Math.atan2(-dx, -dz) : sh.yaw;
-  const pitch = horiz > 0.5 ? THREE.MathUtils.clamp(Math.atan2(dy, horiz), -0.34, 0.34) : 0;
-  return { yaw, pitch };
+  // Pose is public, all future waypoints are private to enemy recon.
+  return { yaw: sh.yaw, pitch: THREE.MathUtils.clamp(sh.pitch ?? 0, -0.34, 0.34) };
 }
 
 interface CrateVisual {
@@ -165,6 +135,7 @@ export class StarlightConvoyVisuals {
   readonly root = new THREE.Group();
 
   private laneGroup = new THREE.Group();
+  private intelLines: THREE.Line<THREE.BufferGeometry, THREE.LineDashedMaterial>[] = [];
   private fleetGroup = new THREE.Group();
   private shuttleGroup = new THREE.Group();
   private crateGroup = new THREE.Group();
@@ -293,7 +264,7 @@ export class StarlightConvoyVisuals {
     this.shieldGeo = new THREE.SphereGeometry(1, 20, 14);
     this.relayBaseGeo = new THREE.CylinderGeometry(1.1, 2.1, 4.2, 6);
 
-    this.buildConvoyLanes();
+
     this.buildDistantCapitalFleet();
 
     // Dynamic event shared meshes
@@ -323,55 +294,44 @@ export class StarlightConvoyVisuals {
   setQuality(tier: QualityTier): void {
     this.quality = tier;
     this.fleetGroup.visible = tier !== 'low';
-    this.laneGroup.visible = true;
-    this.laneGroup.children.forEach((child, idx) => {
-      // Keep station-entrance approach gates visible across all quality tiers for marker-free navigation!
-      if (child.userData.entryGate) {
-        child.visible = true;
-      } else if (child.userData.cosmeticBeacon) {
-        child.visible = tier === 'high';
-      } else {
-        child.visible = tier !== 'low' || idx % 2 === 0;
-      }
-    });
   }
 
-  private buildConvoyLanes(): void {
-    const stations: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
-    const teams: Array<'blue' | 'red'> = ['blue', 'red'];
-    const beaconGeo = new THREE.TorusGeometry(4.4, 0.12, 6, 20);
-
-    for (const st of stations) {
-      for (const team of teams) {
-        const waypoints = buildConvoyRoute(st, team).map((p) => new THREE.Vector3(p.x, p.y, p.z));
-        const curve = new THREE.CatmullRomCurve3(waypoints);
-        const pts = curve.getPoints(36);
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
-          transparent: true,
-          opacity: st === 'B' ? 0.28 : 0.18,
-        });
-        const line = new THREE.Line(lineGeo, lineMat);
-        this.laneGroup.add(line);
-
-        // Mid-lane route beacons strictly along open deep-space corridor (zero fake hoops near station portals!)
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: team === 'blue' ? 0x38bdf8 : 0xf43f5e,
-          transparent: true,
-          opacity: 0.22,
-        });
-        for (const t of [0.35, 0.68]) {
-          const p = curve.getPointAt(t);
-          const tan = curve.getTangentAt(t);
-          const ring = new THREE.Mesh(beaconGeo, ringMat);
-          ring.position.copy(p);
-          ring.lookAt(p.clone().add(tan));
-          ring.userData.cosmeticBeacon = true;
-          this.laneGroup.add(ring);
+  // Reuse one dynamic line per active contact. Never derive a path from the station.
+  private syncIntel(snap: StarlightSimSnapshot | null, id: string) {
+    const me = snap?.players.find(p => p.id === id);
+    let used = 0;
+    if (snap && me?.alive && me.unitId === 'valkyrie-vx42') {
+      for (const sh of snap.shuttles) {
+        if (sh.team === me.team || sh.status === 'docking' || sh.route.length < 2) continue;
+        let line = this.intelLines[used++];
+        if (!line) {
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(15), 3));
+          geometry.setAttribute('lineDistance', new THREE.BufferAttribute(new Float32Array(5), 1));
+          line = new THREE.Line(geometry, new THREE.LineDashedMaterial({
+            color: 0xffac54, transparent: true, opacity: 0.9, dashSize: 16, gapSize: 8, depthWrite: false,
+          }));
+          line.frustumCulled = false;
+          this.intelLines.push(line);
+          this.laneGroup.add(line);
         }
+        const pos = line.geometry.getAttribute('position'), dist = line.geometry.getAttribute('lineDistance');
+        let prev = sh.position, length = 0, n = 1;
+        pos.setXYZ(0,prev.x,prev.y,prev.z);
+        dist.setX(0,0);
+        for (let i=sh.waypointIndex+1; i<sh.route.length; i++) {
+          const next = sh.route[i];
+          length += Math.hypot(next.x-prev.x,next.y-prev.y,next.z-prev.z);
+          pos.setXYZ(n,next.x,next.y,next.z);
+          dist.setX(n++,length);
+          prev = next;
+        }
+        pos.needsUpdate = dist.needsUpdate = true;
+        line.geometry.setDrawRange(0, n);
+        line.visible = true;
       }
     }
+    for (let i=used;i<this.intelLines.length;i++) this.intelLines[i].visible = false;
   }
 
   private buildDistantCapitalFleet(): void {
@@ -785,6 +745,7 @@ export class StarlightConvoyVisuals {
 
   resetTimeline(): void {
     this.interpolator.reset();
+    this.syncIntel(null, "");
   }
 
   ingestSnapshot(snap: StarlightSimSnapshot): void {
@@ -823,6 +784,7 @@ export class StarlightConvoyVisuals {
       }
     }
 
+    this.syncIntel(snap, localPlayerId);
     if (!snap) return;
     // Defensive idempotent ingest (real online frames are already ingested immediately on WS receipt)
     this.interpolator.ingestSnapshot(snap);

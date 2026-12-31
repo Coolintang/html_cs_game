@@ -3,7 +3,7 @@ import type { StarlightHudSnapshot } from './starlightTypes';
 import { getUnitSpec, FORM_MODIFIERS } from './starlightTypes';
 import type { StarlightEngine } from './StarlightEngine';
 import {
-  STARLIGHT_FACTION_UPGRADE_CONFIG,
+  activeWeapon, STARLIGHT_FACTION_UPGRADE_CONFIG,
   STARLIGHT_MECHA_MODULES,
   TACTICAL_PING_LABELS,
   type AiDifficulty,
@@ -181,7 +181,10 @@ export function FlightHud({
   exit,
 }: Controls) {
   const [logChannel, setLogChannel] = useState<'all' | 'global' | 'team'>('all');
+  const [confirm, setConfirm] = useState<{id:string;until:number} | null>(null);
   const unit = getUnitSpec(h.chassisId);
+  const gun = activeWeapon(h.chassisId, h.form);
+  const blade = h.form === 'mecha' && h.chassisId === 'zephyr-rx07';
   const remainClock = formatClock(h.timeRemainingSec);
   const mod = FORM_MODIFIERS[h.form];
   const activeModSpec = STARLIGHT_MECHA_MODULES[h.moduleId];
@@ -348,7 +351,7 @@ export function FlightHud({
       {/* Left Comms, Active Tactical Mission, Faction Support Upgrades & Pings */}
       <div className="sg-comms">
         <div>
-          积分 <b>{h.credits}</b>　击毁 <b>{h.totalKills}</b>　占点 <b>{h.captures}</b>　航运/货箱{' '}
+          可用积分 <b>{h.credits}</b>　击毁 <b>{h.totalKills}</b>　占点 <b>{h.captures}</b>　航运/货箱{' '}
           <b>
             {h.shuttles.length}/{h.crates.length}
           </b>
@@ -389,10 +392,19 @@ export function FlightHud({
                   (!active && (cooling > 0 || !canAfford) ? ' sg-support-dim' : '')
                 }
                 disabled={active || cooling > 0 || !canAfford}
-                onClick={() => engine?.activateFactionUpgrade(u.id)}
-                title={`${u.name}（消耗阵营库 ${cfg.cost}，需保留 ${cfg.minVaultReserve} 战略底库）：${u.description}`}
+                onClick={() => {
+                  if (myFactionEnergy >= h.targetEnergy * 0.8 &&
+                      !(confirm?.id === u.id && confirm.until > performance.now())) {
+                    setConfirm({id:u.id,until:performance.now()+3500});
+                    return;
+                  }
+                  setConfirm(null);
+                  engine?.activateFactionUpgrade(u.id);
+                }}
+                title={`${u.name}（消耗阵营库 ${cfg.cost}，需保留 ${cfg.minVaultReserve} 战略底库，使用后剩余 ${myFactionEnergy - cfg.cost}）：${u.description}`}
               >
-                <b>{u.name}</b>
+                <b>{confirm?.id === u.id && confirm.until > performance.now()
+                  ? `确认？余${myFactionEnergy - cfg.cost}` : u.name}</b>
                 <small>
                   {active
                     ? `${Math.ceil(u.activeRemaining)}s`
@@ -498,7 +510,7 @@ export function FlightHud({
                   ? ` · CD ${h.transformCooldown.toFixed(1)}s`
                   : ''}
             </small>
-            <b>{unit.name}</b>
+            <b>{unit.name} <span style={{fontSize:'0.68em',color:'#99e9ff'}}>{gun.label} · {gun.maxRange}m</span></b>
           </div>
         </div>
         <Gauge label="护盾" value={h.shield} max={h.maxShield} color={colors.blue} />
@@ -550,11 +562,11 @@ export function FlightHud({
             {h.ventGlow > 0.15
               ? '紧急散热喷流'
               : h.reloading
-                ? `弹舱装填中 ${h.reloadRemaining.toFixed(1)}s`
+                ? `${blade ? '刃能恢复' : '弹舱装填中'} ${h.reloadRemaining.toFixed(1)}s`
                 : h.chassisOverheated
                   ? '机体过热 · 锁推进/变形'
                   : h.weaponHeat > 82
-                    ? '炮管即将过热'
+                    ? (blade ? '双刃即将过热' : '炮管即将过热')
                     : '热负荷偏高'}
             {h.ventGlow <= 0.15 && !h.reloading && (
               <kbd>{h.ventCooldown > 0 ? `Q ${h.ventCooldown.toFixed(1)}s` : 'Q 散热'}</kbd>
@@ -563,19 +575,19 @@ export function FlightHud({
         )}
         <div className="sg-speed">
           <small>
-            {propulsion[h.propulsionState]}　高度 {h.altitude} m
+            {propulsion[h.propulsionState]}　动力 {h.energy}/{h.maxEnergy}　高度 {h.altitude} m
           </small>
           <b>{String(h.speed).padStart(3, '0')}</b> m/s
         </div>
         <Gauge
-          label="弹药"
+          label={blade ? '刃能' : '弹药'}
           value={h.ammo}
           max={h.maxAmmo}
           color={h.reloading || h.ammo <= Math.ceil(h.maxAmmo * 0.2) ? colors.red : '#7de8ff'}
           displayText={h.reloading ? `${h.reloadRemaining.toFixed(1)}s` : `${h.ammo}/${h.maxAmmo}`}
         />
         <Gauge
-          label="炮热"
+          label={blade ? '刃热' : '炮热'}
           value={h.weaponHeat}
           max={100}
           color={h.overheated || h.weaponHeat > 72 ? colors.red : colors.gold}
@@ -640,7 +652,7 @@ export function FlightHud({
               {onToggleMarkers && (
                 <button
                   onClick={onToggleMarkers}
-                  title="开关三维世界标点（按 N 隐藏标点，仅凭建筑天际线与航道灯门导航）"
+                  title="开关三维世界标点（按 N 隐藏标点，仅凭建筑天际线与港口灯标导航）"
                 >
                   <kbd>N</kbd>
                   {markersVisible ? '藏标点' : '显标点'}

@@ -655,3 +655,31 @@ test('Transfer verification (untuned object): sentry_turret azimuth gap, +Z look
   }
 });
 
+
+test('Recon overlay draws the remaining enemy path, then hides it immediately on switch', () => {
+  const sim = new StarlightWarSim({ seed: 91, enableAi: false });
+  const { player } = sim.joinOrReconnect({
+    name: 'recon', sessionToken: 'intel-overlay', team: 'blue', unitId: 'valkyrie-vx42',
+  });
+  sim.stations[0].owner = 'red';
+  sim.stations[1].owner = 'blue';
+  for (const st of sim.stations.slice(0, 2)) st.stock = 150;
+  const visual = new StarlightConvoyVisuals(stubTextures());
+  const lines = (visual as unknown as { intelLines: THREE.Line[] }).intelLines;
+  const draw = () => visual.syncAndAnimate(1 / 30, sim.matchTime,
+    sim.getSnapshotForPlayer(player.id), player.id, new THREE.Vector3());
+  sim.step(1 / 30);
+  draw();
+  assert.equal(lines.filter(l => l.visible).length, 1);
+  assert.equal(lines[0].geometry.drawRange.count, 5);
+  for (let i = 0; i < 700; i++) sim.step(1 / 30);
+  draw();
+  const sh = sim.shuttles.find(s => s.team === 'red')!;
+  assert.ok(sh.waypointIndex > 0);
+  assert.equal(lines[0].geometry.drawRange.count, 5 - sh.waypointIndex);
+  const start = new THREE.Vector3().fromBufferAttribute(lines[0].geometry.getAttribute('position'), 0);
+  assert.ok(start.distanceTo(new THREE.Vector3().copy(sh.position)) < 0.1);
+  assert.ok(sim.selectUnit(player.id, 'aegis-mk1').ok);
+  draw();
+  assert.ok(lines.every(l => !l.visible));
+});

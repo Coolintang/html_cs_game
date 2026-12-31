@@ -1,5 +1,7 @@
+import { routePicker } from './starlight/convoyRoutes.ts';
 import { FRONTIER, SITES, deliveryZone, homeOf, dropCargo } from './starlight/frontier.ts';
 import {
+  FRAME_COST, REWARDS, startingFrames,
   STARLIGHT_FACTION_UPGRADE_CONFIG,
   STARLIGHT_MATCH_DEFAULTS,
   STARLIGHT_MECHA_MODULES,
@@ -86,6 +88,7 @@ export {
 export class StarlightWarSim {
   readonly roomId: string;
   private seed: number;
+  private pickRoute: ReturnType<typeof routePicker>;
   private randFn: () => number;
   readonly targetEnergy: number;
   readonly matchDuration: number;
@@ -141,7 +144,8 @@ export class StarlightWarSim {
 
   constructor(opts: StarlightSimOptions = {}) {
     this.roomId = opts.roomId ?? 'starlight-alpha';
-    this.seed = opts.seed ?? 20260409;
+    this.seed = opts.seed ?? Math.floor(Math.random() * 4294967296);
+    this.pickRoute = routePicker(createMulberry32(this.seed ^ 0x73686970));
     this.randFn = createMulberry32(this.seed);
     this.targetEnergy = opts.targetEnergy ?? STARLIGHT_MATCH_DEFAULTS.targetEnergy;
     this.matchDuration = opts.matchDurationSec ?? STARLIGHT_MATCH_DEFAULTS.matchDurationSec;
@@ -207,6 +211,7 @@ export class StarlightWarSim {
       get logs() { return self.logs; },
       get recentShots() { return self.recentShots; },
       nextSeq: () => self.seq++,
+      convoyRoute: (id, team) => self.pickRoute(id, team),
       rand: () => self.randFn(),
       pushLog: (text, tone, scope) => self.pushLog(text, tone, scope),
       pushBroadcast: (code, text, priority, tone, teamScope, directionPos) =>
@@ -268,7 +273,10 @@ export class StarlightWarSim {
   }
 
   resetMatch(newSeed?: number, aiDifficulty?: AiDifficulty): void {
-    if (typeof newSeed === 'number') this.seed = newSeed;
+    if (typeof newSeed === 'number') {
+      this.seed = newSeed;
+      this.pickRoute = routePicker(createMulberry32(this.seed ^ 0x73686970));
+    }
     if (aiDifficulty) this.aiDifficulty = aiDifficulty;
     this.randFn = createMulberry32(this.seed);
     this.round++;
@@ -301,7 +309,13 @@ export class StarlightWarSim {
     this.aiDirector.reset(this.aiDifficulty, BLUE_CARRIER_POS, RED_CARRIER_POS);
 
     this.players.forEach((p) => {
+      p.unitId = p.openingUnit;
+      p.role = UNIT_ROLE_MAP[p.unitId];
+      p.spentCredits = 0;
+      p.ownedUnits = startingFrames(p.unitId);
       const base = UNIT_STATS_BASE[p.unitId];
+      p.energy = base.energyCapacity;
+      p.boostExhausted = false;
       const mod = STARLIGHT_MECHA_MODULES[p.moduleId];
       const wpn = STARLIGHT_WEAPONS[p.unitId];
       p.form = 'mecha';
@@ -339,6 +353,7 @@ export class StarlightWarSim {
       p.lastDamageAt = p.lastPingAt = p.lastInputAt = -10;
       p.firing = p.boosting = false;
       p.lastHitGuarded = false;
+      p.nextFireAt = 0;
       p.lastFireAt = -10;
       p.lastRepairAt = -10;
       p.lastVentAt = -10;
@@ -454,9 +469,9 @@ export class StarlightWarSim {
 
     const id = `slp-${this.seq++}`;
     const unitId: StarlightUnitId =
-      params.unitId && params.unitId in UNIT_ROLE_MAP ? params.unitId : 'aegis-mk1';
+      params.unitId && Object.hasOwn(UNIT_ROLE_MAP, params.unitId) ? params.unitId : 'aegis-mk1';
     const moduleId: MechaModuleId =
-      params.moduleId && params.moduleId in STARLIGHT_MECHA_MODULES ? params.moduleId : 'thermal_sink';
+      params.moduleId && Object.hasOwn(STARLIGHT_MECHA_MODULES, params.moduleId) ? params.moduleId : 'thermal_sink';
     const base = UNIT_STATS_BASE[unitId];
     const mod = STARLIGHT_MECHA_MODULES[moduleId];
     const wpn = STARLIGHT_WEAPONS[unitId];
@@ -466,6 +481,8 @@ export class StarlightWarSim {
     const p: InternalPlayer = {
       id,
       sessionToken: cleanToken,
+      openingUnit: unitId, ownedUnits: startingFrames(unitId), spentCredits: 0,
+      energy: base.energyCapacity, boostExhausted: false,
       name: params.name.trim().slice(0, 18) || `星际卫士_${this.seq}`,
       team: params.team,
       unitId,
@@ -584,7 +601,24 @@ export class StarlightWarSim {
     if (!p) return { ok: false, reason: 'player_not_found' };
     if (p.alive && (p.cargo || dist3(p.position, homeOf(p.team)) > FRONTIER.berth))
       return { ok: false, reason: 'not_in_base' };
-    if (!(unitId in UNIT_ROLE_MAP)) return { ok: false, reason: 'invalid_unit' };
+    if (!p.connected || this.winner) return { ok: false, reason: 'not_ready' };
+    if (!Object.hasOwn(FRAME_COST, unitId)) return { ok: false, reason: 'invalid_unit' };
+    if (moduleId && !Object.hasOwn(STARLIGHT_MECHA_MODULES, moduleId))
+      return { ok: false, reason: 'invalid_module' };
+    if (unitId === p.unitId) return moduleId ? this.selectModule(playerId, moduleId) : { ok: true };
+    if (!p.ownedUnits.includes(unitId)) {
+      const price = FRAME_COST[unitId];
+      if (p.credits < price) return { ok: false, reason: 'insufficient_credits' };
+      p.credits -= price;
+      p.spentCredits += price;
+      p.ownedUnits.push(unitId);
+    }
+    // An active chassis effect cannot be carried over to another role.
+    p.gate = undefined;
+    p.overdriveUntil = p.shieldDomeUntil = p.skillActiveUntil = 0;
+    p.transformPhase = 'idle';
+    p.transformTimer = 0;
+    p.transformTarget = p.form;
     const base = UNIT_STATS_BASE[unitId];
     if (moduleId && moduleId in STARLIGHT_MECHA_MODULES) {
       p.moduleId = moduleId;
@@ -595,6 +629,8 @@ export class StarlightWarSim {
     p.role = UNIT_ROLE_MAP[unitId];
     p.maxHp = base.maxHp;
     p.maxShield = Math.round(base.maxShield * mod.shieldMult);
+    p.energy = base.energyCapacity;
+    p.boostExhausted = false;
     p.hp = p.alive ? p.maxHp : 0;
     p.shield = p.maxShield;
     p.maxAmmo = wpn.ammoCapacity;
@@ -606,7 +642,10 @@ export class StarlightWarSim {
   selectModule(playerId: string, moduleId: MechaModuleId): { ok: boolean; reason?: string } {
     const p = this.players.get(playerId);
     if (!p) return { ok: false, reason: 'player_not_found' };
-    if (!(moduleId in STARLIGHT_MECHA_MODULES)) return { ok: false, reason: 'invalid_module' };
+    if (!p.connected || this.winner) return { ok: false, reason: 'not_ready' };
+    if (p.alive && (p.cargo || dist3(p.position, homeOf(p.team)) > FRONTIER.berth))
+      return { ok: false, reason: 'not_in_base' };
+    if (!Object.hasOwn(STARLIGHT_MECHA_MODULES, moduleId)) return { ok: false, reason: 'invalid_module' };
     p.moduleId = moduleId;
     const base = UNIT_STATS_BASE[p.unitId];
     const mod = STARLIGHT_MECHA_MODULES[moduleId];
@@ -628,7 +667,7 @@ export class StarlightWarSim {
     p.transformPhase = 'entering';
     p.transformTimer = spec.transformDuration;
     p.transformCooldown = spec.transformCooldown;
-    const heatAdd = p.role === 'skirmisher' ? 8 : 14;
+    const heatAdd = p.role === 'skirmisher' || p.role === 'melee' ? 8 : 14;
     p.chassisHeat = clamp(p.chassisHeat + heatAdd * STARLIGHT_MECHA_MODULES[p.moduleId].heatGenMult, 0, 100);
     if (p.chassisHeat >= 100) p.chassisOverheated = true;
     return { ok: true };
@@ -822,7 +861,7 @@ export class StarlightWarSim {
       const share = Math.round(sh.cargoEnergy / escorts.length);
       for (const ep of escorts) {
         ep.stats.energyDelivered += share;
-        ep.credits += 110;
+        ep.credits += REWARDS.escort;
         ep.skillCharge = clamp(ep.skillCharge + 22, 0, 100);
       }
     }
@@ -966,7 +1005,7 @@ export class StarlightWarSim {
       this.settledCrateIds.add(c.id);
       p.stats.cratesRecovered++;
       p.stats.energyDelivered += c.energyValue;
-      p.credits += 110;
+      p.credits += REWARDS.delivery;
       p.skillCharge = clamp(p.skillCharge + 20, 0, 100);
       this.creditFactionEnergy(p.team, c.energyValue);
       this.pushBroadcast(
@@ -1037,7 +1076,7 @@ export class StarlightWarSim {
     this.creditFactionEnergy(team, amount);
     if (leadPlayer) {
       leadPlayer.stats.energyDelivered += amount;
-      leadPlayer.credits += 150;
+      leadPlayer.credits += REWARDS.event;
       leadPlayer.skillCharge = clamp(leadPlayer.skillCharge + 30, 0, 100);
     }
     checkMissionProgressOnEventComplete(this.ctx, team);
@@ -1180,6 +1219,7 @@ export class StarlightWarSim {
         this.pushCombatShot({
           team: attacker.team,
           shooterKind: 'ai',
+          blade: attacker.unitId === 'zephyr-rx07' || undefined,
           shooterId: attacker.id,
           from: attacker.position,
           to: targetPos,
@@ -1241,6 +1281,8 @@ export class StarlightWarSim {
           p.alive = true;
           p.position = this.getTeamSpawn(p.team, p.id);
           p.velocity = { x: 0, y: 0, z: 0 };
+          p.energy = UNIT_STATS_BASE[p.unitId].energyCapacity;
+          p.boostExhausted = false;
           p.hp = p.maxHp;
           p.shield = p.maxShield;
           p.ammo = p.maxAmmo;
@@ -1331,6 +1373,17 @@ export class StarlightWarSim {
 
   getSnapshot(): StarlightSimSnapshot {
     return buildSimSnapshot(this.ctx);
+  }
+
+  canReadRoutes(id: string) {
+    const p = this.players.get(id);
+    return !!(p?.connected && p.alive && p.unitId === 'valkyrie-vx42');
+  }
+
+  getSnapshotForPlayer(id: string): StarlightSimSnapshot {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Unknown snapshot recipient');
+    return buildSimSnapshot(this.ctx, p.team, this.canReadRoutes(id));
   }
 
   getSnapshotForTeam(team: StarlightTeam): StarlightSimSnapshot {

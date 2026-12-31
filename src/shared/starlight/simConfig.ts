@@ -75,7 +75,7 @@ export const STATION_BLUEPRINTS: Array<{
 export const UNIT_ROLE_MAP: Record<StarlightUnitId, StarlightRoleId> = {
   'aegis-mk1': 'engineer',
   'exoskeleton-ex09': 'skirmisher',
-  'zephyr-rx07': 'skirmisher',
+  'zephyr-rx07': 'melee',
   'valkyrie-vx42': 'recon',
   'titan-tn99': 'heavy_guard',
   'solaris-omega': 'energy_assault',
@@ -84,6 +84,8 @@ export const UNIT_ROLE_MAP: Record<StarlightUnitId, StarlightRoleId> = {
 export const UNIT_STATS_BASE: Record<
   StarlightUnitId,
   {
+    energyCapacity: number;
+    armor: number;
     maxHp: number;
     maxShield: number;
     baseSpeed: number;
@@ -94,8 +96,10 @@ export const UNIT_STATS_BASE: Record<
   }
 > = {
   'aegis-mk1': {
-    maxHp: 230,
-    maxShield: 150,
+    maxHp: 260,
+    maxShield: 165,
+    energyCapacity: 116,
+    armor: 0.08,
     baseSpeed: 29,
     boostSpeed: 47,
     transformDuration: 0.45,
@@ -103,8 +107,10 @@ export const UNIT_STATS_BASE: Record<
     skillCooldown: 14,
   },
   'zephyr-rx07': {
-    maxHp: 195,
-    maxShield: 130,
+    maxHp: 245,
+    maxShield: 135,
+    energyCapacity: 158,
+    armor: 0.06,
     baseSpeed: 37,
     boostSpeed: 62,
     transformDuration: 0.24,
@@ -112,8 +118,10 @@ export const UNIT_STATS_BASE: Record<
     skillCooldown: 11,
   },
   'valkyrie-vx42': {
-    maxHp: 220,
-    maxShield: 175,
+    maxHp: 185,
+    maxShield: 125,
+    energyCapacity: 138,
+    armor: 0.04,
     baseSpeed: 34,
     boostSpeed: 54,
     transformDuration: 0.42,
@@ -121,8 +129,10 @@ export const UNIT_STATS_BASE: Record<
     skillCooldown: 15,
   },
   'titan-tn99': {
-    maxHp: 365,
-    maxShield: 255,
+    maxHp: 395,
+    maxShield: 285,
+    energyCapacity: 95,
+    armor: 0.16,
     baseSpeed: 24,
     boostSpeed: 39,
     transformDuration: 0.58,
@@ -130,8 +140,10 @@ export const UNIT_STATS_BASE: Record<
     skillCooldown: 18,
   },
   'solaris-omega': {
-    maxHp: 325,
-    maxShield: 240,
+    maxHp: 300,
+    maxShield: 210,
+    energyCapacity: 104,
+    armor: 0.11,
     baseSpeed: 36,
     boostSpeed: 59,
     transformDuration: 0.4,
@@ -139,8 +151,10 @@ export const UNIT_STATS_BASE: Record<
     skillCooldown: 16,
   },
   'exoskeleton-ex09': {
-    maxHp: 265,
-    maxShield: 185,
+    maxHp: 235,
+    maxShield: 155,
+    energyCapacity: 128,
+    armor: 0.09,
     baseSpeed: 35,
     boostSpeed: 58,
     transformDuration: 0.3,
@@ -185,10 +199,16 @@ export function buildConvoyRoute(stationId: 'A' | 'B' | 'C', team: StarlightTeam
 }
 
 export interface InternalPlayer extends RemotePlayerNet {
+  openingUnit: StarlightUnitId;
+  ownedUnits: StarlightUnitId[];
+  spentCredits: number;
+  energy: number;
+  boostExhausted: boolean;
   sessionToken: string;
   lastPingAt: number;
   lastRepairAt: number;
   lastVentAt: number;
+  nextFireAt?: number;
   lastFireAt: number;
   lastShotSeq: number;
   seenShotSeqs: Set<number>;
@@ -202,6 +222,8 @@ export interface InternalPlayer extends RemotePlayerNet {
 }
 
 export interface InternalShuttle extends TransportShuttleNet {
+  distanceFlown: number;
+  totalDistance: number;
   loadingTimer: number;
   dockingTimer: number;
   lastHitAt: number;
@@ -296,6 +318,7 @@ export interface StarlightSimContext {
   logs: StarlightEventLogEntry[];
   recentShots: CombatShotRecord[];
   nextSeq(): number;
+  convoyRoute(station: ResourceStationNet['id'], team: StarlightTeam): Vec3Net[];
   rand(): number;
   pushLog(text: string, tone: StarlightEventLogEntry['tone'], scope?: StarlightTeam | 'all'): void;
   pushBroadcast(

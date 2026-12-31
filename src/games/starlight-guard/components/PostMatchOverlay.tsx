@@ -19,23 +19,8 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
   onExitToPlatform,
 }) => {
   const sortedContributions = [...hud.playersContribution].sort((a, b) => {
-    const scoreA =
-      a.stats.energyDelivered * 1.4 +
-      a.stats.captures * 110 +
-      a.stats.escortSec * 5 +
-      a.stats.repairs * 0.8 +
-      a.stats.interceptions * 140 +
-      a.stats.cratesRecovered * 90 +
-      a.stats.kills * 75;
-    const scoreB =
-      b.stats.energyDelivered * 1.4 +
-      b.stats.captures * 110 +
-      b.stats.escortSec * 5 +
-      b.stats.repairs * 0.8 +
-      b.stats.interceptions * 140 +
-      b.stats.cratesRecovered * 90 +
-      b.stats.kills * 75;
-    return scoreB - scoreA;
+    return (b.earnedCredits ?? b.credits) - (a.earnedCredits ?? a.credits) ||
+      b.stats.energyDelivered - a.stats.energyDelivered;
   });
 
   return (
@@ -110,14 +95,15 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
                   <th className="py-2 px-2 text-right">护航(s)</th>
                   <th className="py-2 px-2 text-right">维修量</th>
                   <th className="py-2 px-2 text-right">拦截/货箱</th>
+                  <th className="py-2 px-2 text-right">累计积分</th>
                   <th className="py-2 px-3 text-right">击毁</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedContributions.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-3 px-3 text-center text-slate-400">
-                      本局积分 {hud.totalScore} · 驻防小兵 {hud.trooperKills} · AI 机甲 {hud.aceKills} · 占点{' '}
+                    <td colSpan={9} className="py-3 px-3 text-center text-slate-400">
+                      本局累计获得积分 {hud.totalScore} · 驻防小兵 {hud.trooperKills} · AI 机甲 {hud.aceKills} · 占点{' '}
                       {hud.captures}
                     </td>
                   </tr>
@@ -147,6 +133,7 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
                       <td className="py-2 px-2 text-right">
                         {p.stats.interceptions}/{p.stats.cratesRecovered}
                       </td>
+                      <td className="py-2 px-2 text-right">{p.earnedCredits ?? p.credits}</td>
                       <td className="py-2 px-3 text-right">{p.stats.kills}</td>
                     </tr>
                   ))
@@ -158,7 +145,7 @@ export const PostMatchOverlay: React.FC<PostMatchOverlayProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
           <span>
-            个人积分 {hud.totalScore}（历史最高 {hud.bestScore}） · 驻防小兵 {hud.trooperKills} · AI 机甲{' '}
+            累计获得积分 {hud.totalScore} · 已花费 {hud.totalScore - hud.credits} · 余额 {hud.credits}（历史最高 {hud.bestScore}） · 驻防小兵 {hud.trooperKills} · AI 机甲{' '}
             {hud.aceKills} · 玩家 {hud.totalKills - hud.trooperKills - hud.aceKills} · 阵亡 {hud.deaths}
           </span>
           <div className="flex flex-wrap items-center gap-2.5">

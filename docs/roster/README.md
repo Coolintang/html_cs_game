@@ -6,14 +6,16 @@
 
 ## 机体选择
 
+[五阶段战局、换装费用和六台战甲实战参数](../starlight-design.md) 为后续调整依据。
+
 | 机体 | 战甲 | 战舰 | 定位和操作 |
 | --- | --- | --- | --- |
 | MK-I 苍穹卫士 | [救援圆盾](../../public/assets/blueprints/aegis-mk1-mecha.webp) | [短翼支援舰](../../public/assets/blueprints/aegis-mk1-ship.webp) | 工程支援。用 E 抢修，等护航队聚拢时按 F 部署中继塔。立即为 65 米内友方玩家含自己补充最多 55 点护盾，保留已有的超载护盾。 |
-| RX-07 疾风游隼 | [双腕光刃](../../public/assets/blueprints/zephyr-rx07-mecha.webp) | [钩翼截击舰](../../public/assets/blueprints/zephyr-rx07-ship.webp) | 近战突击。切进敌方侧翼，开火时可扫中瞄准方向前方 90°、24 米内的一台敌机，近斩伤害提高 45%。沿用主武器弹药和射击间隔，每次只结算一个目标。 |
-| VX-42 鹰眼天枢 | [单眼长炮](../../public/assets/blueprints/valkyrie-vx42-mecha.webp) | [雷达长翼舰](../../public/assets/blueprints/valkyrie-vx42-ship.webp) | 远程狙击。用 F 标记敌机、干扰运输艇。松开加力，在至少 180 米外命中目标中心，主炮伤害额外提高 24%。仅靠辅助判定补中的射击无法触发。 |
+| RX-07 疾风游隼 | [双腕光刃](../../public/assets/blueprints/zephyr-rx07-mecha.webp) | [钩翼截击舰](../../public/assets/blueprints/zephyr-rx07-ship.webp) | 近战突击。切进敌方侧翼，开火时可扫中瞄准方向前方 90°、24 米内的一台敌机，近斩伤害提高 45%。战甲仅近斩，变为战舰才可使用 270 米截击机炮。 |
+| VX-42 鹰眼天枢 | [单眼长炮](../../public/assets/blueprints/valkyrie-vx42-mecha.webp) | [雷达长翼舰](../../public/assets/blueprints/valkyrie-vx42-ship.webp) | 侦察狙击。可见敌方运输艇的橙色航线。用 F 标记敌机、干扰运输艇。松开加力，在至少 180 米外命中目标中心，主炮伤害额外提高 24%。仅靠辅助判定补中的射击无法触发。 |
 | TN-99 泰坦堡垒 | [塔盾与六管炮](../../public/assets/blueprints/titan-tn99-mecha.webp) | [重装护卫舰](../../public/assets/blueprints/titan-tn99-ship.webp) | 正面防御。松开加力并面朝火力来源，正面 120° 范围内的来袭伤害减免 22%。F 穹盾可以掩护据点与运输艇。绕后或迫使其加力可破除方向减伤。 |
 | OMEGA-X 星穹裁决 | [双炮与环冠](../../public/assets/blueprints/solaris-omega-mecha.webp) | [棱镜阵列舰](../../public/assets/blueprints/solaris-omega-ship.webp) | 火力攻坚。主炮打击敌方据点、中继塔和运输艇时增伤 22%。让敌机和运输艇重叠在射线上，再按 F 打出 240 米直线贯穿。 |
-| EX-09 苍骸猎手 | [战甲实渲](../ex09/mecha.webp) | [战舰实渲](../ex09/ship.webp) | 机动游击。用快速变形转场，以磁轨卡宾在中距离追击。与 RX-07 共用超频技能，可解除过热并提高机动和火力。 |
+| EX-09 苍骸猎手 | [战甲实渲](../ex09/mecha.webp) | [战舰实渲](../ex09/ship.webp) | 机动游击。用快速变形转场，以三连发卡宾在中距离追击。与 RX-07 共用超频技能，可解除过热并提高机动和火力。 |
 
 近斩、聚焦、方向减伤和攻坚仅适用于玩家的战甲形态。距离按双方中心计算，方向按三维夹角计算，伤害加成在护盾、装甲等结算前生效。技能和战斗数值由联机与本地模拟共用的规则处理。特性参数集中在 [roleTraits.ts](../../src/shared/starlight/roleTraits.ts)，具体结算见 [simCombat.ts](../../src/shared/starlight/simCombat.ts)。
 

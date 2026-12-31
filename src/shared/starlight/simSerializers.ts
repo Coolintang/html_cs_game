@@ -58,6 +58,9 @@ export function toPublicPlayer(p: InternalPlayer, now: number): RemotePlayerNet 
     shieldDomeUntil: Number(p.shieldDomeUntil.toFixed(1)),
     overdriveUntil: Number(p.overdriveUntil.toFixed(1)),
     credits: p.credits,
+    earnedCredits: p.credits + p.spentCredits,
+    ownedUnits: [...p.ownedUnits],
+    energy: Math.round(p.energy),
     skillCharge: Math.round(p.skillCharge),
     skillCooldown: Number(p.skillCooldown.toFixed(1)),
     skillActiveUntil: Number(p.skillActiveUntil.toFixed(1)),
@@ -110,6 +113,7 @@ export function toPublicFaction(
 export function buildSimSnapshot(
   ctx: StarlightSimContext,
   viewerTeam?: StarlightTeam,
+  recon = false,
 ): StarlightSimSnapshot {
   const missionsList: TacticalMissionNet[] = [];
   if ((!viewerTeam || viewerTeam === 'blue') && ctx.missions.blue) {
@@ -164,8 +168,9 @@ export function buildSimSnapshot(
         maxShield: s.maxShield,
         cargoEnergy: s.cargoEnergy,
         progress: Number(s.progress.toFixed(3)),
-        waypointIndex: s.waypointIndex,
-        route: s.route,
+        pitch: Number((s.pitch ?? 0).toFixed(3)),
+        waypointIndex: !viewerTeam || (recon && viewerTeam !== s.team) ? s.waypointIndex : 0,
+        route: !viewerTeam || (recon && viewerTeam !== s.team) ? s.route.map(p => ({...p})) : [],
         escortCount: s.escortCount,
         underAttack: s.underAttack,
         shieldedByUnit: s.shieldedByUnit,

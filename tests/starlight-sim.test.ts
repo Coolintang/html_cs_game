@@ -338,7 +338,7 @@ test('P0-3: Station contestation pauses capture, full pipeline docks idempotentl
     sessionToken: 'tok-pipe-r',
     name: 'RedRaider',
     team: 'red',
-    unitId: 'zephyr-rx07',
+    unitId: 'solaris-omega',
   });
 
   // Fly Red to just outside Station B first (z = -62), then fly Blue into Station B
@@ -396,16 +396,13 @@ test('P0-3: Station contestation pauses capture, full pipeline docks idempotentl
   const targetSh = sim.getSnapshot().shuttles.find((s) => s.id === shuttleId)!;
   flyPlayerTo(sim, red.player.id, { x: targetSh.position.x + 35, y: targetSh.position.y, z: targetSh.position.z }, 32);
 
-  const redWpn = STARLIGHT_WEAPONS['zephyr-rx07'];
+  const redWpn = STARLIGHT_WEAPONS['solaris-omega'];
   let destroyedShuttle = false;
   for (let i = 0; i < 70; i++) {
     advanceSim(sim, redWpn.fireIntervalSec + 0.05);
     const curRed = getPlayer(sim, red.player.id);
     const curSh = sim.getSnapshot().shuttles.find((s) => s.id === shuttleId);
-    if (!curSh || curSh.status === 'destroyed') {
-      destroyedShuttle = true;
-      break;
-    }
+    if (!curSh) break;
     if (curRed.weaponOverheated || curRed.reloadingUntil > sim.matchTime) {
       advanceSim(sim, 2.2);
       continue;
@@ -515,6 +512,14 @@ test('P0-4: Authoritative repair, skill charge/cooldown, transform lifecycle, re
 
   // Cooldown rejects immediate second repair
   assert.equal(sim.applyRepair(eng.player.id, 'station', 'B').reason, 'repair_cooldown');
+
+  // A heavy battery can now disable dispatch. Repair until the port is operational.
+  const port = sim.stations.find(s => s.id === 'B')!;
+  for (let i = 0; i < 4 && port.hp < port.maxHp * 0.45; i++) {
+    advanceSim(sim, 2);
+    assert.equal(sim.applyRepair(eng.player.id, 'station', 'B').ok, true);
+  }
+  assert.ok(port.hp >= port.maxHp * 0.45);
 
   // Reconnect restores session identity, credits, and stats cleanly
   const creditsBefore = getPlayer(sim, eng.player.id).credits;

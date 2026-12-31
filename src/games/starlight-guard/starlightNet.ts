@@ -221,7 +221,7 @@ export class StarlightNetClient {
 
   private emitLocalSnapshot(sim: StarlightWarSim): void {
     const team = sim.players.get(this.playerId)?.team;
-    if (team) this.callbacks.onSnapshot(sim.getSnapshotForTeam(team));
+    if (team) this.callbacks.onSnapshot(sim.getSnapshotForPlayer(this.playerId));
   }
 
   private startLocalFallback(): void {
@@ -346,8 +346,7 @@ export class StarlightNetClient {
   }
 
   sendUnitSelect(unitId: StarlightUnitId, moduleId?: MechaModuleId): void {
-    this.joinConfig.unitId = unitId;
-    if (moduleId) this.joinConfig.moduleId = moduleId;
+    // Keep the free opening choice independent of pending or rejected purchases.
     this.send({ type: 'select_unit', unitId, moduleId });
   }
 

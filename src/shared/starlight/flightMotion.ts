@@ -99,3 +99,18 @@ export function advanceFlight(
     limitAxis(pos, vel, 'z', -bounds.worldBoundXZ, bounds.worldBoundXZ);
   }
 }
+
+export function flightEnergy(
+  current: number,
+  id: StarlightUnitId,
+  form: StarlightForm,
+  boost: boolean,
+  moving: boolean,
+  overdrive: boolean,
+  dt: number,
+) {
+  const max = UNIT_STATS_BASE[id].energyCapacity;
+  if (overdrive) return max;
+  const rate = boost ? (form === 'ship' ? -18 : -28) : moving ? 16 : 26;
+  return Math.max(0, Math.min(max, current + dt * rate));
+}

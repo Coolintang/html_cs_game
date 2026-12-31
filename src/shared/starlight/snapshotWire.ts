@@ -74,11 +74,11 @@ function unpackUnit(row: ReturnType<typeof packUnit>): AiUnitNet {
 }
 
 function packShot(s: CombatShotNet) {
-  return [s.id, s.team, s.shooterKind, s.shooterId, s.from, s.to, s.hit, s.targetKind, s.targetId] as const;
+  return [s.id, s.team, s.shooterKind, s.shooterId, s.from, s.to, s.hit, s.targetKind, s.targetId, s.blade] as const;
 }
 
 function unpackShot(row: ReturnType<typeof packShot>): CombatShotNet {
-  const [id, team, shooterKind, shooterId, from, to, hit, targetKind, targetId] = row;
+  const [id, team, shooterKind, shooterId, from, to, hit, targetKind, targetId, blade] = row;
   return {
     id,
     team,
@@ -89,6 +89,7 @@ function unpackShot(row: ReturnType<typeof packShot>): CombatShotNet {
     hit,
     targetKind: targetKind ?? undefined,
     targetId: targetId ?? undefined,
+    blade: blade ?? undefined,
   };
 }
 

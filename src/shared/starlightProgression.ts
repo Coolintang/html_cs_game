@@ -1,3 +1,4 @@
+import { FRAME_IDS } from './starlightProtocol.ts';
 import type {
   ContributionStats,
   MechaModuleId,
@@ -63,15 +64,6 @@ export const STARLIGHT_COSMETICS: CosmeticItem[] = [
   { id: 'title_admiral', category: 'title', name: '星穹指挥官', unlockLevel: 7, accentHex: '#fbbf24' },
 ];
 
-export const UNIT_UNLOCK_LEVELS: Record<StarlightUnitId, number> = {
-  'aegis-mk1': 1,
-  'exoskeleton-ex09': 1,
-  'zephyr-rx07': 1,
-  'valkyrie-vx42': 2,
-  'titan-tn99': 3,
-  'solaris-omega': 5,
-};
-
 export function xpForLevel(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   return Math.round(250 * (lv - 1) + 90 * (lv - 1) * (lv - 1));
@@ -108,7 +100,7 @@ export function createDefaultProfile(callsign: string): StarlightPlayerProfile {
     totalEnergyDelivered: 0,
     totalMissionsCompleted: 0,
     bestMatchScore: 0,
-    unlockedUnits: ['aegis-mk1', 'exoskeleton-ex09', 'zephyr-rx07'],
+    unlockedUnits: [...FRAME_IDS],
     unlockedCosmetics: ['skin_standard', 'thruster_ion', 'weapon_standard', 'title_cadet'],
     equippedModule: 'thermal_sink',
     equippedTitle: 'title_cadet',
@@ -143,14 +135,6 @@ export function recordMatchIntoProfile(
   const nextLevel = levelFromXp(nextXp);
 
   const newlyUnlocked: string[] = [];
-  const unlockedUnits = new Set<StarlightUnitId>(profile.unlockedUnits);
-  (Object.keys(UNIT_UNLOCK_LEVELS) as StarlightUnitId[]).forEach((uid) => {
-    if (nextLevel >= UNIT_UNLOCK_LEVELS[uid] && !unlockedUnits.has(uid)) {
-      unlockedUnits.add(uid);
-      newlyUnlocked.push(`机甲 ${uid}`);
-    }
-  });
-
   const unlockedCosmetics = new Set<string>(profile.unlockedCosmetics);
   for (const item of STARLIGHT_COSMETICS) {
     if (nextLevel >= item.unlockLevel && !unlockedCosmetics.has(item.id)) {
@@ -177,7 +161,7 @@ export function recordMatchIntoProfile(
     totalEnergyDelivered: profile.totalEnergyDelivered + Math.round(params.stats.energyDelivered),
     totalMissionsCompleted: profile.totalMissionsCompleted + params.stats.missionsCompleted,
     bestMatchScore: Math.max(profile.bestMatchScore, Math.round(params.matchScore)),
-    unlockedUnits: Array.from(unlockedUnits),
+    unlockedUnits: [...FRAME_IDS],
     unlockedCosmetics: Array.from(unlockedCosmetics),
   };
 
@@ -204,6 +188,7 @@ export class LocalStarlightProfileStore implements StarlightProfileStore {
       return {
         ...fallback,
         ...parsed,
+        unlockedUnits: [...FRAME_IDS],
         callsign: callsign.trim().slice(0, 16) || parsed.callsign || fallback.callsign,
         unitUsage: { ...fallback.unitUsage, ...(parsed.unitUsage ?? {}) },
       };

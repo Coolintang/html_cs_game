@@ -11,6 +11,7 @@ export type StarlightUnitId =
 export type StarlightRoleId =
   | 'engineer'
   | 'skirmisher'
+  | 'melee'
   | 'recon'
   | 'heavy_guard'
   | 'energy_assault';
@@ -107,6 +108,7 @@ export interface ContributionStats {
 }
 
 export interface WeaponSpecServer {
+  label: string;
   weaponId: string;
   unitId: StarlightUnitId;
   damage: number;
@@ -171,6 +173,7 @@ export interface TransportShuttleNet {
   maxShield: number;
   cargoEnergy: number;
   progress: number; // 0..1 along route
+  pitch?: number;
   waypointIndex: number;
   route: Vec3Net[];
   escortCount: number;
@@ -354,7 +357,10 @@ export interface RemotePlayerNet {
   spottedByEnemyUntil: number;
   shieldDomeUntil: number;
   overdriveUntil: number;
-  credits: number;
+  credits: number; // spendable this round
+  ownedUnits?: StarlightUnitId[];
+  earnedCredits?: number;
+  energy?: number;
   skillCharge: number;
   skillCooldown: number;
   skillActiveUntil: number;
@@ -373,6 +379,7 @@ export interface StarlightEventLogEntry {
 export interface CombatShotNet {
   id: number;
   team: StarlightTeam;
+  blade?: boolean;
   shooterKind: 'ai' | 'player';
   shooterId: string;
   from: Vec3Net;
@@ -549,79 +556,85 @@ export type StarlightServerMessage =
 
 export const STARLIGHT_WEAPONS: Record<StarlightUnitId, WeaponSpecServer> = {
   'aegis-mk1': {
+    label: '回盾脉冲',
     weaponId: 'wpn_aegis_pulse',
     unitId: 'aegis-mk1',
-    damage: 20,
-    fireIntervalSec: 0.115,
-    heatPerShot: 3.1,
-    maxRange: 340,
-    projectileRadius: 6.5,
-    ammoCapacity: 36,
+    damage: 23,
+    fireIntervalSec: 0.19,
+    heatPerShot: 4.4,
+    maxRange: 235,
+    projectileRadius: 5.6,
+    ammoCapacity: 30,
     reloadSec: 1.55,
     critMultiplier: 1.35,
     shieldMultiplier: 1.0,
   },
   'zephyr-rx07': {
+    label: '双刃扇斩',
     weaponId: 'wpn_zephyr_twin',
     unitId: 'zephyr-rx07',
-    damage: 17,
-    fireIntervalSec: 0.085,
-    heatPerShot: 2.8,
-    maxRange: 310,
-    projectileRadius: 6.0,
-    ammoCapacity: 44,
-    reloadSec: 1.35,
+    damage: 66,
+    fireIntervalSec: 0.34,
+    heatPerShot: 8,
+    maxRange: 24,
+    projectileRadius: 0,
+    ammoCapacity: 12,
+    reloadSec: 1.1,
     critMultiplier: 1.3,
     shieldMultiplier: 1.05,
   },
   'valkyrie-vx42': {
+    label: '标记狙击',
     weaponId: 'wpn_valkyrie_rail',
     unitId: 'valkyrie-vx42',
-    damage: 34,
-    fireIntervalSec: 0.22,
-    heatPerShot: 5.2,
-    maxRange: 440,
-    projectileRadius: 5.5,
-    ammoCapacity: 20,
-    reloadSec: 1.65,
+    damage: 84,
+    fireIntervalSec: 0.85,
+    heatPerShot: 19,
+    maxRange: 620,
+    projectileRadius: 2.3,
+    ammoCapacity: 7,
+    reloadSec: 2.05,
     critMultiplier: 1.5,
     shieldMultiplier: 1.15,
   },
   'titan-tn99': {
+    label: '近防机炮',
     weaponId: 'wpn_titan_gatling',
     unitId: 'titan-tn99',
-    damage: 22,
-    fireIntervalSec: 0.1,
-    heatPerShot: 2.5,
-    maxRange: 330,
-    projectileRadius: 7.0,
-    ammoCapacity: 52,
-    reloadSec: 1.9,
+    damage: 13,
+    fireIntervalSec: 0.08,
+    heatPerShot: 2.35,
+    maxRange: 195,
+    projectileRadius: 5,
+    ammoCapacity: 72,
+    reloadSec: 2.4,
     critMultiplier: 1.25,
     shieldMultiplier: 0.95,
   },
   'solaris-omega': {
+    label: '破盾重炮',
     weaponId: 'wpn_solaris_prism',
     unitId: 'solaris-omega',
-    damage: 26,
-    fireIntervalSec: 0.095,
-    heatPerShot: 2.9,
-    maxRange: 390,
-    projectileRadius: 6.8,
-    ammoCapacity: 42,
-    reloadSec: 1.6,
+    damage: 91,
+    fireIntervalSec: 0.64,
+    heatPerShot: 16,
+    maxRange: 465,
+    projectileRadius: 6.2,
+    ammoCapacity: 9,
+    reloadSec: 2.2,
     critMultiplier: 1.4,
-    shieldMultiplier: 1.2,
+    shieldMultiplier: 1.5,
   },
   'exoskeleton-ex09': {
+    label: '三连发卡宾',
     weaponId: 'wpn_ex09_railcarbine',
     unitId: 'exoskeleton-ex09',
-    damage: 24,
+    damage: 25,
     fireIntervalSec: 0.1,
-    heatPerShot: 2.75,
-    maxRange: 380,
-    projectileRadius: 6.2,
-    ammoCapacity: 38,
+    heatPerShot: 3.7,
+    maxRange: 355,
+    projectileRadius: 4,
+    ammoCapacity: 36,
     reloadSec: 1.4,
     critMultiplier: 1.42,
     shieldMultiplier: 1.12,
@@ -750,7 +763,7 @@ export const VENT_COOLDOWN_SEC = 6.5;
 export const STARLIGHT_MATCH_DEFAULTS = {
   targetEnergy: 2400,
   matchDurationSec: 900, // 15 minutes
-  tickHz: 20,
+  tickHz: 30,
   pingRateLimitSec: 2.5,
   pingMaxRange: 1800,
   pingTtlSec: 14,
@@ -765,3 +778,33 @@ export const STARLIGHT_MATCH_DEFAULTS = {
   worldBoundYMin: -240,
   worldBoundYMax: 270,
 };
+
+// Free opening choice, permanent access to the two starter frames during a round.
+export const FRAME_COST: Record<StarlightUnitId, number> = {
+  'aegis-mk1': 0, 'exoskeleton-ex09': 0, 'zephyr-rx07': 320,
+  'valkyrie-vx42': 550, 'titan-tn99': 800, 'solaris-omega': 1200,
+};
+export const FRAME_IDS = Object.keys(FRAME_COST) as StarlightUnitId[];
+export function startingFrames(first: StarlightUnitId) {
+  return FRAME_IDS.filter(id => FRAME_COST[id] === 0 || id === first);
+}
+export const REWARDS = {
+  pilot: 180, trooper: 40, mech: 110, scout: 85, intercept: 160, relay: 75,
+  capture: 120, escort: 110, delivery: 110, event: 150, stationRepair: 0.25, shuttleRepair: 0.3,
+} as const;
+
+// Forms share the magazine and reload, never the RX-07 ground attack.
+const INTERCEPTOR = {
+  ...STARLIGHT_WEAPONS['zephyr-rx07'], label: '截击机炮',
+  damage: 16, maxRange: 270, fireIntervalSec: 0.11, heatPerShot: 3.3, projectileRadius: 4,
+};
+export function activeWeapon(id: StarlightUnitId, form: StarlightForm) {
+  return id === 'zephyr-rx07' && form === 'ship' ? INTERCEPTOR : STARLIGHT_WEAPONS[id];
+}
+
+// Both prediction and simulation use the same phase of the magazine.
+export function shotInterval(w: WeaponSpecServer, form: StarlightForm, overdrive: boolean, ammoBefore: number) {
+  const burstEnd = form === 'mecha' && w.unitId === 'exoskeleton-ex09' &&
+    (w.ammoCapacity - ammoBefore + 1) % 3 === 0;
+  return (burstEnd ? 0.32 : w.fireIntervalSec) * (form === 'ship' ? 0.78 : 1) * (overdrive ? 0.75 : 1);
+}

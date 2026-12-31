@@ -68,6 +68,8 @@ export function getRoleLabel(role: StarlightRoleId): string {
   switch (role) {
     case 'engineer':
       return '工程机甲';
+    case 'melee':
+      return '近战突击';
     case 'skirmisher':
       return '高机动游击';
     case 'recon':

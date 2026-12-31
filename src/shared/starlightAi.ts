@@ -1,3 +1,4 @@
+import { traits } from './starlight/roleTraits.ts';
 import type {
   AiArchetypeId,
   AiDifficulty,
@@ -416,8 +417,9 @@ export class StarlightAiDirector {
           alertCooldown: 0,
           strafeSign: idx % 2 === 0 ? 1 : -1,
           decisionOffset: idx * 0.11,
-          speed: spec.speed,
-          damage: spec.damage,
+          speed: entry.unitId === 'zephyr-rx07' ? 41 : spec.speed,
+          damage: entry.unitId === 'zephyr-rx07' ? 38 : spec.damage,
+          // Perception radius. Actual blade reach is checked at impact.
           range: spec.range,
           respawnDelay: 11.5,
         });
@@ -655,14 +657,18 @@ export class StarlightAiDirector {
       let desiredYaw: number | null = null;
       if (validTarget) {
         const dist = dist3(u.position, validTarget.position);
-        const effectiveRange = validTarget.kind === 'player' ? Math.min(u.range, 168) : u.range;
+        const blade = u.unitId === 'zephyr-rx07';
+        const hull = validTarget.kind === 'station' ? 28 : validTarget.kind === 'shuttle' ? 16.5 : 0;
+        const effectiveRange = blade ? traits.bladeReach + hull :
+          validTarget.kind === 'player' ? Math.min(u.range, 168) : u.range;
         if (dist <= effectiveRange + 35) {
           desiredYaw = Math.atan2(
             -(validTarget.position.x - u.position.x),
             -(validTarget.position.z - u.position.z),
           );
         }
-        if (u.fireCooldown <= 0 && dist <= effectiveRange) {
+        const facing = !blade || (desiredYaw !== null && Math.cos(u.yaw - desiredYaw) >= traits.bladeCos);
+        if (facing && u.fireCooldown <= 0 && dist <= effectiveRange) {
           const cadenceMult =
             u.unitClass === 'npc_trooper' ? 1.25 : u.archetype === 'assault' ? 0.85 : 1.0;
           u.fireCooldown = tuning.reactionFireDelay * cadenceMult;
@@ -900,7 +906,7 @@ export class StarlightAiDirector {
             u.targetId = prey.id;
             u.targetKind = 'shuttle';
             u.waypoint = {
-              x: prey.position.x + u.strafeSign * 42,
+              x: prey.position.x + u.strafeSign * (u.unitId === 'zephyr-rx07' ? 10 : 42),
               y: prey.position.y + 12,
               z: prey.position.z,
             };
@@ -923,6 +929,7 @@ export class StarlightAiDirector {
             u.state = 'attack';
             u.targetId = chosenEnemy.id;
             u.targetKind = chosenEnemy.kind;
+            if (u.unitId === 'zephyr-rx07') u.waypoint = { ...chosenEnemy.position };
           } else if (targetStation.owner && targetStation.owner !== team && distToSt <= u.range) {
             u.state = 'attack';
             u.targetId = targetStation.id;

@@ -1,3 +1,5 @@
+import { FRAME_COST, STARLIGHT_WEAPONS } from '../../shared/starlightProtocol';
+import { UNIT_STATS_BASE } from '../../shared/starlight/simConfig';
 import { traits } from '../../shared/starlight/roleTraits';
 
 export type TeamId = 'blue' | 'red';
@@ -49,19 +51,11 @@ export interface UnitSpecDef {
   baseSpeed: number; // m/s cruise in mecha
   boostSpeed: number; // m/s boost in mecha
   baseDamage: number; // per shot in mecha/ship before form multipliers
-  baseFireRate: number; // shots/sec in mecha (ship multiplies x1.65)
+  baseFireRate: number; // shots/sec in mecha (before burst recovery)
   heatPerShot: number;
   spreadRad: number; // lower = higher accuracy
   projectileSpeed: number;
   energyCapacity: number;
-  // UI 1-100 ratings for shop comparison bars
-  ratings: {
-    speed: number;
-    attack: number;
-    accuracy: number;
-    defense: number;
-    fireRate: number;
-  };
   // Visual identity & sci-fi arsenal
   hullColor: number;
   accentColor: number;
@@ -95,7 +89,7 @@ export const FORM_MODIFIERS: Record<
     label: '战甲形态',
     shortLabel: '战甲',
     speedMult: 1.08,
-    damageMult: 1.48,
+    damageMult: 1.18,
     fireRateMult: 1.0,
     defenseBonus: 0.28,
     spreadMult: 0.82,
@@ -106,12 +100,29 @@ export const FORM_MODIFIERS: Record<
     shortLabel: '战舰',
     speedMult: 2.05,
     damageMult: 0.88,
-    fireRateMult: 1.65,
+    fireRateMult: 1 / 0.78,
     defenseBonus: 0.0,
     spreadMult: 1.06,
     shieldRegenMult: 0.9,
   },
 };
+
+function frameStats(id: UnitChassisId) {
+  const b = UNIT_STATS_BASE[id],
+    w = STARLIGHT_WEAPONS[id];
+  return {
+    cost: FRAME_COST[id],
+    maxHp: b.maxHp,
+    maxShield: b.maxShield,
+    defenseRating: b.armor,
+    baseSpeed: b.baseSpeed,
+    boostSpeed: b.boostSpeed,
+    energyCapacity: b.energyCapacity,
+    baseDamage: w.damage,
+    baseFireRate: 1 / w.fireIntervalSec,
+    heatPerShot: w.heatPerShot,
+  };
+}
 
 export const STARLIGHT_UNITS: UnitSpecDef[] = [
   {
@@ -119,21 +130,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'MK-I',
     name: '苍穹卫士',
     role: '救援工程 · 随队抢修',
-    cost: 0,
-    loadoutLabel: '连发脉冲子弹炮 + 纳米力场圆盾',
-    description: `跟随运输队，用 E 抢修设施和运输艇。为 65 米内脱战友军每秒修复 9 点机体，部署中继塔为全队补盾。`,
-    maxHp: 230,
-    maxShield: 150,
-    defenseRating: 0.16,
-    baseSpeed: 29,
-    boostSpeed: 47,
-    baseDamage: 15,
-    baseFireRate: 9.0,
-    heatPerShot: 2.6,
+    ...frameStats('aegis-mk1'),
+    loadoutLabel: '回盾脉冲 · 命中时给附近缺盾队友补盾',
+    description: `跟随运输队，用 E 抢修设施和运输艇。每次命中为 65 米内护盾比例最低的其他队友补 6 盾。为范围内脱战友军每秒修复 9 点机体，部署中继塔为全队补盾。`,
     spreadRad: 0.015,
     projectileSpeed: 285,
-    energyCapacity: 105,
-    ratings: { speed: 70, attack: 68, accuracy: 74, defense: 74, fireRate: 82 },
     hullColor: 0xdbe6f4,
     accentColor: 0x2b7de9,
     glowColor: 0x45dcff,
@@ -162,21 +163,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'EX-09',
     name: '苍骸猎手',
     role: '远程游击 · 中距追猎',
-    cost: 0,
-    loadoutLabel: '双联磁轨破甲卡宾 + 腕部矢量动能翼刃',
+    ...frameStats('exoskeleton-ex09'),
+    loadoutLabel: '磁轨卡宾 · 持续射击每三发停顿 0.32 秒',
     description: `利用快速变形在矿点之间转场。切回战甲，以磁轨卡宾追击侧翼，保留超频解除过热。`,
-    maxHp: 265,
-    maxShield: 185,
-    defenseRating: 0.22,
-    baseSpeed: 35,
-    boostSpeed: 58,
-    baseDamage: 19,
-    baseFireRate: 10.6,
-    heatPerShot: 2.35,
     spreadRad: 0.008,
     projectileSpeed: 360,
-    energyCapacity: 132,
-    ratings: { speed: 92, attack: 86, accuracy: 91, defense: 82, fireRate: 89 },
     hullColor: 0xe6edf5,
     accentColor: 0x2563eb,
     glowColor: 0x22d3ee,
@@ -205,21 +196,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'RX-07',
     name: '疾风游隼',
     role: '近战突击 · 夺站抢运',
-    cost: 320,
-    loadoutLabel: '双持高频等离子光刀 + 极速脉冲机炮',
-    description: `战甲开火时，双刃能扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。占领权重 1.65，货箱拾取速率增加 50%。`,
-    maxHp: 195,
-    maxShield: 130,
-    defenseRating: 0.1,
-    baseSpeed: 37,
-    boostSpeed: 62,
-    baseDamage: 12.5,
-    baseFireRate: 13.5,
-    heatPerShot: 1.85,
+    ...frameStats('zephyr-rx07'),
+    loadoutLabel: '战甲仅双刃近斩 · 战舰切换截击炮',
+    description: `战甲无远射，双刃扫中前方 90°、${traits.bladeReach} 米内的单个敌机，近斩伤害提高 ${traits.bladeBonus}%。占领权重 1.65，货箱拾取速率增加 50%。`,
     spreadRad: 0.02,
     projectileSpeed: 310,
-    energyCapacity: 135,
-    ratings: { speed: 97, attack: 78, accuracy: 70, defense: 54, fireRate: 98 },
     hullColor: 0xcbe4ef,
     accentColor: 0x0ea5e9,
     glowColor: 0x38f8d4,
@@ -248,21 +229,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'VX-42',
     name: '鹰眼天枢',
     role: '侦察狙击 · 虫洞增援',
-    cost: 550,
-    loadoutLabel: '高能聚焦激光炮 + 量子干扰波发生器',
-    description: `战甲停止加力后，主炮在 ${traits.focusRange} 米及以外命中目标中心，伤害额外提高 ${traits.focusBonus}%。在前线按 J 打开虫洞，队友可从母港或安全站增援。`,
-    maxHp: 220,
-    maxShield: 175,
-    defenseRating: 0.17,
-    baseSpeed: 34,
-    boostSpeed: 54,
-    baseDamage: 22,
-    baseFireRate: 7.8,
-    heatPerShot: 3.1,
+    ...frameStats('valkyrie-vx42'),
+    loadoutLabel: '狙击聚焦 · 橙色虚线为敌方运输航线',
+    description: `战甲停止加力后，主炮在 ${traits.focusRange} 米及以外命中目标中心，伤害额外提高 ${traits.focusBonus}%，命中敌方驾驶员时揭示其位置 5 秒。在前线按 J 打开虫洞，队友可从母港或安全站增援。`,
     spreadRad: 0.003,
     projectileSpeed: 420,
-    energyCapacity: 120,
-    ratings: { speed: 80, attack: 88, accuracy: 99, defense: 72, fireRate: 78 },
     hullColor: 0xd9dff0,
     accentColor: 0x6366f1,
     glowColor: 0x818cf8,
@@ -291,21 +262,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'TN-99',
     name: '泰坦堡垒',
     role: '正面防御 · 据点掩护',
-    cost: 800,
-    loadoutLabel: '六管重型加特林子弹炮 + 粒子光幕塔盾',
+    ...frameStats('titan-tn99'),
+    loadoutLabel: '加特林 · 100 米内全威力，远端伤害衰减',
     description: `战甲停止加力时，正面 120° 来袭伤害降低 ${traits.guardReduction}%。把塔盾朝向主要火力，防止敌人绕后。`,
-    maxHp: 365,
-    maxShield: 255,
-    defenseRating: 0.34,
-    baseSpeed: 24,
-    boostSpeed: 39,
-    baseDamage: 18,
-    baseFireRate: 10.5,
-    heatPerShot: 2.1,
     spreadRad: 0.017,
     projectileSpeed: 280,
-    energyCapacity: 115,
-    ratings: { speed: 54, attack: 90, accuracy: 76, defense: 99, fireRate: 90 },
     hullColor: 0xc2ccd8,
     accentColor: 0xf59e0b,
     glowColor: 0xffb84d,
@@ -334,21 +295,11 @@ export const STARLIGHT_UNITS: UnitSpecDef[] = [
     code: 'OMEGA-X',
     name: '星穹裁决',
     role: '火力攻坚 · 截断补给',
-    cost: 1200,
-    loadoutLabel: '双联天穹棱镜激光炮 + 浮游光刃翼盾',
+    ...frameStats('solaris-omega'),
+    loadoutLabel: '双联重炮 · 对护盾造成 1.5 倍伤害',
     description: `战甲主炮对敌方据点、中继塔和运输艇伤害提高 ${traits.siegeBonus}%。切断补给后，沿航线纵向释放穿透光束。`,
-    maxHp: 325,
-    maxShield: 240,
-    defenseRating: 0.28,
-    baseSpeed: 36,
-    boostSpeed: 59,
-    baseDamage: 20,
-    baseFireRate: 11.8,
-    heatPerShot: 2.0,
     spreadRad: 0.005,
     projectileSpeed: 390,
-    energyCapacity: 150,
-    ratings: { speed: 94, attack: 98, accuracy: 96, defense: 92, fireRate: 96 },
     hullColor: 0xeef2f7,
     accentColor: 0xd97706,
     glowColor: 0x67e8f9,
